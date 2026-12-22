@@ -456,6 +456,15 @@ const program = Effect.gen(function* () {
       .join("+")
   const insides = new Map<string, string>()
   const types: Record<string, ReadonlyArray<Docs.Member>> = {}
+  const searchTerms = (...symbols: ReadonlyArray<ts.Symbol>) => {
+    const also = symbols
+      .flatMap((symbol) => symbol.getJsDocTags(checker))
+      .filter((tag) => tag.name === "also")
+      .flatMap((tag) => ts.displayPartsToString(tag.text).split(","))
+      .map((term) => term.trim())
+      .filter((term) => term !== "")
+    return also.length === 0 ? {} : { also: [...new Set(also)] }
+  }
   // Where each member of an inside is declared, for the check that the vocabulary is documented.
   const declaredAt = new Map<string, ReadonlyArray<{ readonly name: string; readonly at: Location }>>()
   const undocumented = new Set<string>()
@@ -520,6 +529,7 @@ const program = Effect.gen(function* () {
         const inside = insideOf(ofTypes(...types.map(elementOf)), `${owner}.${name}`, at, depth + 1)
         return {
           name,
+          ...searchTerms(...variants),
           signature: [...signatures].map((signature) => `${name}: ${signature}`).join("\n"),
           doc: [...new Set(docs.filter((doc) => doc !== ""))].join("\n\n"),
           ...(inside === undefined ? {} : { inside }),
@@ -564,6 +574,7 @@ const program = Effect.gen(function* () {
       const when = variants?.condition(property.name)
       return {
         name: property.name,
+        ...searchTerms(property),
         ...(when === undefined ? {} : { when }),
         signature:
           variants?.name === property.name
@@ -599,6 +610,7 @@ const program = Effect.gen(function* () {
       const inside = insideOfExport(`${owner}.${member.name}`, aliased, memberDeclaration)
       return {
         name: member.name,
+        ...searchTerms(aliased),
         signature: kindAndSignature(member.name, aliased, memberDeclaration).signature,
         doc: ts.displayPartsToString(aliased.getDocumentationComment(checker)).trim(),
         ...(inside === undefined ? {} : { inside }),
@@ -623,7 +635,7 @@ const program = Effect.gen(function* () {
     }
     if (accepts.size || returns.size) connections[owner] = { accepts: [...accepts], returns: [...returns] }
   }
-  const cliEntries = new Map<string, { readonly doc: string; readonly inside: string | undefined }>()
+  const cliEntries = new Map<string, Pick<Docs.Entry, "doc" | "also" | "inside">>()
 
   const describe = (module: string, symbol: ts.Symbol): Described => {
     describing = module
@@ -644,7 +656,8 @@ const program = Effect.gen(function* () {
           .map((tag) => ts.displayPartsToString(tag.text).trim()),
       ),
     ]
-    cliEntries.set(owner, { doc: text, inside: insideOfExport(owner, target, declaration) })
+    const inside = insideOfExport(owner, target, declaration)
+    cliEntries.set(owner, { doc: text, ...searchTerms(target), ...(inside === undefined ? {} : { inside }) })
     if (commented !== undefined) {
       if (text === "") report(locate(commented), `${owner} has no TSDoc: say what it is and what it's for`)
       if (categories.length === 0) report(locate(commented), `${owner} has no @category`)
@@ -901,13 +914,7 @@ const program = Effect.gen(function* () {
         name: category.name,
         entries: category.entries.map((entry) => {
           const cli = cliEntries.get(`${module.name}.${entry.name}`)
-          return {
-            name: entry.name,
-            kind: entry.kind,
-            signature: entry.signature,
-            doc: cli?.doc ?? "",
-            ...(cli?.inside === undefined ? {} : { inside: cli.inside }),
-          }
+          return { name: entry.name, kind: entry.kind, signature: entry.signature, ...(cli ?? { doc: "" }) }
         }),
       })),
     })),
@@ -980,9 +987,9 @@ const program = Effect.gen(function* () {
   if (!lookup && args.includes("--search-check")) {
     const result = measureSearch(docs)
     yield* Console.log(
-      `corte docs: ${result.hits}/${result.total} in the first five, ${result.withRetry} with a second search`,
+      `corte docs: ${result.firstPlace} in first place, ${result.hits}/${result.total} in the first five, ${result.withRetry} with a second search`,
     )
-    if (result.hits < 45 || result.withRetry < 54) {
+    if (result.firstPlace < 43 || result.hits < 54 || result.withRetry < 59) {
       problems.push(`Search quality fell below the baseline. Missed first searches: ${result.missed.join(", ")}`)
     }
   }

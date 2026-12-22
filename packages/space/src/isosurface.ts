@@ -53,6 +53,7 @@ export type Isosurface = LevelSet
  * export const sheet = Space.tags.mesh(front).material({ color: "#55CCFF", doubleSided: true })
  * ```
  *
+ * @also metaballs, liquid mesh, volume to mesh, marching tetrahedra
  * @category constructors
  */
 export function isosurface(field: DistanceField): Isosurface

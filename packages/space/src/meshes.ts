@@ -53,6 +53,7 @@ export interface Part {
  * surfaces short by what another's are over, and give one part's material to the other's
  * triangles.
  *
+ * @also join objects, merge geometry
  * @category meshes
  */
 export const combine = (parts: ReadonlyArray<Part>): Mesh => {

@@ -56,6 +56,8 @@ export interface Field<Name extends string, Input, Params = Input> {
  * })
  * export const bent = Space.tags.sphere.deform(Bend.with({ amount: 0.3 }))
  * ```
+ *
+ * @also warp, displacement
  * @category constructors
  */
 export const field = <const N extends string, S extends Schema.Codec<unknown, Sources.Param>>(
@@ -128,6 +130,8 @@ export class Grid extends Schema.Opaque<Grid, Checked>()(destinations) {}
  *   across: u, down: v + 0.1 * Math.sin(u * Math.PI * 2), depth: 0,
  * }))
  * ```
+ *
+ * @also mesh warp
  * @category constructors
  */
 export const grid = (
@@ -178,6 +182,8 @@ export const grid = (
  *   return yield* Deform.smooth(handles, { columns: 48, rows: 24 })
  * })
  * ```
+ *
+ * @also lattice modifier, mesh warp, ffd
  * @category constructors
  */
 export const smooth: {
@@ -220,6 +226,8 @@ export class Perspective extends Schema.Opaque<Perspective, Checked>()(corners) 
  *   view: h => h.group.deform(poster).children(h.label.children("Departures")),
  * })
  * ```
+ *
+ * @also four point warp, screen replacement, homography, keystone
  * @category constructors
  */
 export const perspective = (value: typeof Perspective.Encoded): Result.Result<Perspective, InvalidDeformation> =>

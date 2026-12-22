@@ -96,6 +96,7 @@ const TypeId = "~corte/Space/Hittable"
  * Spatial parts placed as the renderer draws them at one moment, their triangles indexed, ready
  * for rays and nearest points. Make them with `Space.hittable`.
  *
+ * @also raycaster
  * @category models
  */
 export interface Hittable extends Pipeable.Pipeable {
@@ -178,6 +179,7 @@ const isHittable = (value: Hittable): value is Held => "tree" in value
  * )
  * ```
  *
+ * @also raycasting
  * @category constructors
  */
 export const hittable = (parts: Parts): Result.Result<Hittable, UnhittablePartError> =>
@@ -378,6 +380,7 @@ const all = (surfaces: Held, ray: Ray): ReadonlyArray<Hit> => {
  * )
  * ```
  *
+ * @also raycast, line trace
  * @category projection
  */
 export const hit: {
@@ -391,6 +394,7 @@ export const hit: {
  * Every surface a ray meets between its `near` and `far`, nearest first: each wall it passes
  * through, both sides of each. At one distance, they come in the order the parts were given.
  *
+ * @also raycast all
  * @category projection
  */
 export const hits: {
@@ -417,6 +421,7 @@ export const hits: {
  * )
  * ```
  *
+ * @also closest point, snap to surface
  * @category projection
  */
 export const nearest: {
@@ -458,6 +463,7 @@ export const nearest: {
  * export const middle = Space.ray(camera, { x: 0, y: 0, width: 1920, height: 1080 }, { x: 960, y: 540 })
  * ```
  *
+ * @also unproject, screen to world, mouse picking
  * @category projection
  */
 export const ray = (

@@ -57,15 +57,18 @@ const queries: ReadonlyArray<readonly [RegExp, string, string, string, string]> 
 export const measureSearch = (reference: Docs.Reference) => {
   const search = Docs.index(reference)
   const missed: Array<string> = []
+  let firstPlace = 0
   let recovered = 0
   const attempt = (expected: RegExp, first: string, second: string) => {
-    const hit = (text: string) =>
+    const rank = (text: string) =>
       search(text)
         .slice(0, 5)
-        .some(({ name }) => expected.test(name))
-    if (hit(first)) return
+        .findIndex(({ name }) => expected.test(name))
+    const position = rank(first)
+    if (position === 0) firstPlace++
+    if (position >= 0) return
     missed.push(first)
-    if (hit(second)) recovered++
+    if (rank(second) >= 0) recovered++
   }
   for (const [expected, first, retry, other, again] of queries) {
     attempt(expected, first, retry)
@@ -73,5 +76,5 @@ export const measureSearch = (reference: Docs.Reference) => {
   }
   const total = queries.length * 2
   const hits = total - missed.length
-  return { total, hits, withRetry: hits + recovered, missed }
+  return { total, firstPlace, hits, withRetry: hits + recovered, missed }
 }

@@ -20,6 +20,7 @@ export const Member = Schema.Struct({
   when: Schema.optionalKey(Schema.String),
   /** Its TSDoc, as Markdown. Empty when it has none. */
   doc: Schema.String,
+  also: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The key in `types` of what goes inside it, when anything documented does. */
   inside: Schema.optionalKey(Schema.String),
 })
@@ -31,6 +32,7 @@ export const Entry = Schema.Struct({
   kind: Schema.Literals(["function", "class", "interface", "type", "const", "namespace"]),
   signature: Schema.String,
   doc: Schema.String,
+  also: Schema.optionalKey(Schema.Array(Schema.String)),
   inside: Schema.optionalKey(Schema.String),
 })
 export type Entry = typeof Entry.Type
@@ -258,14 +260,19 @@ export const everything = (
   reference: Pick<Reference, "modules" | "types">,
   memberAt?: (name: string, key: string, index: number) => void,
 ) => {
-  const all: Array<{ readonly name: string; readonly doc: string; readonly depth: number }> = []
+  const all: Array<{
+    readonly name: string
+    readonly doc: string
+    readonly also: ReadonlyArray<string>
+    readonly depth: number
+  }> = []
   const walked = new Set<string>()
   let level: Array<{ readonly name: string; readonly key: string }> = []
   for (const module of reference.modules) {
     for (const category of module.categories) {
       for (const entry of category.entries) {
         const name = `${module.name}.${entry.name}`
-        all.push({ name, doc: entry.doc, depth: 0 })
+        all.push({ name, doc: entry.doc, also: entry.also ?? [], depth: 0 })
         if (entry.inside !== undefined) level.push({ name, key: entry.inside })
       }
     }
@@ -277,7 +284,7 @@ export const everything = (
       walked.add(key)
       for (const [index, member] of (reference.types[key] ?? []).entries()) {
         memberAt?.(`${name}.${member.name}`, key, index)
-        all.push({ name: `${name}.${member.name}`, doc: member.doc, depth })
+        all.push({ name: `${name}.${member.name}`, doc: member.doc, also: member.also ?? [], depth })
         if (member.inside !== undefined) next.push({ name: `${name}.${member.name}`, key: member.inside })
       }
     }
@@ -316,6 +323,9 @@ export const index = (reference: Reference) => {
     }
   }
   const moduleWords = new Map(reference.modules.map((m) => [m.name, terms(m.name)[0] ?? ""]))
+  // Keep each @also phrase intact. Its individual words should neither compete with
+  // names nor change the document frequencies of unrelated searches.
+  const aliases = items.map(({ also }) => also.map((term) => terms(term).join(" ")))
   const openings = items.map(({ doc }) => terms(doc.split("\n")[0] ?? "").slice(0, 12))
   const entries = items.map(({ name, doc }) => tokens(name.split(".").at(-1) ?? name, name + " " + doc))
   const examples = reference.examples.map(({ title, context }) => tokens(title, context))
@@ -330,17 +340,16 @@ export const index = (reference: Reference) => {
   }
   const average = documents.reduce((sum, words) => sum + words.length, 0) / documents.length
   return (text: string): ReadonlyArray<Match> => {
-    const query = new Set(terms(text))
+    const wordsAsked = terms(text)
+    const query = new Set(wordsAsked)
     if (query.size === 0) return []
     const whole = text.toLowerCase().replaceAll(/[\s.]+/g, "")
-    const phrase = [...query].join(" ")
+    const phrase = wordsAsked.join(" ")
+    const padded = " " + phrase + " "
     const known = [...query].filter((word) => frequency.has(word))
     const modules = new Set<string>()
     for (const { name, summary: doc } of reference.modules) {
-      if (
-        name.toLowerCase() === whole ||
-        (query.size > 1 && (" " + terms(doc).join(" ") + " ").includes(" " + phrase + " "))
-      ) {
+      if (name.toLowerCase() === whole || (query.size > 1 && (" " + terms(doc).join(" ") + " ").includes(padded))) {
         modules.add(name)
       }
     }
@@ -378,17 +387,24 @@ export const index = (reference: Reference) => {
       const module = name.split(".")[0] ?? ""
       const opening = openings[i] ?? []
       const start = opening.join(" ")
-      const phraseMatch = query.size > 1 && (" " + start + " ").includes(" " + phrase + " ")
+      const phraseMatch = query.size > 1 && (" " + start + " ").includes(padded)
       const compound = whole.length >= 6 && opening.some((word, j, list) => word + (list[j + 1] ?? "") === whole)
       const prefix =
         whole.endsWith("ing") &&
         whole.length >= 6 &&
         (terms(name.split(".").at(-1) ?? "")[0]?.length ?? 0) > whole.length - 2 &&
         last.startsWith(whole.slice(0, -3))
+      // A single word like "boolean" needs support from the rest of a longer query.
+      // Otherwise a search for "boolean union" would also promote subtraction.
+      const alias = aliases[i]?.some((term) =>
+        term.includes(" ")
+          ? padded.includes(" " + term + " ")
+          : query.has(term) && known.every((word) => word === term || word === last || opening.includes(word)),
+      )
       const direct =
         score(words) +
         (query.has(last) && query.size > 1 && known.every((word) => words.includes(word)) ? 5 : 0) +
-        (phraseMatch || compound ? 20 : 0) +
+        (phraseMatch || compound || alias ? 20 : 0) +
         (prefix ? 14 : 0) +
         (depth === 0 && modules.has(module) ? 16 : 0) +
         (functions.has(name) && query.has(moduleWords.get(module) ?? "") ? 5 : 0)

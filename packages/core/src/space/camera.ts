@@ -17,9 +17,17 @@ export const Camera = Schema.Struct({
   mesh: Schema.optionalKey(Schema.Never),
   node: Schema.optionalKey(Schema.Never),
   position: Vector,
-  /** What it looks at: the origin by default. */
+  /**
+   * What it looks at: the origin by default.
+   *
+   * @also aim point
+   */
   target: Schema.optionalKey(Vector),
-  /** Which way is up in the picture: +y by default. */
+  /**
+   * Which way is up in the picture: +y by default.
+   *
+   * @also camera roll, dutch angle, up vector
+   */
   up: Schema.optionalKey(Vector),
   projection: Schema.Union([
     Schema.Struct({
@@ -52,6 +60,8 @@ export const Camera = Schema.Struct({
    * sharp, as no `focus` is, so a depth of field can ease down to none; one eased with an easing
    * that overshoots, such as `Easing.backOut` or a spring, goes below 0 on the way: hold it there with
    * `Math.max(0, blur)`.
+   *
+   * @also bokeh
    */
   focus: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), blur: NonNegative })),
 })

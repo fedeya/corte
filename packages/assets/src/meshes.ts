@@ -110,6 +110,7 @@ export interface Track {
 /**
  * An animation of a model: what each node does, for `duration` seconds.
  *
+ * @also keyframe tracks
  * @category skeletons
  */
 export interface Clip {
@@ -122,6 +123,7 @@ export interface Clip {
  * and the inverse of where that node was when the mesh was bound to it, sixteen numbers a joint,
  * column by column. The nodes and clips live on the mesh’s scene.
  *
+ * @also skinned mesh, vertex weights
  * @category skeletons
  */
 export interface Skin {

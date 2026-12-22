@@ -77,6 +77,7 @@ const whooshes = Sound.make("corte/whoosh", { args: { length: Schema.DurationFro
  * })
  * ```
  *
+ * @also swoosh, swish, transition sfx
  * @category air
  */
 export const whoosh = (options: { readonly length?: Moment.Span | undefined } = {}): Sound.Sound<"peak"> =>
@@ -113,6 +114,7 @@ export const riser = (options: { readonly length?: Moment.Span | undefined } = {
  * export const land = Sound.play(Foley.impact({ rate: 1.5 }))
  * ```
  *
+ * @also thud, boom
  * @category hits
  */
 export const impact = struck(
@@ -141,6 +143,7 @@ export const chop = struck(
 /**
  * A clapperboard closing.
  *
+ * @also slate
  * @category hits
  */
 export const clack = struck(
@@ -156,6 +159,7 @@ export const clack = struck(
 /**
  * A short dry click: a key, a switch, a labeler.
  *
+ * @also button tap, keyboard, mouse click
  * @category clicks
  */
 export const click = struck(
@@ -191,6 +195,7 @@ export const pop = struck(
 /**
  * A blade drawn: a burst of air, then steel ringing.
  *
+ * @also sword, knife unsheathe, metallic swish
  * @category metal
  */
 export const shing = struck(
@@ -233,6 +238,7 @@ const registers = Sound.make(
  * export const sold = Sound.play(Foley.kaching({ rate: 1.5, strikes: 1 }))
  * ```
  *
+ * @also cha-ching, money sound
  * @category metal
  */
 export const kaching = (options: Struck & { readonly strikes?: number | undefined } = {}): Sound.Sound => {
@@ -256,6 +262,7 @@ const chimes = Sound.make("corte/chime", { args: { notes: Schema.Array(Schema.Fi
  * A bright chord, struck note by note: a reveal, a win. `notes` are MIDI numbers, C major by
  * default.
  *
+ * @also ding, success sound
  * @category tones
  */
 export const chime = (options: { readonly notes?: ReadonlyArray<number> | undefined } = {}): Sound.Sound =>
@@ -279,6 +286,7 @@ const sweeps = Sound.make(
  * A tone gliding from one pitch to another, like a slide whistle: `from` and `to` in hertz, 1,100
  * to 0 over 0.7 seconds by default.
  *
+ * @also glissando
  * @category tones
  */
 export const sweep = (

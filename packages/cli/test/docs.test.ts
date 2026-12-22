@@ -22,6 +22,7 @@ const reference: Docs.Reference = {
               kind: "const",
               signature: "const Material: Schema.Struct<…>",
               doc: "What a thing is made of.\n\nWithout one, it's matte.",
+              also: ["surface finish", "PBR"],
               inside: "material",
             },
             { name: "Sky", kind: "type", signature: "type Sky = Gradient | Panorama", doc: "", inside: "sky" },
@@ -53,6 +54,7 @@ const reference: Docs.Reference = {
         name: "coat",
         signature: "coat?: { roughness?: number }",
         doc: "A clear coat over it.\n\nAs lacquer on a car.",
+        also: ["car paint", "varnish"],
         inside: "coat",
       },
     ],
@@ -231,6 +233,20 @@ describe("searching by example", () => {
     expect(Docs.answer(Result.getOrThrow(Docs.find(links, "Space.Material")), false)).toMatchObject({
       producers: ["Foley.whoosh"],
     })
+  })
+
+  it("finds complete alternate terms on exports and fields without leaking them into the docs", () => {
+    const search = Docs.index(reference)
+    expect(search("pbr")[0]?.name).toBe("Space.Material")
+    expect(search("surface-finish")[0]?.name).toBe("Space.Material")
+    expect(search("metallic car paint")[0]?.name).toBe("Space.Material.coat")
+    expect(search("varnish")[0]?.name).toBe("Space.Material.coat")
+    expect(search("varnish coat")[0]?.name).toBe("Space.Material.coat")
+    expect(search("varnish sky").map(({ name }) => name)).not.toContain("Space.Material.coat")
+    expect(search("paint")).toEqual([])
+    expect(search("finish")).toEqual([])
+    expect(shown("Space.Material", true)).not.toContain("surface finish")
+    expect(shown("Space.Material.coat")).not.toContain("varnish")
   })
 
   it("can use one informative term and never finds rain inside grain", () => {
