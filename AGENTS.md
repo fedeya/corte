@@ -17,6 +17,9 @@ Start from the brief and any references the user supplied. Look up material the 
 such as footage or facts about its subject. Skip comparisons with other video tools unless
 the user asks for one.
 
+Before writing a custom effect or reporting a limitation, search `bun run corte docs` for the
+effect and the underlying technique. Check the examples the search cites.
+
 Use the skill's film checks, inspect the rendered frames and deliver the video and editable
 source locally. This applies even when the film lives in `examples/`. Skip the workspace test
 suite for a film alone. Commit, push or open a pull request only if the user asks.
