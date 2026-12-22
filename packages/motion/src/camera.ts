@@ -127,6 +127,7 @@ const plan = (first: Scene.FrameTarget, moves: ReadonlyArray<Move>): Plan => ({
  * })
  * ```
  *
+ * @also pan and zoom, push in, ken burns
  * @category constructors
  */
 export const start = (target: Scene.FrameTarget): Plan => plan(target, [])
@@ -136,6 +137,7 @@ export const start = (target: Scene.FrameTarget): Plan => plan(target, [])
  * padding, in pixels after zoom. Use `{ padding: { x: 24, bottom: 160 } }` to leave room
  * for a lower third. The region stays exact for an outline outside the camera.
  *
+ * @also auto framing
  * @category constructors
  */
 export const fit = (target: NonNullable<Scene.FrameTarget["fit"]>, options: { readonly padding: Scene.Padding }) =>
@@ -146,6 +148,7 @@ export const fit = (target: NonNullable<Scene.FrameTarget["fit"]>, options: { re
  * move or change size inside it without pulling the camera along. For pixels of a source
  * image or video instead, use `Video.ref(id).region(rect)`.
  *
+ * @also static shot
  * @category constructors
  */
 export const fixed = (rect: Scene.Region) => ({ fixed: rect }) as const

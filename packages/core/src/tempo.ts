@@ -149,6 +149,7 @@ export const beats = (count: number): Effect.Effect<Duration.Duration, InvalidVa
  * How long `count` bars last at the tempo now. A count that isn't a number from 0 up fails with
  * `Film.InvalidValueError`.
  *
+ * @also measures
  * @category lengths
  */
 export const bars = (count: number): Effect.Effect<Duration.Duration, InvalidValueError, Tempo | Timeline> =>
@@ -225,6 +226,7 @@ const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, 
  * )
  * ```
  *
+ * @also snap to beat
  * @category waiting
  */
 export const next = (
@@ -307,6 +309,7 @@ const lineAt = Effect.fnUntraced(function* (of: "beat" | "bar", orNow: boolean) 
  * )
  * ```
  *
+ * @also cut on beat, beat markers
  * @category waiting
  */
 export const lines = (

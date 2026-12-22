@@ -86,7 +86,10 @@ export const Easing: Schema.Codec<Easing, Encoded> = Schema.Union([Preset, Cubic
 const PresetValue = Preset.pipe(brand)
 const preset = (name: typeof Preset.Type.name): Easing => Object.freeze(PresetValue.make({ name }))
 
-/** Progress at a constant rate. The default for progress, keyframes, and audio ramps.
+/**
+ * Progress at a constant rate. The default for progress, keyframes, and audio ramps.
+ *
+ * @also no easing
  * @category presets
  */
 export const linear = preset("linear")
@@ -106,7 +109,10 @@ export const easeOut = preset("easeOut")
  */
 export const easeInOut = preset("easeInOut")
 
-/** Pulls back below 0 before moving forward.
+/**
+ * Pulls back below 0 before moving forward.
+ *
+ * @also anticipation
  * @category presets
  */
 export const backIn = preset("backIn")
@@ -120,7 +126,10 @@ export const backIn = preset("backIn")
  */
 export const backOut = preset("backOut")
 
-/** Overshoots and oscillates as it settles.
+/**
+ * Overshoots and oscillates as it settles.
+ *
+ * @also wobble, jiggle, rubber band
  * @category presets
  */
 export const elasticOut = preset("elasticOut")
@@ -132,6 +141,7 @@ const decodeBezier = Schema.decodeSync(CubicBezier.pipe(brand))
  * Both x coordinates must be in [0, 1]. The y coordinates are finite and can overshoot.
  * Invalid control points throw a schema validation error.
  *
+ * @also custom curve, css timing
  * @category constructors
  */
 export const cubicBezier = (points: Omit<typeof CubicBezier.Type, "_tag">): Easing =>
@@ -171,6 +181,7 @@ const decodeSteps = Schema.decodeSync(Steps.pipe(brand))
  * export const opens = (now: Video.Now) => Animation.progress(now, { length: "1.2 seconds" }, { easing: shutter })
  * ```
  *
+ * @also hold keyframes, stepped
  * @category constructors
  */
 export const steps = (count: number): Easing => decodeSteps({ _tag: "Steps", count })
@@ -196,6 +207,7 @@ const decodeSpring = Schema.decodeSync(Spring.pipe(brand))
  * export const scale = (now: Video.Now) => Animation.progress(now, { length: "0.8 seconds" }, { easing: pop })
  * ```
  *
+ * @also bouncy, damped oscillation
  * @category constructors
  */
 export const spring = (options: Omit<typeof Spring.Type, "_tag">): Easing =>

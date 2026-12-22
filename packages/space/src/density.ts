@@ -112,6 +112,7 @@ const positive = (n: number) => Number.isFinite(n) && n >= 2 ** -126
  * export const drop = Space.tags.mesh(skin).material({ color: "#DD472C", roughness: 0.18 })
  * ```
  *
+ * @also particle to grid, splatting
  * @category constructors
  */
 export const density = (points: List<3, true>, options: Options): Grid<3, 1> => {

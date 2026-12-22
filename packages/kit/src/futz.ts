@@ -77,6 +77,7 @@ export const radio = ({ grit = 0.2 }: Speaker = {}): ReadonlyArray<Mix.Filter> =
  * export const ready = Effect.asVoid(Arcade.say("Player one. Ready!", { filters: Futz.megaphone() }))
  * ```
  *
+ * @also bullhorn, loudhailer
  * @category devices
  */
 export const megaphone = ({ grit = 0.6 }: Speaker = {}): ReadonlyArray<Mix.Filter> => [
@@ -89,6 +90,7 @@ export const megaphone = ({ grit = 0.6 }: Speaker = {}): ReadonlyArray<Mix.Filte
 /**
  * A voice over a walkie-talkie: narrower than a phone, and grainy.
  *
+ * @also two-way radio, comms
  * @category devices
  */
 export const walkieTalkie = ({ grit = 0.5 }: Speaker = {}): ReadonlyArray<Mix.Filter> => [
@@ -102,6 +104,7 @@ export const walkieTalkie = ({ grit = 0.5 }: Speaker = {}): ReadonlyArray<Mix.Fi
 /**
  * A voice over a stadium's speakers: pressed even, and ringing round the stands.
  *
+ * @also pa system, public address
  * @category devices
  */
 export const stadium = ({ tail = "2.5 seconds", wet = 0.4 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
@@ -123,6 +126,7 @@ export const room = ({ tail = "0.6 seconds", wet = 0.3 }: Acoustics = {}): Reado
 /**
  * A big empty hall.
  *
+ * @also auditorium
  * @category spaces
  */
 export const hall = ({ tail = "2.5 seconds", wet = 0.45 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
@@ -153,6 +157,7 @@ export const cave = ({ tail = "3 seconds", wet = 0.5 }: Acoustics = {}): Readonl
 /**
  * Behind a wall or a door: only the low end gets through.
  *
+ * @also muffled
  * @category spaces
  */
 export const nextRoom = (): ReadonlyArray<Mix.Filter> => [
@@ -184,6 +189,7 @@ export const underwater = (): ReadonlyArray<Mix.Filter> => [
  * export const growl = Effect.asVoid(Troll.say("Who goes there?", { filters: Futz.monster({ semitones: -9 }) }))
  * ```
  *
+ * @also demon voice, deep voice
  * @category characters
  */
 export const monster = ({
@@ -197,6 +203,7 @@ export const monster = ({
 /**
  * A chipmunk: moved by `semitones`, 9 by default, a sixth up.
  *
+ * @also helium voice, squeaky voice
  * @category characters
  */
 export const chipmunk = ({
@@ -243,6 +250,7 @@ export const ghost = ({ tail = "3 seconds", wet = 0.6 }: Acoustics = {}): Readon
  * )
  * ```
  *
+ * @also duck music
  * @category mixing
  */
 export const underDialogue = (options: Omit<Mix.Sidechain, "_tag" | "sidechain"> = {}) => {

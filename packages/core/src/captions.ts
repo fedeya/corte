@@ -63,6 +63,7 @@ export interface Options {
 /**
  * The usual subtitle: the line, wrapped, on a rounded box centered near the bottom of the frame.
  *
+ * @also burned in captions
  * @category drawing
  */
 export const box = ({
@@ -143,6 +144,7 @@ const clock = (frame: number, fps: FrameRate, separator: "," | ".") => {
  * SubRip: each cue's speaker, when it has one, goes before its line, as `SPEAKER: line`. Its frames
  * are counted at `fps`, the film's, `prepared.video.fps`.
  *
+ * @also export subtitles, sidecar file
  * @category export
  */
 export const toSrt = (list: ReadonlyArray<Cue>, fps: FrameRate) =>
@@ -160,6 +162,7 @@ const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "
  * WebVTT: each cue's speaker, when it has one, tags its voice, as `<v SPEAKER>line`. Its frames are
  * counted at `fps`, the film's, `prepared.video.fps`.
  *
+ * @also web subtitles, sidecar file
  * @category export
  */
 export const toVtt = (list: ReadonlyArray<Cue>, fps: FrameRate) =>

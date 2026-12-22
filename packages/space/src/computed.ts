@@ -53,6 +53,7 @@ export const RunOf = Symbol.for("corte/Space/Computed/run")
  * `positions`, `colors`, `diameters` or `opacities`, to a `Space.shader` attribute, or to a compute
  * program's attribute. `bounds` holds what its program declared it stays within.
  *
+ * @also compute buffer
  * @category models
  */
 export class Computed<N extends Size = Size, Bounded extends boolean = boolean> {

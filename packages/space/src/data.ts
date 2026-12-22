@@ -10,7 +10,11 @@ export type Picture = NonNullable<Paint<unknown>["texture"]>
 
 type Numbers = Float32Array | ReadonlyArray<number>
 
-/** A grid made by Space.grid, backed by numbers or a compute output. @category models */
+/**
+ * A grid made by Space.grid, backed by numbers or a compute output. @category models
+ *
+ * @also voxel grid
+ */
 export type Grid<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> = Data.Grid<D, N, Computed>
 /**
  * A list made by Space.list. With `Bounded` set to `true`, only numbers and
@@ -74,6 +78,7 @@ export const isList = Schema.is(Schema.instanceOf(Data.List<Size, Computed>))
  * export const ground = Space.grid(heights, { cells: [64, 64], low: [-4, -4], high: [4, 4] })
  * ```
  *
+ * @also voxel field, volume data
  * @category constructors
  */
 export function grid<

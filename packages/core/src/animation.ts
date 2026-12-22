@@ -282,6 +282,7 @@ const isEasing = Schema.is(Easing.Easing)
  * export const needle = (db: number) => Animation.interpolate(db, [[-60, 8], [-6, 540]])
  * ```
  *
+ * @also tween, lerp
  * @category motion
  */
 export function interpolate<
@@ -506,6 +507,7 @@ const faded = (share: number) => Easing.evaluate(Easing.easeInOut, Math.min(1, M
  *   )
  * ```
  *
+ * @also pose blending
  * @category motion
  */
 export const overlay: {
@@ -725,6 +727,7 @@ export const overrideToInterpolator =
  * export const pop = (beats: number) => Animation.progress(beats, { from: 0, to: 1 }, { easing: Easing.backOut })
  * ```
  *
+ * @also map range, normalized time
  * @category motion
  */
 export function progress(t: number, span: Between, options?: Options): number
@@ -793,6 +796,7 @@ const between = (t: number, { from, to }: Between): number => {
  * 7 is `random(seed, 7, 0)`, its y `random(seed, 7, 1)`. Frames are drawn in any order, so
  * randomness here is a function of what it's for, not the next number from a stream.
  *
+ * @also seeded rng
  * @category randomness
  */
 export const random = (seed: number, ...keys: ReadonlyArray<number>): number => hash(seed, keys) / 2 ** 32
@@ -803,6 +807,7 @@ export const random = (seed: number, ...keys: ReadonlyArray<number>): number => 
  * `noise(frame / 10, seed)` changes its mind about every ten frames. Add a few at different
  * speeds for something rougher.
  *
+ * @also camera shake, jitter
  * @category randomness
  */
 export const noise = (t: number, seed = 0): number => {
@@ -866,6 +871,7 @@ export type EmissionOptions = (
  *     })
  * ```
  *
+ * @also particle emitter, particle system
  * @category motion
  */
 export const emit = (now: Clock.Now, options: EmissionOptions): ReadonlyArray<Emission> => {

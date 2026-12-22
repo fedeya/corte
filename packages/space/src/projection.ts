@@ -50,6 +50,7 @@ const chain = (placements: ReadonlyArray<Placement>, options: PlacementOptions |
  * export const forFly = Space.placement([herd, cow], { in: [herd] })([0, 1.1, -0.8])
  * ```
  *
+ * @also local to world
  * @category projection
  */
 export const placement = (
@@ -66,6 +67,7 @@ const Column = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema
  * A 4 by 4 matrix, four columns of four numbers, as WGSL's `mat4x4f` and SkSL's `float4x4` read it:
  * declare a GPU program's parameter with it, and `Space.matrix` makes one from where a part is.
  *
+ * @also mat4, transform matrix
  * @category models
  */
 export const Matrix = Schema.Tuple([Column, Column, Column, Column])
@@ -107,6 +109,7 @@ export type Matrix = typeof Matrix.Type
  * })
  * ```
  *
+ * @also model matrix
  * @category projection
  */
 export const matrix = (placements: ReadonlyArray<Placement>, options?: PlacementOptions): Matrix => {
@@ -189,6 +192,7 @@ export const surfacePoint = (
  * })
  * ```
  *
+ * @also orient to vector, align axis
  * @category worlds
  */
 export const along = (direction: Vec3): Vec3 => {
@@ -227,6 +231,7 @@ export interface Span extends Placement {
  * })
  * ```
  *
+ * @also connect two points
  * @category worlds
  */
 export const between = (a: Vec3, b: Vec3, width: number): Span => {
@@ -243,6 +248,7 @@ export const between = (a: Vec3, b: Vec3, width: number): Span => {
  * coordinates, and its depth, the distance in front of the camera. Nothing for a point behind a
  * perspective camera or outside the clipping planes. Labels, captions and 2D shapes follow 3D things with it.
  *
+ * @also world to screen
  * @category projection
  */
 export const project = (

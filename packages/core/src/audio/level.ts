@@ -27,6 +27,7 @@ export type Point<At extends string = never> = readonly [at: Span.Span | At, val
  * last's; a point's easing shapes the way to it, as `Animation.interpolate`'s do. Written apart from
  * where it's used, annotate it, `const by: Mix.Envelope<"peak"> = [...]`, so its points stay points.
  *
+ * @also automation curve, volume keyframes
  * @category models
  */
 export type Envelope<At extends string = never> = readonly [

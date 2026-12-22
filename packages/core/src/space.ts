@@ -291,6 +291,7 @@ export type { Track, Clip, Skin } from "@corte/assets/internal/meshes"
  * names have an index in their key. Each part associates a range of triangles
  * in the rest mesh with its owning node. Rigid parts share their local geometry.
  *
+ * @also gltf nodes, imported model hierarchy
  * @category meshes
  */
 export interface ModelScene {
@@ -350,6 +351,7 @@ export {
  * from the top. Its clear parts are holes. A picture in a file is an `Assets.image`, and one
  * drawn every frame a `Video.texture`.
  *
+ * @also procedural texture
  * @category textures
  */
 export interface Texture {
@@ -379,6 +381,7 @@ export interface Texture {
  * export const sky: Space.Environment["sky"] = {kind:"panorama",panorama:studio}
  * ```
  *
+ * @also procedural hdri, environment map, skybox texture, hdri
  * @category textures
  */
 export interface Panorama {
@@ -460,6 +463,7 @@ const PointsShape = Schema.Struct({
  * `"center"`. Give the back or rim a name in `names` to paint it with `.materials(...)`.
  * Used by procedural shapes and `Space.thicken`.
  *
+ * @also shell thickness
  * @category models
  */
 export const Wall = WallSchema
@@ -511,14 +515,21 @@ export { type ClosedCurve, Curve, type OpenCurve }
  * ior, thickness, dispersion and `effectiveDispersion`), `layers` (anisotropy, its direction
  * `along`, `"none"` where the mesh has no texture coordinates, iridescence and sheen) and `unread`.
  *
+ * @also pbr
  * @category worlds
  */
 export const Material = Schema.Struct({
   /**
    * How rough its surface is, from 0, a mirror, to 1, chalk. Once it shines, 0.5 by default.
+   *
+   * @also glossiness, shininess
    */
   roughness: Schema.optionalKey(Share),
-  /** How much of a metal it is, from 0 to 1: metal reflects in its own color. 0 by default. */
+  /**
+   * How much of a metal it is, from 0 to 1: metal reflects in its own color. 0 by default.
+   *
+   * @also metallic
+   */
   metalness: Schema.optionalKey(Share),
   /**
    * A clear coat over it, as lacquer on a car's paint, varnish on wood or the gloss on a phone:
@@ -527,6 +538,8 @@ export const Material = Schema.Struct({
    * the coat's own, 0.03 by default as in Blender; `strength`, from 0 to 1, how much coat there
    * is, 1 by default, and 0 as if there were none. Under a coat, a rough or matte surface still
    * looks rough or matte. An `unlit` thing has no coat.
+   *
+   * @also car paint
    */
   coat: Schema.optionalKey(
     Schema.Struct({ roughness: Schema.optionalKey(Share), strength: Schema.optionalKey(Share) }),
@@ -555,6 +568,8 @@ export const Material = Schema.Struct({
    *   color: "#C8CCD0", metalness: 1, roughness: 0.3, anisotropy: { strength: 0.8, rotation: 90 },
    * })
    * ```
+   *
+   * @also brushed metal, anisotropic reflection
    */
   anisotropy: Schema.optionalKey(
     Schema.Struct({ strength: Schema.optionalKey(Share), rotation: Schema.optionalKey(Schema.Finite) }),
@@ -578,6 +593,8 @@ export const Material = Schema.Struct({
    *   color: "#FFFFFF", transmission: 1, roughness: 0, iridescence: { thickness: 380, ior: 1.33 },
    * })
    * ```
+   *
+   * @also thin film
    */
   iridescence: Schema.optionalKey(
     Schema.Struct({
@@ -604,6 +621,8 @@ export const Material = Schema.Struct({
    *   color: "#5A1030", matte: true, sheen: { color: "#FFB0C8", roughness: 0.4 },
    * })
    * ```
+   *
+   * @also fabric shader
    */
   sheen: Schema.optionalKey(
     Schema.Struct({
@@ -616,11 +635,15 @@ export const Material = Schema.Struct({
    * How much it glows, lit or not: 0 by default, and 1 where its mesh's surface glows in a color
    * of its own, as a glTF model's lights do, at its `emissive_strength`. Above 1 it blooms, with
    * `bloom`. It glows in its own color, or in its surface's.
+   *
+   * @also self illumination, glowing material
    */
   emission: Schema.optionalKey(NonNegative),
   /**
    * Coverage from 0 to 1 (default 1). Fades the entire surface, reflections included.
    * Multiplies a blended picture's alpha and each copy's opacity. Use transmission for glass.
+   *
+   * @also transparency
    */
   opacity: Schema.optionalKey(Share),
   /**
@@ -642,6 +665,8 @@ export const Material = Schema.Struct({
   /**
    * Distance along the refracted ray in the mesh's local units. Zero (default) is a thin
    * sheet with no displacement. The placement scales this distance with the mesh.
+   *
+   * @also refraction depth
    */
   thickness: Schema.optionalKey(NonNegative),
   /**
@@ -663,13 +688,19 @@ export const Material = Schema.Struct({
    * `false` takes back a `matte: true` under it, as `materials` over a thing's `material`.
    */
   matte: Schema.optionalKey(Schema.Boolean),
-  /** Toon shading: light in this many bands instead of smoothly, and hard highlights. */
+  /**
+   * Toon shading: light in this many bands instead of smoothly, and hard highlights.
+   *
+   * @also cartoon shader
+   */
   toon: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
   /**
    * Shows its color and texture as they are, whatever the light: no sun, lamps, shading,
    * environment lighting or darker corners, though fog still veils it with distance.
    * An explicit flat mirror still mixes its camera image over this base. A screen showing a
    * scene, a sign, a sprite, a backdrop. `emission` still makes it glow on top.
+   *
+   * @also flat color, shadeless
    */
   unlit: Schema.optionalKey(Schema.Boolean),
   /**
@@ -680,6 +711,8 @@ export const Material = Schema.Struct({
    * wrong side. `false` draws only the side they face, as a closed mesh needs, and skips the ones
    * turned away. As its mesh's `doubleSided` says by default: planes, open sweeps and OBJ files
    * both sides, other meshes one, and a glTF model's parts as their own materials say.
+   *
+   * @also backface culling, two sided
    */
   doubleSided: Schema.optionalKey(Schema.Boolean),
   /**

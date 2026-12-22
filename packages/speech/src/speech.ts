@@ -32,6 +32,7 @@ export type Model = typeof Model.Type
  * `Speech.Voice`'s `acts` asks of it. Chatterbox acts an intensity, and copies a voice from a
  * recording: a WAV's file URL, `new URL("./villain.wav", import.meta.url)`.
  *
+ * @also available voices
  * @category speech models
  */
 export interface Cast {
@@ -71,6 +72,7 @@ export class Transcriber extends Context.Service<
  * hearing` downloads; it needs `onnxruntime-node`. The model loads each time it's asked, for all
  * the sounds it's given, so hand it every line at once.
  *
+ * @also speech to text, transcription, asr
  * @category hearing
  */
 export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem | Path.Path> = Layer.effect(
@@ -121,6 +123,7 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
  * export const cast = Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.92 }))
  * ```
  *
+ * @also tts, voiceover
  * @category voices
  */
 export const model = <const M extends Model>(
