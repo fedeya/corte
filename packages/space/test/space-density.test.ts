@@ -66,7 +66,10 @@ it.effect.skipIf(!spaceReady)("reconstructs GPU positions and replays a split af
         program: "Space.density",
         count: 31 * 15 * 15,
         params: settings,
-        lists: [{ name: "positions", count: 2, from: "Drops.position" }],
+        lists: [
+          { name: "positions", count: 2, from: "Drops.position" },
+          { name: "coordinates", count: 61 },
+        ],
       },
     ])
     const { look } = yield* skiaOver(film.assets)
@@ -147,5 +150,22 @@ it.effect.skipIf(!spaceReady)("samples the same moving particle at 24 and 60 fps
         expect(image.at(48, 48)).toEqual(index === 0 ? [0, 0, 0] : [255, 0, 0])
       }
     }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("samples a narrow kernel at the same decimal corner as an analytic shape", () =>
+  Effect.gen(function* () {
+    const position = [0.9, 0, 0] as const
+    const radius = 1e-7
+    const particleVolume = 1e-21
+    const fluid = Space.density(Space.list(position, { size: 3 }), { radius, particleVolume, cellSize: 0.1 })
+    const peak = Math.fround(((315 / (64 * Math.PI)) * Math.fround(particleVolume)) / Math.fround(radius) ** 3)
+    const cut = Space.field.ball({ position, radius, strength: -peak })
+    const result = Space.field.toGrid(Space.field.sum(fluid, cut), fluid)
+    const count = fluid.cells.reduce((n, m) => n * m, 1)
+    const reference = new Float32Array(count)
+    reference[Math.floor(count / 2)] = peak
+    yield* checkSamples(fluid, reference)
+    yield* checkSamples(result, new Float32Array(count))
   }).pipe(Effect.provide(services)),
 )

@@ -160,8 +160,8 @@ const contribution = (source: Source, crop: Crop | undefined): Contribution | st
 const invalid = (issue: string) => empty(1, "Space.field.toGrid: " + issue)
 
 const sample = (self: Field, options: Options): SampledGrid => {
-  const cellSize = Math.fround(options.cellSize)
-  if (!positive(cellSize)) return invalid("give cellSize a positive finite GPU number")
+  const { cellSize } = options
+  if (!positive(Math.fround(cellSize))) return invalid("give cellSize a positive finite GPU number")
   if ((options.low === undefined) !== (options.high === undefined)) return invalid("give both low and high corners")
   const crop = options.low === undefined ? undefined : options
   const parts: Array<Contribution> = []

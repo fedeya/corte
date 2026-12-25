@@ -2,7 +2,7 @@ import { type Definition, maxPoints } from "@corte/core/internal/space-engine"
 import { type Bounds, Computed, isComputed } from "./computed.ts"
 import type { List } from "./data.ts"
 import { insertRow, spatialWidth } from "./step-neighbors.ts"
-import { axes, empty, lattice, positive, SampledGrid } from "./sampled-grid.ts"
+import { axes, coordinates, empty, lattice, positive, SampledGrid } from "./sampled-grid.ts"
 
 interface Options {
   readonly radius: number
@@ -16,7 +16,7 @@ interface Options {
 const program: Definition = {
   name: "Space.density",
   params: [
-    ["first", "vec3f"],
+    ["low", "vec3f"],
     ["cells", "vec3f"],
     ["cellSize", "f32"],
     ["radius", "f32"],
@@ -25,11 +25,14 @@ const program: Definition = {
     ["inverseWidth", "f32"],
   ],
   camera: [],
-  inputs: [{ name: "positions", kind: "list", size: 3 }],
+  inputs: [
+    { name: "positions", kind: "list", size: 3 },
+    { name: "coordinates", kind: "list", size: 1 },
+  ],
   compute: {
     outputs: [{ name: "value", size: 1 }],
     index: `fn filmBin(p: vec3f, params: FilmParams) -> vec3i {
-  let origin = floor(params.first * params.cellSize * params.inverseWidth);
+  let origin = floor(params.low * params.inverseWidth);
   let cell = floor(p * params.inverseWidth) - origin;
   return vec3i(clamp(cell, vec3f(0), params.cells - vec3f(1)));
 }
@@ -44,7 +47,7 @@ ${insertRow("heads")}
     wgsl: `let dims = vec3u(params.cells);
 let i = input.index;
 let xyz = vec3u(i % dims.x, i / dims.x % dims.y, i / (dims.x * dims.y));
-let p = (params.first + vec3f(xyz)) * params.cellSize;
+let p = vec3f(load_coordinates(xyz.x), load_coordinates(dims.x + xyz.y), load_coordinates(dims.x + dims.y + xyz.z));
 let home = filmBin(p, params);
 let start = max(home - vec3i(1), vec3i(0));
 let end = min(home + vec3i(1), vec3i(dims) - vec3i(1));
@@ -112,10 +115,10 @@ export const density = (points: List<3, true>, options: Options): SampledGrid =>
   if (points.size !== 3) return invalid("give a list of xyz positions with size 3")
   if (points.count > maxPoints) return invalid(`give at most ${maxPoints} particles, got ${points.count}`)
   const radius = Math.fround(options.radius)
-  const cellSize = Math.fround(options.cellSize)
+  const { cellSize } = options
   const particleVolume = Math.fround(options.particleVolume)
   for (const [key, value] of Object.entries({ radius, cellSize, particleVolume })) {
-    if (!positive(value)) return invalid(`give ${key} a positive finite GPU number, got ${value}`)
+    if (!positive(Math.fround(value))) return invalid(`give ${key} a positive finite GPU number, got ${value}`)
   }
   if (points.count === 0) return empty(cellSize)
   const peak = Math.fround(((315 / (64 * Math.PI)) * particleVolume) / radius ** 3)
@@ -136,15 +139,15 @@ export const density = (points: List<3, true>, options: Options): SampledGrid =>
     high: axes((i) => (box.high[i] ?? Number.NaN) + radius),
   })
   if (typeof samples === "string") return invalid(samples)
-  const { count, first, cells } = samples
+  const { count, low, cells } = samples
   const field = new Computed(
     {
       program,
       count,
-      params: { first, cells, radius, cellSize, particleVolume, peak, inverseWidth },
+      params: { low, cells, radius, cellSize, particleVolume, peak, inverseWidth },
       attributes: {},
       bounds: {},
-      data: { positions: points },
+      data: { positions: points, coordinates: coordinates(samples) },
       issue: undefined,
     },
     "value",

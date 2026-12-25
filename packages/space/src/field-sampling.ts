@@ -3,13 +3,13 @@ import { maxPoints } from "@corte/core/internal/space-engine"
 import { compute } from "./compute.ts"
 import { type Grid, grids, list } from "./data.ts"
 import type { Contribution } from "./field.ts"
-import { axes, type Box, indexOffset, type Lattice, SampledGrid } from "./sampled-grid.ts"
+import { axes, type Box, coordinates, indexOffset, type Lattice, SampledGrid } from "./sampled-grid.ts"
 import { input, wgsl } from "./wgsl.ts"
 
 // For each block of samples, store just the intersecting sources in author
 // order. Coarsen the index (never the grid) if broad sources overlap many
 // blocks. Every index and offset must be exactly representable as a float.
-const tiles = (parts: ReadonlyArray<Box>, { cells, low, cellSize }: Lattice) => {
+const tiles = (parts: ReadonlyArray<Box>, { cells, origin, cellSize }: Lattice) => {
   let width = 8
   for (;;) {
     const dims = axes((i) => Math.ceil(cells[i] / width))
@@ -18,8 +18,8 @@ const tiles = (parts: ReadonlyArray<Box>, { cells, low, cellSize }: Lattice) => 
     const spans: Array<{ start: Box["low"]; end: Box["high"] }> = []
     for (const part of parts) {
       // Round outwards by a sample to include endpoints after f32 conversion.
-      const start = axes((i) => Math.max(0, Math.floor(((part.low[i] - low[i]) / cellSize - 1) / width)))
-      const end = axes((i) => Math.min(dims[i] - 1, Math.floor(((part.high[i] - low[i]) / cellSize + 1) / width)))
+      const start = axes((i) => Math.max(0, Math.floor(((part.low[i] - origin[i]) / cellSize - 1) / width)))
+      const end = axes((i) => Math.min(dims[i] - 1, Math.floor(((part.high[i] - origin[i]) / cellSize + 1) / width)))
       const extent = axes((i) => Math.max(0, end[i] - start[i] + 1))
       entries += extent[0] * extent[1] * extent[2]
       if (entries > maxPoints) break
@@ -54,6 +54,7 @@ const tiles = (parts: ReadonlyArray<Box>, { cells, low, cellSize }: Lattice) => 
   }
 }
 
+const axis = input.list("coordinates")
 const vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
 const offsets = input.list("offsets")
 const indices = input.list("indices")
@@ -67,8 +68,6 @@ const evaluate = compute("Space.field.toGrid", {
     cells: vector,
     low: vector,
     high: vector,
-    first: vector,
-    offset: vector,
     cellSize: Schema.Finite,
     tileSize: Schema.Finite,
     balls: Schema.Finite,
@@ -82,8 +81,7 @@ const evaluate = compute("Space.field.toGrid", {
     let n = vec3u(params.cells);
     let i = input.index;
     let xyz = vec3u(i % n.x, i / n.x % n.y, i / (n.x * n.y));
-    let at = params.offset + (params.first + vec3f(xyz)) * params.cellSize;
-    let p = select(at, params.high, xyz == n - vec3u(1));
+    let p = vec3f(${axis.load}(xyz.x), ${axis.load}(n.x + xyz.y), ${axis.load}(n.x + n.y + xyz.z));
     let width = u32(params.tileSize);
     let dims = (n + vec3u(width - 1u)) / width;
     let tile = xyz / width;
@@ -147,7 +145,12 @@ export const sampleSources = (parts: ReadonlyArray<Contribution>, box: Lattice, 
     }
   }
   const result = evaluate.with({
-    ...box,
+    count: box.count,
+    cells: box.cells,
+    low: box.low,
+    high: box.high,
+    cellSize: box.cellSize,
+    coordinates: coordinates(box),
     ...counts,
     tileSize: index.width,
     gridCount: sources.length,

@@ -208,3 +208,66 @@ it("preserves explicit component counts in stored grid options", () => {
   // @ts-expect-error Each grid in the collection must have three components.
   program.with({ count: 1, wind, frames: Space.grids([scalar]) })
 })
+
+it.effect.skipIf(!spaceReady)("reads shifted decimal grids on their inclusive boundary", () =>
+  Effect.gen(function* () {
+    const bounds = { low: [-0.1, -0.1, -0.1], high: [0.1, 0.1, 0.1] } as const
+    const corners = Space.grid(
+      Float32Array.from({ length: 27 }, (_, i) => i + 1),
+      { ...bounds, cells: [3, 3, 3], at: "corners" },
+    )
+    const centers = Space.grid([100], { ...bounds, cells: [1, 1, 1] })
+    // Moving one face in by one f32 step excludes the first plane.
+    const inset = Space.grid([1000], { ...bounds, low: [-0.099999994, -0.1, -0.1], cells: [1, 1, 1] })
+    const field = F.toGrid(F.sumAll([corners, centers, inset]), { cellSize: 0.1, low: [-1, -1, -1], high: [1, 1, 1] })
+    const reference = new Float32Array(21 ** 3)
+    for (let z = 0; z < 3; z++) {
+      for (let y = 0; y < 3; y++) {
+        for (let x = 0; x < 3; x++) {
+          reference[x + 9 + 21 * (y + 9 + 21 * (z + 9))] = 1 + x + 3 * y + 9 * z + 100 + (x === 0 ? 0 : 1000)
+        }
+      }
+    }
+    yield* checkSamples(field, reference)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("includes zero in a shifted crop with asymmetric decimal endpoints", () =>
+  Effect.gen(function* () {
+    const grid = Space.grid(new Float32Array(8).fill(1), {
+      cells: [2, 2, 2],
+      low: origin,
+      high: [0.1, 0.1, 0.1],
+      at: "corners",
+    })
+    const field = F.toGrid(grid, { cellSize: 0.1, low: [-1.8, 0, 0], high: [0.6, 0.1, 0.1] })
+    yield* checkSamples(
+      field,
+      Float32Array.from({ length: 100 }, (_, i) => (i % 25 === 18 || i % 25 === 19 ? 1 : 0)),
+    )
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("includes decimal grid boundaries with automatic bounds", () =>
+  Effect.gen(function* () {
+    const grid = Space.grid([1], { cells: [1, 1, 1], low: origin, high: [0.9, 0.9, 0.9] })
+    const field = F.toGrid(grid, { cellSize: 0.1 })
+    expect(field.cells).toEqual([12, 12, 12])
+    yield* verify(field, (x, y, z) => ([x, y, z].every((v) => v > -0.05 && v < 0.95) ? 1 : 0))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("evaluates thin planes at the same zero as grids", () =>
+  Effect.gen(function* () {
+    const plane = F.plane({ position: origin, normal: [1, 0, 0], radius: 1e-8 })
+    const field = F.toGrid(plane, { cellSize: 0.1, low: [-1.8, 0, 0], high: [0.6, 0.1, 0.1] })
+    yield* checkSamples(
+      field,
+      Float32Array.from({ length: 100 }, (_, i) => (i % 25 === 18 ? 1 : 0)),
+    )
+  }).pipe(Effect.provide(services)),
+)
+
+it("rejects fractional intervals in long sampling boxes", () => {
+  expect(F.toGrid(ball, { low: origin, high: [1_000_000.2, 1, 1], cellSize: 1 }).issue).toContain("whole number")
+})
