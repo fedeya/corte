@@ -351,7 +351,7 @@ export type AnyInput =
 /** A grid of numbers of 1 to 3 dimensions, `size` floats a cell (1 by default), clamped past its box unless `edge` says. */
 function grid<const K extends string, const D extends 1 | 2 | 3>(
   name: K,
-  shape: { readonly dimensions: D; readonly edge?: Edge },
+  shape: { readonly dimensions: D; readonly size?: never; readonly edge?: Edge },
 ): GridInput<K, D, 1>
 function grid<const K extends string, const D extends 1 | 2 | 3, const N extends Size>(
   name: K,
@@ -364,7 +364,7 @@ function grid(name: string, shape: { readonly dimensions: 1 | 2 | 3; readonly si
 /** Grids of numbers of one dimensionality and size, read by index. */
 function grids<const K extends string, const D extends 1 | 2 | 3>(
   name: K,
-  shape: { readonly dimensions: D; readonly edge?: Edge },
+  shape: { readonly dimensions: D; readonly size?: never; readonly edge?: Edge },
 ): GridsInput<K, D, 1>
 function grids<const K extends string, const D extends 1 | 2 | 3, const N extends Size>(
   name: K,

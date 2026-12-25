@@ -185,3 +185,26 @@ it.effect.skipIf(!spaceReady)("cancels a sampled field far from the origin on it
     yield* verify(F.toGrid(pair, { cellSize: 0.04 }), () => 0)
   }).pipe(Effect.provide(services)),
 )
+
+it("preserves explicit component counts in stored grid options", () => {
+  const layout = { cells: [2, 2, 2], low: origin, high: [1, 1, 1], size: 3 } as const
+  const shape = { dimensions: 3, size: 3 } as const
+  const wind = Space.grid(new Float32Array(24), layout)
+  const input = Space.input.grid("wind", shape)
+  const frames = Space.input.grids("frames", shape)
+  expectTypeOf(wind.size).toEqualTypeOf<3>()
+  expectTypeOf(input.size).toEqualTypeOf<3>()
+  expectTypeOf(frames.size).toEqualTypeOf<3>()
+  // @ts-expect-error A stored vector layout cannot supply a scalar field.
+  expect(F.toGrid(wind, box).issue).toContain("scalar")
+  const program = Space.compute("Wind", {
+    outputs: { speed: { size: 1 } },
+    wgsl: Space.wgsl`output.speed = length(${input.load}(vec3u(0)) + ${frames.load}(0u, vec3u(0)));`,
+  })
+  const scalar = Space.grid(new Float32Array(8), { ...layout, size: 1 })
+  program.with({ count: 1, wind, frames: Space.grids([wind]) })
+  // @ts-expect-error The vector input requires three components.
+  program.with({ count: 1, wind: scalar, frames: Space.grids([wind]) })
+  // @ts-expect-error Each grid in the collection must have three components.
+  program.with({ count: 1, wind, frames: Space.grids([scalar]) })
+})

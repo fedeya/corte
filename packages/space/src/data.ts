@@ -86,7 +86,13 @@ export function grid<
   V extends Numbers | Computed<1>,
 >(
   values: V,
-  options: { readonly cells: C; readonly low: Axes<C["length"]>; readonly high: Axes<C["length"]>; readonly at?: At },
+  options: {
+    readonly cells: C
+    readonly size?: never
+    readonly low: Axes<C["length"]>
+    readonly high: Axes<C["length"]>
+    readonly at?: At
+  },
 ): Data.Grid<C["length"], 1, Extract<V, Computed>>
 export function grid<
   const C extends readonly [number] | readonly [number, number] | readonly [number, number, number],
