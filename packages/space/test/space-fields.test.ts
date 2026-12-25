@@ -271,3 +271,20 @@ it.effect.skipIf(!spaceReady)("evaluates thin planes at the same zero as grids",
 it("rejects fractional intervals in long sampling boxes", () => {
   expect(F.toGrid(ball, { low: origin, high: [1_000_000.2, 1, 1], cellSize: 1 }).issue).toContain("whole number")
 })
+
+it.effect.skipIf(!spaceReady)("binds an ordered index only when a block can skip a source", () =>
+  Effect.gen(function* () {
+    const constant = (x: number) => Space.grid([x], { cells: [1, 1, 1], low: box.low, high: box.high })
+    const broad = F.sumAll([constant(1e8), constant(1), constant(-1e8), constant(2)])
+    for (const indexed of [false, true]) {
+      const field = F.toGrid(indexed ? F.sum(broad, ball) : broad, box)
+      const film = yield* prepare(() => draw(field))
+      const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+      const lists = layout.flatMap((item) => item.computes ?? []).flatMap((run) => run.lists ?? [])
+      for (const name of ["indices", "offsets"]) {
+        expect(lists.some((list) => list.name === name)).toBe(indexed)
+      }
+      yield* verify(field, (x, y, z) => 2 + (indexed ? profile(x * x + y * y + z * z) : 0))
+    }
+  }).pipe(Effect.provide(services)),
+)

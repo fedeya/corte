@@ -29,6 +29,9 @@ const tiles = (parts: ReadonlyArray<Box>, { cells, origin, cellSize }: Lattice) 
       width *= 2
       continue
     }
+    // Every block would contain the original sequence, including after
+    // coarsening. Skip both index buffers and their GPU reads.
+    if (entries === parts.length * nx * ny * nz) return undefined
     const offsets = new Float32Array(nx * ny * nz + 1)
     const visit = (f: (tile: number, index: number) => void) => {
       for (const [index, { start, end }] of spans.entries()) {
@@ -61,35 +64,29 @@ const indices = input.list("indices")
 const records = input.list("records", { size: 4 })
 const fields = input.grids("fields", { dimensions: 3, edge: "clamp" })
 
-// A single program for all counts and shapes. Changing a radius, adding
-// a source or moving the box only changes the bound data.
-const evaluate = compute("Space.field.toGrid", {
-  params: Schema.Struct({
+// Both loops accumulate the same records in author order. Only the
+// indexed program binds offsets and indices.
+const layout = {
+  params: {
     cells: vector,
     low: vector,
     high: vector,
     cellSize: Schema.Finite,
-    tileSize: Schema.Finite,
     balls: Schema.Finite,
     ellipsoids: Schema.Finite,
     planes: Schema.Finite,
     negative: Schema.Finite,
     gridCount: Schema.Finite,
-  }),
-  outputs: { value: { size: 1 } },
-  wgsl: wgsl`
+  },
+  outputs: { value: { size: 1 as const } },
+}
+const sample = wgsl`
     let n = vec3u(params.cells);
     let i = input.index;
     let xyz = vec3u(i % n.x, i / n.x % n.y, i / (n.x * n.y));
     let p = vec3f(${axis.load}(xyz.x), ${axis.load}(n.x + xyz.y), ${axis.load}(n.x + n.y + xyz.z));
-    let width = u32(params.tileSize);
-    let dims = (n + vec3u(width - 1u)) / width;
-    let tile = xyz / width;
-    let t = tile.x + dims.x * (tile.y + dims.y * tile.z);
-    let end = u32(${offsets.load}(t + 1u));
-    var total = 0.0;
-    for (var j = u32(${offsets.load}(t)); j < end; j++) {
-      let base = u32(${indices.load}(j)) * 4u;
+    var total = 0.0;`
+const accumulate = wgsl`
       let center = ${records.load}(base);
       let a = ${records.load}(base + 1u);
       let b = ${records.load}(base + 2u);
@@ -110,6 +107,33 @@ const evaluate = compute("Space.field.toGrid", {
         let q = max(0.0, 1.0 - dot(v, v));
         total += center.w * q * q * q * q;
       }
+`
+
+const direct = compute("Space.field.toGrid", {
+  params: Schema.Struct(layout.params),
+  outputs: layout.outputs,
+  wgsl: wgsl`
+    ${sample}
+    let end = ${records.count}();
+    for (var base = 0u; base < end; base += 4u) {
+      ${accumulate}
+    }
+    output.value = total;`,
+})
+
+const indexed = compute("Space.field.toGrid", {
+  params: Schema.Struct({ ...layout.params, tileSize: Schema.Finite }),
+  outputs: layout.outputs,
+  wgsl: wgsl`
+    ${sample}
+    let width = u32(params.tileSize);
+    let dims = (n + vec3u(width - 1u)) / width;
+    let tile = xyz / width;
+    let t = tile.x + dims.x * (tile.y + dims.y * tile.z);
+    let end = u32(${offsets.load}(t + 1u));
+    for (var j = u32(${offsets.load}(t)); j < end; j++) {
+      let base = u32(${indices.load}(j)) * 4u;
+      ${accumulate}
     }
     output.value = total;`,
 })
@@ -144,7 +168,7 @@ export const sampleSources = (parts: ReadonlyArray<Contribution>, box: Lattice, 
       for (const [j, row] of part.rows.entries()) packed.set(row, base + 4 * (j + 1))
     }
   }
-  const result = evaluate.with({
+  const bindings = {
     count: box.count,
     cells: box.cells,
     low: box.low,
@@ -152,12 +176,12 @@ export const sampleSources = (parts: ReadonlyArray<Contribution>, box: Lattice, 
     cellSize: box.cellSize,
     coordinates: coordinates(box),
     ...counts,
-    tileSize: index.width,
     gridCount: sources.length,
-    offsets: list(index.offsets),
-    indices: list(index.indices),
     records: list(packed, { size: 4 }),
     fields: grids(sources),
-  })
+  }
+  const result = index
+    ? indexed.with({ ...bindings, tileSize: index.width, offsets: list(index.offsets), indices: list(index.indices) })
+    : direct.with(bindings)
   return new SampledGrid(box, result.value)
 }
