@@ -44,6 +44,7 @@ export type { Filter } from "./audio/mix-filter.ts"
 /**
  * Cuts what is below `frequency`, in hertz, from 20 to 20,000: thinner, as through a small speaker.
  *
+ * @also low cut, hpf
  * @category filters
  */
 export const highpass = <At extends string = never>(
@@ -66,6 +67,7 @@ export const highpass = <At extends string = never>(
  * })
  * ```
  *
+ * @also high cut, lpf
  * @category filters
  */
 export const lowpass = <At extends string = never>(
@@ -76,6 +78,7 @@ export const lowpass = <At extends string = never>(
  * Raises or lowers by `gain` decibels, from -24 to 24, a band around `frequency`, in hertz, `width`
  * octaves wide, from 0.1 to 4, one by default: a nasal honk at 1,000 Hz, a chest at 150.
  *
+ * @also equalizer
  * @category filters
  */
 export const eq = <At extends string = never>(options: {
@@ -93,6 +96,7 @@ export const eq = <At extends string = never>(options: {
  * Raises or lowers by `gain` decibels, from -24 to 24, everything below `frequency`, in hertz: more
  * body at +6 dB under 200 Hz, a thin phone at -12.
  *
+ * @also bass boost, bass cut
  * @category filters
  */
 export const lowShelf = <At extends string = never>(options: {
@@ -108,6 +112,7 @@ export const lowShelf = <At extends string = never>(options: {
  * Raises or lowers by `gain` decibels, from -24 to 24, everything above `frequency`, in hertz: air at
  * +4 dB over 8,000 Hz, a blanket at -12 over 3,000.
  *
+ * @also treble
  * @category filters
  */
 export const highShelf = <At extends string = never>(options: {
@@ -122,6 +127,7 @@ export const highShelf = <At extends string = never>(options: {
 /**
  * Breaks it up, `amount` from 0, clean, to 1, broken: a cheap speaker pushed too far.
  *
+ * @also distortion, overdrive
  * @category filters
  */
 export const drive = <At extends string = never>(
@@ -133,6 +139,7 @@ export const drive = <At extends string = never>(
  * 48,000 by default: the grain of a toy, a game console, a robot. Moving, its bits step from one whole
  * number to the next.
  *
+ * @also bitcrusher, downsample
  * @category filters
  */
 export const crush = <At extends string = never>(options: {
@@ -148,6 +155,7 @@ export const crush = <At extends string = never>(options: {
  * A compressor on a mix strip triggered by another strip. Use with `Mix.insert` or
  * `Mix.insertScoped`. Its levels can move from the start of the insert.
  *
+ * @also ducking
  * @category models
  */
 export interface Sidechain {
@@ -182,6 +190,7 @@ export interface Sidechain {
  * export const narration = Mix.insert("music", Mix.compress({ sidechain: "dialogue" }))
  * ```
  *
+ * @also compressor
  * @category filters
  */
 export function compress(options: Omit<Sidechain, "_tag">): Sidechain
@@ -217,6 +226,7 @@ export const gate = <At extends string = never>(options: {
  * before they come and back up after: a hit that mustn't jump out. The film's whole mix is held under
  * -1.5 dB either way.
  *
+ * @also limiter, brickwall, prevent clipping
  * @category filters
  */
 export const limit = <At extends string = never>(
@@ -236,6 +246,7 @@ export const limit = <At extends string = never>(
  * export const steady = Sound.loop(Rain, { filters: [Mix.loudness(-30)] })
  * ```
  *
+ * @also normalize, lufs target, level match
  * @category filters
  */
 export const loudness = (lufs: number): Extract<Filter, { readonly _tag: "Loudness" }> => ({ _tag: "Loudness", lufs })
@@ -279,6 +290,7 @@ export const phaser = <At extends string = never>(options: {
  * Narrows or widens two channels, `amount` from 0, one channel in both ears, through 1, as it is, to
  * 2, twice as wide. One channel has no width to change: a chorus or a reverb gives it some.
  *
+ * @also stereo widener, stereo image
  * @category filters
  */
 export const width = <At extends string = never>(
@@ -338,6 +350,7 @@ export const reverb = <At extends string = never>(options: {
  * Moves it `semitones` up or down, from -12 to 12, at its own speed: a monster at -7, a chipmunk at
  * 9. Moving, it slides, as a tape slowing down: `[["start", 0], ["end", -12]]`.
  *
+ * @also transpose, detune
  * @category filters
  */
 export const pitch = <At extends string = never>(
@@ -348,6 +361,7 @@ export const pitch = <At extends string = never>(
  * Swells and dips its loudness `frequency` times a second, from 0.1 to 20, `depth` from 0, steady, to 1,
  * to silence: a wobbling signal, a ghost.
  *
+ * @also amplitude modulation
  * @category filters
  */
 export const tremolo = <At extends string = never>(options: {
@@ -389,6 +403,7 @@ export const tremolo = <At extends string = never>(options: {
  * )
  * ```
  *
+ * @also bus, submix
  * @category constructors
  */
 export const group = <const R extends Role>(name: string, options: { readonly role: R } & StripOptions): Group<R> => ({
@@ -677,6 +692,7 @@ const insertOf = (given: Target, filters: InsertInput) =>
  * )
  * ```
  *
+ * @also volume automation
  * @category changes
  */
 export const fade: Changing<ChangeOptions> = changing(fadeOf)
@@ -726,6 +742,7 @@ export const fadeScoped = (
  * as `fade` sets its gain: the music to one side while a door opens on the other. Two channels go by
  * the W3C's stereo pan, as a placement's pan does.
  *
+ * @also stereo position
  * @category changes
  */
 export const pan: Changing<ChangeOptions> = changing(panOf)
@@ -762,6 +779,7 @@ export const panScoped = (
  * )
  * ```
  *
+ * @also fx chain
  * @category changes
  */
 export const insert: Changing<InsertInput> = changing(insertOf)
@@ -890,6 +908,7 @@ const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline[
  * })
  * ```
  *
+ * @also audio reactive, audio amplitude
  * @category listening
  */
 export const listen: (

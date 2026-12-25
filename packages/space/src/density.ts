@@ -104,6 +104,7 @@ const invalid = (reason: string) => empty(1, "Space.density: " + reason)
  * export const drop = Space.tags.mesh(skin).material({ color: "#DD472C", roughness: 0.18 })
  * ```
  *
+ * @also particle to grid, splatting
  * @category constructors
  */
 export const density = (points: List<3, true>, options: Options): SampledGrid => {

@@ -15,6 +15,8 @@ import type * as Scene from "../scene.ts"
  * - `AspectWithoutSize`: an `aspect` with neither side given nor a room to fit.
  * - `MissingAnchor`, `DuplicateAnchor`, `AnchorCycle`, `AnchorTransform`: an attachment or path
  *   whose destination can't be resolved in this frame.
+ * - `MissingPoint`: a point read by name that the drawn image doesn't declare.
+ * - `AnchorOutside`: an `anchor` that's a point of another drawing, not of the node or inside it.
  * - `UnavailableRegion`, `InvalidFraming`: a source region is missing or cropped, or the
  *   camera can't fit its target in the viewport.
  *
@@ -31,6 +33,8 @@ export const LayoutProblem = Schema.Literals([
   "DuplicateAnchor",
   "AnchorCycle",
   "AnchorTransform",
+  "MissingPoint",
+  "AnchorOutside",
   "UnavailableRegion",
   "InvalidFraming",
 ])

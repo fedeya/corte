@@ -88,6 +88,7 @@ export class Read<R> implements Piece<R> {
  * `${field.load}(cell)` one cell, `${field.cells}()` the cells on each axis. Past its box it reads
  * as its `edge` says. Give it a `Space.grid` of its dimensions and size.
  *
+ * @also volume sampling
  * @category models
  */
 export class GridInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
@@ -167,6 +168,7 @@ export class ListInput<K extends string, N extends Size> {
  * texel, `${photo.cells}()` its size in texels. Give it a picture: pixels, an image file or a
  * drawing.
  *
+ * @also texture sampler
  * @category models
  */
 export class PictureInput<K extends string> {
@@ -196,6 +198,7 @@ export type Channel = "color" | "depth" | "normal" | "mask"
  * `${feed.sample}(uv)` at a screen point, 0–1 from the top left. Give it the output of a
  * `Space.pass` of its channel: `pass.color`, `pass.depth`, `pass.normal` or `pass.mask(layer)`.
  *
+ * @also render texture, render target
  * @category models
  */
 export class PassInput<K extends string, C extends Channel> {
@@ -216,6 +219,7 @@ export class PassInput<K extends string, C extends Channel> {
  * `${hero.sample}(uv)` is 1 where the layer is the nearest solid, 0 elsewhere. Give it a
  * `Space.layer`.
  *
+ * @also object matte
  * @category models
  */
 export class LayerInput<K extends string> {
@@ -235,6 +239,8 @@ export class LayerInput<K extends string> {
  * the gradient gives no direction. On a valid sample, `distance` is negative
  * inside, `normal` points out, and `velocity` is the velocity at the queried
  * point in world units per second over the last step.
+ *
+ * @also sdf collision, sdf sampling
  * @category models
  */
 export class DistanceInput<K extends string> {
@@ -296,6 +302,7 @@ export const distanceKeys = (name: string) => ({
  * position minus the current position (vec3f), and `distanceSquared` is their
  * squared distance (f32). Use `break` or `continue` in the loop body as in WGSL.
  *
+ * @also flocking
  * @category models
  */
 export class NeighborsInput<K extends string> {
@@ -412,6 +419,7 @@ function list(name: string, shape?: { readonly size?: Size }) {
  * })
  * ```
  *
+ * @also shader parameters
  * @category constructors
  */
 export const input = {

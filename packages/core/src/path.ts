@@ -60,6 +60,7 @@ type Point = LinkedCommands[0][1]
  * tuples without validation. `Path.fromCommands` checks coordinates when measuring a path,
  * and `h.path.commands` checks the steps when building the scene.
  *
+ * @also pen up, new subpath
  * @category constructors
  */
 export const moveTo = <To extends Point>(to: To) => ["M", to] as const
@@ -76,7 +77,11 @@ export const quadraticTo = <Control extends Point, To extends Point>({
   readonly to: To
 }) => ["Q", control, to] as const
 
-/** Draw a cubic Bézier curve with one control point at each end. @category constructors */
+/**
+ * Draw a cubic Bézier curve with one control point at each end. @category constructors
+ *
+ * @also bezier curve
+ */
 export const cubicTo = <First extends Point, Second extends Point, To extends Point>({
   control1,
   control2,
@@ -225,6 +230,7 @@ export type Region = typeof Region.Type
  * const visible = dots.filter((_, i) => mask[i] === 1)
  * ```
  *
+ * @also point in polygon, hit test
  * @category geometry
  */
 export const membership = (
@@ -255,6 +261,7 @@ export const membership = (
  * Take the area a path would fill, closing open contours and resolving overlaps. The fill rule
  * defaults to `nonzero`. An outline with no filled area gives a drawable empty region.
  *
+ * @also resolve self-intersections
  * @category geometry
  */
 export const region = (
@@ -266,11 +273,19 @@ const combine = (left: Region, right: Region, operation: Regions.Operation): Res
   return regionResult(operation, () => FilledRegion.geometry(left).combine(FilledRegion.geometry(right), operation))
 }
 
-/** Combine both filled areas. The regions share one local coordinate space. @category geometry */
+/**
+ * Combine both filled areas. The regions share one local coordinate space. @category geometry
+ *
+ * @also boolean add, merge shapes
+ */
 export const union = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
   combine(left, right, "union")
 
-/** Cut the second filled area out of the first, in their shared coordinates. @category geometry */
+/**
+ * Cut the second filled area out of the first, in their shared coordinates. @category geometry
+ *
+ * @also boolean difference, punch out
+ */
 export const subtract = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
   combine(left, right, "subtract")
 
@@ -278,6 +293,7 @@ export const subtract = (left: Region, right: Region): Result.Result<Region, Geo
  * Keep the shared area in the regions' common coordinates. Disjoint regions give a successful
  * empty region. An empty region in `h.mask` masks the entire group.
  *
+ * @also boolean and, pathfinder intersect
  * @category geometry
  */
 export const intersect = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
@@ -295,6 +311,7 @@ export const intersect = (left: Region, right: Region): Result.Result<Region, Ge
  *   Path.outline(path, { width: [[0, 0], [0.4, 16], [1, 0]], join: "round" })
  * ```
  *
+ * @also expand stroke, stroke to fill
  * @category geometry
  */
 export const outline = (path: Drawing, options: Scene.StrokeGeometry): Result.Result<Region, GeometryError> => {
@@ -321,6 +338,7 @@ export const outline = (path: Drawing, options: Scene.StrokeGeometry): Result.Re
  * exceeds the four-to-one limit.
  * Animate from the original region on each frame to preserve details when the distance reverses.
  *
+ * @also inset, outset
  * @category geometry
  */
 export const offset = (

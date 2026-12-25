@@ -52,6 +52,7 @@ export const isLevelSet = Schema.is(Schema.instanceOf(Isosurface))
  * export const sheet = Space.tags.mesh(front).material({ color: "#55CCFF", doubleSided: true })
  * ```
  *
+ * @also metaballs, liquid mesh, volume to mesh, marching tetrahedra
  * @category constructors
  */
 export function isosurface(options: Options): (field: Grid<3, 1>) => Isosurface

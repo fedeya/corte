@@ -57,6 +57,8 @@ export class Baked extends Data.Grid<3, 1> {
 /**
  * A scalar `Space.grid` signed in the solid's coordinates. Each axis includes both ends of
  * its interval, `cellSize` apart. Reading `values` gives a copy, x fastest.
+ *
+ * @also sdf
  * @category models
  */
 export type DistanceField = Baked
@@ -182,6 +184,8 @@ const unresolved = (mesh: Mesh, field: DistanceField) => {
  *   return yield* Space.distanceField(post, { cellSize: 0.02 })
  * })
  * ```
+ *
+ * @also sdf, mesh to volume
  * @category constructors
  */
 export const distanceField = Effect.fn("Space.distanceField")(function* (

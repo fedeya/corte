@@ -36,6 +36,7 @@ export { Time, TimeAt } from "./samples.ts"
  * then `h.reads.fonts`. VideoUI shares them with every frame. When drawing a view alone, pass the value
  * returned by `Assets.fonts` in its shared state.
  *
+ * @also text measurement, font metrics
  * @category shared state
  */
 export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metrics.Fonts })
@@ -120,6 +121,7 @@ export { type Rooms, type Room, RoomsProvider, roomPrefix, RoomsSchema } from ".
  * a room draws can't make it bigger. Drawing at a size of your own is `Video.sized`'s. Two rooms
  * side by side in one view need a `key` each.
  *
+ * @also responsive layout, container size
  * @category layout
  */
 export function room<Msg, R = never>(
@@ -239,6 +241,7 @@ export const FontsProvider = component({
  * })
  * ```
  *
+ * @also in and out points
  * @category timing
  */
 export function during<Msg, R = never>(
@@ -300,6 +303,7 @@ const keyOf = (window: { readonly key?: unknown }, kind: string, read: Clock.Rea
  * })
  * ```
  *
+ * @also time remap, freeze frame, hold frame
  * @category timing
  */
 export function at<Msg, R = never>(
@@ -373,6 +377,7 @@ export function at<Msg, R = never>(
  * })
  * ```
  *
+ * @also temporal supersampling
  * @category timing
  */
 export const shutter = <Msg, R = never>(
@@ -434,6 +439,7 @@ export const shutter = <Msg, R = never>(
  *
  * Its key, among the other children, is its size; two of one size side by side need a `key` each.
  *
+ * @also nested composition, design resolution
  * @category layout
  */
 export const sized = <Msg, R = never>(

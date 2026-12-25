@@ -1,9 +1,12 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import type * as Markdown from "effect/ui/html/Markdown"
 import * as MarkdownParser from "effect/ui/html/MarkdownParser"
-import { Console, Effect, FileSystem, Path, Predicate, Result, Schema } from "effect"
+import { Console, Effect, FileSystem, Path, Predicate, Result, Schema, Stdio } from "effect"
 import { format } from "oxfmt"
 import ts from "typescript"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { measureSearch } from "./docs-queries.ts"
+import { exampleGraph } from "./example-graph.ts"
 import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/reference.ts"
 import * as Docs from "../packages/cli/src/docs.ts"
 
@@ -31,6 +34,7 @@ interface Described {
 
 /** A `ts` code block of a comment, where it opens, and the export it documents: `Movie.render`. */
 interface Example {
+  readonly context: string
   readonly code: string
   readonly at: Location
   readonly owner: string
@@ -68,6 +72,25 @@ const program = Effect.gen(function* () {
   )
   // An example is a module of its own: what it declares and never uses is still the example.
   const options: ts.CompilerOptions = { ...config?.options, noUnusedLocals: false, noUnusedParameters: false }
+  const args = yield* (yield* Stdio.Stdio).args
+  const lookup = args[0] === "--lookup" && args[1] && args[2] ? { snapshot: args[1], output: args[2] } : undefined
+  const relative = (file: string) => path.relative(root, file)
+  // The local graph includes unfinished work. Only versioned examples belong in the distribution.
+  const local = (config?.fileNames ?? []).filter((file) => relative(file).startsWith("examples" + path.sep)).sort()
+  const tracked = new Set<string>()
+  if (!lookup && (yield* fs.exists(path.join(root, ".git")))) {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const list = yield* spawner.string(ChildProcess.make("git", ["ls-files", "-z", "--", "examples"], { cwd: root }))
+    for (const name of list.split("\0")) tracked.add(name)
+  }
+  const films = lookup ? local : local.filter((file) => tracked.has(relative(file).replaceAll("\\", "/")))
+  const graphOptions = { entryPoints, relative, kitEntry }
+  if (lookup && (yield* fs.exists(lookup.snapshot))) {
+    const saved = yield* Schema.decodeEffect(Docs.SnapshotJson)(yield* fs.readFileString(lookup.snapshot))
+    const filmProgram = ts.createProgram([...entryPoints, ...films], options)
+    const graph = exampleGraph(filmProgram, { ...graphOptions, films, members: new Map(Object.entries(saved.members)) })
+    return yield* fs.writeFileString(lookup.output, yield* Schema.encodeEffect(Docs.FilmsJson)(graph))
+  }
   const program = ts.createProgram(entryPoints, options)
   const checker = program.getTypeChecker()
   // Short names: `MissingAsset`, not `import("./rasterizer.ts").MissingAsset`.
@@ -99,7 +122,12 @@ const program = Effect.gen(function* () {
       })
     const at = locate(node)
     for (const [index, match] of [...text.matchAll(exampleBlock)].entries()) {
-      examples.push({ code: match[1] ?? "", at: { file: at.file, line: openings[index] ?? at.line }, owner })
+      examples.push({
+        context: text.split("```")[0] ?? "",
+        code: match[1] ?? "",
+        at: { file: at.file, line: openings[index] ?? at.line },
+        owner,
+      })
     }
     const parsed = Result.try({
       try: () => MarkdownParser.parseMarkdown(text),
@@ -428,6 +456,15 @@ const program = Effect.gen(function* () {
       .join("+")
   const insides = new Map<string, string>()
   const types: Record<string, ReadonlyArray<Docs.Member>> = {}
+  const searchTerms = (...symbols: ReadonlyArray<ts.Symbol>) => {
+    const also = symbols
+      .flatMap((symbol) => symbol.getJsDocTags(checker))
+      .filter((tag) => tag.name === "also")
+      .flatMap((tag) => ts.displayPartsToString(tag.text).split(","))
+      .map((term) => term.trim())
+      .filter((term) => term !== "")
+    return also.length === 0 ? {} : { also: [...new Set(also)] }
+  }
   // Where each member of an inside is declared, for the check that the vocabulary is documented.
   const declaredAt = new Map<string, ReadonlyArray<{ readonly name: string; readonly at: Location }>>()
   const undocumented = new Set<string>()
@@ -492,6 +529,7 @@ const program = Effect.gen(function* () {
         const inside = insideOf(ofTypes(...types.map(elementOf)), `${owner}.${name}`, at, depth + 1)
         return {
           name,
+          ...searchTerms(...variants),
           signature: [...signatures].map((signature) => `${name}: ${signature}`).join("\n"),
           doc: [...new Set(docs.filter((doc) => doc !== ""))].join("\n\n"),
           ...(inside === undefined ? {} : { inside }),
@@ -536,6 +574,7 @@ const program = Effect.gen(function* () {
       const when = variants?.condition(property.name)
       return {
         name: property.name,
+        ...searchTerms(property),
         ...(when === undefined ? {} : { when }),
         signature:
           variants?.name === property.name
@@ -571,6 +610,7 @@ const program = Effect.gen(function* () {
       const inside = insideOfExport(`${owner}.${member.name}`, aliased, memberDeclaration)
       return {
         name: member.name,
+        ...searchTerms(aliased),
         signature: kindAndSignature(member.name, aliased, memberDeclaration).signature,
         doc: ts.displayPartsToString(aliased.getDocumentationComment(checker)).trim(),
         ...(inside === undefined ? {} : { inside }),
@@ -578,13 +618,31 @@ const program = Effect.gen(function* () {
     })
     return listed([...(value === undefined ? [] : (types[value] ?? [])), ...members])
   }
-  const cliEntries = new Map<string, { readonly doc: string; readonly inside: string | undefined }>()
+  // Connect exact public input and result types, without suggesting that all structurally
+  // compatible objects, or the different instantiations of a generic, are interchangeable.
+  const connections: Record<string, { accepts: Array<string>; returns: Array<string> }> = {}
+  const connect = (owner: string, symbol: ts.Symbol) => {
+    if (!symbol.valueDeclaration) return
+    const accepts = new Set<string>()
+    const returns = new Set<string>()
+    const add = (to: Set<string>, type: ts.Type) => {
+      const entry = known.get(checker.getNonNullableType(type))
+      if (entry) to.add(`${entry.module}.${entry.name}`)
+    }
+    for (const call of checker.getTypeOfSymbol(symbol).getCallSignatures()) {
+      for (const parameter of call.getParameters()) add(accepts, checker.getTypeOfSymbol(parameter))
+      add(returns, call.getReturnType())
+    }
+    if (accepts.size || returns.size) connections[owner] = { accepts: [...accepts], returns: [...returns] }
+  }
+  const cliEntries = new Map<string, Pick<Docs.Entry, "doc" | "also" | "inside">>()
 
   const describe = (module: string, symbol: ts.Symbol): Described => {
     describing = module
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
     const name = symbol.getName()
     const owner = `${module}.${name}`
+    connect(owner, target)
     const declarations = target.declarations ?? []
     const declaration = declarations[0]
     // The declaration its comment is on, for messages and examples: an overload, a merged type.
@@ -598,7 +656,8 @@ const program = Effect.gen(function* () {
           .map((tag) => ts.displayPartsToString(tag.text).trim()),
       ),
     ]
-    cliEntries.set(owner, { doc: text, inside: insideOfExport(owner, target, declaration) })
+    const inside = insideOfExport(owner, target, declaration)
+    cliEntries.set(owner, { doc: text, ...searchTerms(target), ...(inside === undefined ? {} : { inside }) })
     if (commented !== undefined) {
       if (text === "") report(locate(commented), `${owner} has no TSDoc: say what it is and what it's for`)
       if (categories.length === 0) report(locate(commented), `${owner} has no @category`)
@@ -698,6 +757,12 @@ const program = Effect.gen(function* () {
 
   // The guides' code blocks are examples too: each is whole, imports included, and compiles as one.
   // What the guides and the skills write, for the check that every API name in them is one `corte docs` finds.
+  const beforeBlock = (text: string, start: number) =>
+    text
+      .slice(0, start)
+      .trim()
+      .split(/\n\s*\n/)
+      .at(-1) ?? ""
   const writings: Array<{ readonly file: string; readonly text: string }> = []
   const guides = path.join(root, "apps/docs/src/content")
   for (const name of (yield* fs.readDirectory(guides)).filter((name) => name.endsWith(".md")).sort()) {
@@ -706,7 +771,12 @@ const program = Effect.gen(function* () {
     writings.push({ file, text })
     for (const match of text.matchAll(exampleBlock)) {
       const line = text.slice(0, match.index).split("\n").length
-      examples.push({ code: match[1] ?? "", at: { file, line }, owner: `guide ${name}` })
+      examples.push({
+        code: match[1] ?? "",
+        context: beforeBlock(text, match.index),
+        at: { file, line },
+        owner: `guide ${name}`,
+      })
     }
   }
 
@@ -726,7 +796,7 @@ const program = Effect.gen(function* () {
         .split("\n")
         .map((each) => (each.startsWith(indent) ? each.slice(indent.length) : each))
         .join("\n")
-      examples.push({ code, at: { file, line }, owner: `skill ${name}` })
+      examples.push({ code, context: beforeBlock(text, match.index), at: { file, line }, owner: `skill ${name}` })
     }
   }
 
@@ -734,7 +804,7 @@ const program = Effect.gen(function* () {
   const files = new Map(examples.map((example, index) => [path.join(root, "scripts/examples", `${index}.ts`), example]))
   const host = ts.createCompilerHost(options)
   const checked = ts.createProgram({
-    rootNames: [...files.keys()],
+    rootNames: [...files.keys(), ...entryPoints, ...films],
     options,
     oldProgram: program,
     host: {
@@ -827,12 +897,15 @@ const program = Effect.gen(function* () {
 
   // Written even when incomplete, so the docs site still builds what there is.
   const output = path.join(root, "apps/docs/src/generated/api.json")
-  yield* fs.makeDirectory(path.dirname(output), { recursive: true })
-  yield* fs.writeFileString(output, `${yield* Schema.encodeEffect(ReferenceJson)(tidied)}\n`)
+  if (!lookup) {
+    yield* fs.makeDirectory(path.dirname(output), { recursive: true })
+    yield* fs.writeFileString(output, `${yield* Schema.encodeEffect(ReferenceJson)(tidied)}\n`)
+  }
   // The same reference for `corte docs`, with each TSDoc as the Markdown it's written in and what
   // goes inside each export. The package ships it beside the CLI.
-  const docs: Docs.Reference = {
+  const base = {
     corte: version,
+    connections,
     modules: tidied.map((module) => ({
       name: module.name,
       group: module.group,
@@ -841,18 +914,26 @@ const program = Effect.gen(function* () {
         name: category.name,
         entries: category.entries.map((entry) => {
           const cli = cliEntries.get(`${module.name}.${entry.name}`)
-          return {
-            name: entry.name,
-            kind: entry.kind,
-            signature: entry.signature,
-            doc: cli?.doc ?? "",
-            ...(cli?.inside === undefined ? {} : { inside: cli.inside }),
-          }
+          return { name: entry.name, kind: entry.kind, signature: entry.signature, ...(cli ?? { doc: "" }) }
         }),
       })),
     })),
     types,
   }
+  const members = new Map<string, string>()
+  Docs.everything(base, (name, key, index) => {
+    const member = declaredAt.get(key)?.[index]
+    if (member === undefined) return
+    const id = `${member.at.file}:${member.at.line}:${member.name}`
+    // A shared declaration alone cannot tell a box from a group. Discard ambiguous paths.
+    members.set(id, members.has(id) ? "" : name)
+  })
+  const reference: Docs.Reference = {
+    ...base,
+    examples: exampleGraph(checked, { ...graphOptions, snippets: files, members }),
+  }
+  const graph = exampleGraph(checked, { ...graphOptions, films, members })
+  const docs = { ...reference, examples: [...reference.examples, ...graph] }
   // Every film writes with the views' vocabulary, a module's `H`, `h` in `Video.view` and
   // `Space.view`: each of its tags, and each method on what a tag makes, says what it does, so
   // `corte docs Video.H.rect` answers what a film can write.
@@ -903,13 +984,24 @@ const program = Effect.gen(function* () {
     }
   }
 
+  if (!lookup && args.includes("--search-check")) {
+    const result = measureSearch(docs)
+    yield* Console.log(
+      `corte docs: ${result.firstPlace} in first place, ${result.hits}/${result.total} in the first five, ${result.withRetry} with a second search`,
+    )
+    if (result.firstPlace < 43 || result.hits < 54 || result.withRetry < 59) {
+      problems.push(`Search quality fell below the baseline. Missed first searches: ${result.missed.join(", ")}`)
+    }
+  }
   const docsOutput = path.join(root, "packages/cli/generated", Docs.fileName)
-  yield* fs.makeDirectory(path.dirname(docsOutput), { recursive: true })
   const docsText = `${yield* Schema.encodeEffect(Docs.ReferenceJson)(docs)}\n`
-  yield* fs.writeFileString(docsOutput, docsText)
+  if (!lookup) {
+    yield* fs.makeDirectory(path.dirname(docsOutput), { recursive: true })
+    yield* fs.writeFileString(docsOutput, docsText)
+  }
   // Every install ships it: a type written out whole where its name would do once made it 93 MB.
   const mostBytes = 8_000_000
-  if (docsText.length > mostBytes) {
+  if (!lookup && docsText.length > mostBytes) {
     problems.push(
       `${path.relative(root, docsOutput)}  is ${docsText.length} bytes, over ${mostBytes}: a member's signature is likely a type written out whole`,
     )
@@ -927,6 +1019,11 @@ const program = Effect.gen(function* () {
     return yield* new IncompleteReferenceError({
       message: `${problems.length === 1 ? "A problem" : `${problems.length} problems`} in corte's TSDoc, listed above: fix them where they point`,
     })
+  }
+  if (lookup) {
+    const saved = yield* Schema.encodeEffect(Docs.SnapshotJson)({ reference, members: Object.fromEntries(members) })
+    yield* fs.writeFileString(lookup.snapshot, saved)
+    yield* fs.writeFileString(lookup.output, yield* Schema.encodeEffect(Docs.FilmsJson)(graph))
   }
 })
 

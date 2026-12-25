@@ -243,6 +243,7 @@ const mistake = (name: string, message: string): never => {
  * })
  * ```
  *
+ * @also gpu particles
  * @category constructors
  */
 export const simulation = <

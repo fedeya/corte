@@ -49,6 +49,7 @@ export const GradientMap = Native.GradientMap.filter
  * animated `offset` makes its waves flow, as heat rises; a new `seed` is another noise, so
  * changing it a few times a second makes a line boil, as `Look.boil` does.
  *
+ * @also turbulent displace, heat haze, distortion
  * @category filters
  */
 export const Displace = Native.Displace.filter

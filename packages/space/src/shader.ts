@@ -271,6 +271,8 @@ export const isPicture = (value: Binding): value is Picture =>
  * })
  * export const globe = Space.tags.sphere.material(Rim.with({ gain: 2 }))
  * ```
+ *
+ * @also custom material
  * @category constructors
  */
 export const shader = <

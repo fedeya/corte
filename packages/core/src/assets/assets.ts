@@ -111,6 +111,7 @@ export {
 }
 export {
   image,
+  ImagePoint,
   type ImageType,
   isImageFile,
   isVectorImage,

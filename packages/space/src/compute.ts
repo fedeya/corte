@@ -156,6 +156,8 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  *   diameter: 0.02,
  * })
  * ```
+ *
+ * @also gpgpu
  * @category constructors
  */
 export const compute = <

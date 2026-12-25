@@ -27,6 +27,7 @@ type Rapier = typeof Rapier
  * them, so the same numbers size what's drawn and what collides; or the convex `hull` of a mesh's
  * points, for any other solid. Every one is centered on the body's origin, as Space's meshes are.
  *
+ * @also collider, collision shape, hitbox
  * @category shapes
  */
 export type Solid = Rigid.Solid
@@ -35,6 +36,7 @@ export type Solid = Rigid.Solid
  * A mesh's own triangles, hollow, for what doesn't move on its own: ground with hills in it, a bowl,
  * a ramp. A body that falls takes a `Solid`.
  *
+ * @also mesh collider, terrain collision, static trimesh
  * @category shapes
  */
 export interface Surface {
@@ -47,6 +49,7 @@ export interface Surface {
  * `bounce`, the share of its speed it keeps off a hit, from 0 (by default) to 1. Where two meet,
  * their frictions and bounces are averaged.
  *
+ * @also bounciness, physics material
  * @category bodies
  */
 export interface Finish {
@@ -67,6 +70,7 @@ export type Start = Pick<Placement, "position" | "rotation">
  * span of time into the simulation. A frame here is one simulation step at the world's `rate`.
  * `velocity` adds units a second, and `spin` degrees a second round x, y and z, whatever the body weighs.
  *
+ * @also impulse
  * @category bodies
  */
 export interface Push {
@@ -83,6 +87,7 @@ export interface Push {
  * 0 by default, and at 1 a body left alone keeps about a third of its speed after a second, the
  * way a ball that would roll forever comes to a stop. `pushes` change its motion later on.
  *
+ * @also falling object
  * @category bodies
  */
 export interface Dynamic extends Start, Finish {
@@ -98,6 +103,7 @@ export interface Dynamic extends Start, Finish {
 /**
  * A body that never moves: a floor, a wall, a shelf. Others hit it and rest on it.
  *
+ * @also static collider, passive body
  * @category bodies
  */
 export interface Fixed extends Start, Finish {
@@ -111,6 +117,7 @@ export interface Fixed extends Start, Finish {
  * `now.age` seconds since the simulation started and `now.at` the moment of the film, so windows
  * and marks work as in a view (`Animation.progress(now, { start: hit, length: "0.3 seconds" })`).
  *
+ * @also animated collider, driven body
  * @category bodies
  */
 export interface Kinematic extends Finish {
@@ -122,6 +129,7 @@ export interface Kinematic extends Finish {
 /**
  * A body of a world: one that falls, one fixed in place, or one the film moves.
  *
+ * @also physics object
  * @category bodies
  */
 export type Body = Dynamic | Fixed | Kinematic
@@ -146,6 +154,7 @@ type Kind = Rigid.Hold["kind"]
  * 180 degrees for a hinge. The start is between them. Without stops it turns or runs freely. The
  * two bodies a joint holds don't collide with each other.
  *
+ * @also constraint, pendulum, ragdoll
  * @category joints
  */
 export type Joint<B extends Bodies> = Rigid.Joint<Part<B>> & { readonly body: Part<B> }
@@ -205,6 +214,7 @@ export type Part<B extends Bodies> = {
  * If the solver reports no point, the estimate uses relative linear velocity. Bodies at rest on each other
  * touch again and again at speeds near 0: keep the hits fast enough to hear.
  *
+ * @also collision event
  * @category models
  */
 export interface Contact<B extends Bodies> {
@@ -1128,6 +1138,7 @@ const sceneBodies = (assemblies: ReadonlyMap<string, Rigid.Assembly>) =>
  * }).pipe(Film.provide(Physics.layer))
  * ```
  *
+ * @also bake simulation
  * @category simulation
  */
 export function simulate<R, C extends boolean>(
@@ -1272,6 +1283,8 @@ export class UnknownBody extends Schema.TaggedError<UnknownBody>("corte/Physics/
 /**
  * Find a body's world-space track once in the timeline. Use the returned function at any moment
  * for a camera target or another part. Names come from `.name(...)`, then a key, then body-N.
+ *
+ * @also track object, body trajectory
  * @category simulation
  */
 export const follow = (

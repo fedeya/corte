@@ -85,6 +85,7 @@ export {
  * afterwards for the mesh and its enclosing groups. Unknown names fail with
  * `InvalidPartError` listing available names.
  *
+ * @also attach to bone
  * @category projection
  */
 export const nodePlacement = Posing.nodePlacement
@@ -94,6 +95,7 @@ export const nodePlacement = Posing.nodePlacement
  * model and its placements from the outermost group to the model itself. An unknown
  * camera fails with the camera nodes available in this scene.
  *
+ * @also imported camera
  * @category projection
  */
 export const nodeCamera = Objects.nodeCamera
@@ -141,6 +143,7 @@ export const nodeCamera = Objects.nodeCamera
  *   .material(Feed.with({ feed: side.color }))
  * ```
  *
+ * @also render pass, render target
  * @category constructors
  */
 export const pass: typeof Passes.make = Passes.make
@@ -149,6 +152,7 @@ export const pass: typeof Passes.make = Passes.make
  * A named selection of surfaces within a world. Share it between materials,
  * pass exclusions and masks. A layer with no visible surfaces has an empty mask.
  *
+ * @also render layer
  * @category constructors
  */
 export const layer = Passes.layer
