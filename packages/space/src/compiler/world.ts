@@ -31,7 +31,7 @@ import { texturesTag } from "../drawings.ts"
 import { besideTag, isLightTag, levelTag, solidTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
 import { solidPart } from "./solids.ts"
-import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
+import { captureCopies, captureShader, freeVolume, meshWithMaterials } from "./materials.ts"
 import * as Copies from "../engine/copies.ts"
 import * as Result from "effect/Result"
 import { WorldResources } from "./resources.ts"
@@ -212,6 +212,11 @@ const spatialParts = Effect.fnUntraced(function* (
         const wrong = Detail.issue(levels)
         if (wrong !== undefined) return yield* treeError(`h.detail: ${wrong}`, ownerOf(node) ?? here)
         things.push({ ...placement, levels })
+        break
+      }
+      case "space-volume": {
+        const value = yield* freeVolume(refs, props, here)
+        things.push(yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
         break
       }
       case "space-text":

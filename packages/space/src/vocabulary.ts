@@ -1,3 +1,4 @@
+import type { SampledGrid } from "./sampled-grid.ts"
 import { isLevelSet, type Isosurface } from "./isosurface.ts"
 import * as Rigid from "./rigid-model.ts"
 import type * as Deform from "@corte/core/Deform"
@@ -522,6 +523,17 @@ interface Animated {
    */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
+export type Medium = Pick<NonNullable<Painting["volume"]>, VolumePart>
+interface CloudWithoutMedium extends Placement {
+  /**
+   * How the medium absorbs and scatters light per world unit at density one.
+   * The same channels as a material's `volume`. A further call edits those
+   * fields, `false` disables a channel and `undefined` withdraws an edit.
+   */
+  medium<const P extends Medium>(value: P & StrictFields<P, Medium> & StrictParts<P>): Cloud
+}
+interface Cloud extends CloudWithoutMedium, Entry<never, "node"> {}
+
 interface Contour<A = Empty> extends Shadowed, Ambient, Surfaced<A> {
   reflections(value: EnvironmentReflection): this
   material<const P extends Painting & { readonly texture?: never; readonly normalMap?: never }>(
@@ -1109,6 +1121,31 @@ export interface Tags {
    */
   readonly points: PointsWithoutGeometry
   /**
+   * Smoke or a cloud without a surface. A scalar grid from `Space.density` or
+   * `Space.field.toGrid` supplies both the samples and the local extent, including
+   * its offset from the origin. Call `.medium(medium)` before adding it to a scene.
+   * Place, turn or scale it before or after that call. Inside the smoke, the
+   * camera sees the medium from its near plane to the first opaque hit, grid
+   * exit or far plane. The cloud casts no shadows and its boundary neither
+   * reflects nor bends light. The sky, sun, point and spot lights illuminate
+   * the smoke. A lamp's `scatter` controls only its contribution to `Space.Fog`.
+   * Rectangle lights illuminate surfaces but do not light the smoke directly.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * const smoke = Space.density(Space.list([0, 0, 0], { size: 3 }), {
+   *   radius: 0.4, cellSize: 0.025, particleVolume: 0.08,
+   * })
+   * export const cloud = Space.tags.volume(smoke)
+   *   .medium({ scattering: { distance: 0.4, tint: "#A8C9FF" } })
+   *   .position([0, 2, 0])
+   * ```
+   *
+   * @also smoke, clouds, fog volume, heterogeneous volume, volume density, free volume
+   */
+  readonly volume: (grid: SampledGrid) => CloudWithoutMedium
+  /**
    * A flat shape made solid: `.geometry({ shape, depth })`, a polygon of `[x, y]` points pushed
    * `depth`, 0.2 by default, along z and centered there. An arrow, a logo, a slab. See `Space.extrude`.
    */
@@ -1661,6 +1698,15 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
       return next
     }
   }
+  class CloudElement extends Placed {
+    declare readonly "~With"?: CloudElement
+    children(grid: SampledGrid) {
+      return this.prop("grid", grid)
+    }
+    medium(value: Medium) {
+      return this.prop("medium", layerOver({ volume: this.elementProps["medium"] }, { volume: value }, "volume"))
+    }
+  }
   class Surface extends Placed {
     reflections(value: Scene3D.Reflections) {
       return this.prop("reflections", value)
@@ -2049,6 +2095,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     subtract: View.shorthand(new Combined(solidTag).prop("operation", "subtract")),
     intersect: View.shorthand(new Combined(solidTag).prop("operation", "intersect")),
     detail: new Detail("space-detail"),
+    volume: View.shorthand(new CloudElement("space-volume")),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),

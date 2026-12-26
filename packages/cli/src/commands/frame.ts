@@ -51,6 +51,22 @@ const densityText = (density: NonNullable<NonNullable<Optics["volume"]>["density
   return `density ${source} ${cells.join("×")} in ${label} [${low.join(", ")}] to [${high.join(", ")}] · to object [${row(0)}] [${row(4)}] [${row(8)}]`
 }
 
+const volumeText = (volume: NonNullable<Optics["volume"]>, effectiveVolume: Optics["effectiveVolume"]) =>
+  [
+    volume.density?.boundary === "grid" ? "free volume" : "volume",
+    !volume.absorption && !volume.scattering && "clear",
+    volume.absorption === false && "absorption off",
+    volume.absorption &&
+      `absorbs to ${volume.absorption.color} after ${volume.absorption.distance} (${aUnit(volume.absorption.coefficients)})`,
+    volume.scattering === false && "scattering off",
+    volume.scattering &&
+      `scatters ${volume.scattering.tint} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
+    volume.density && densityText(volume.density),
+    !effectiveVolume && "(nothing lets light through to it)",
+  ]
+    .filter(Boolean)
+    .join(" ")
+
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
   ...(asked._tag === "Views" ? { views: asked.names } : {}),
   crop,
@@ -529,8 +545,8 @@ export const frame = Command.make(
               ),
             ].join(" · "),
           ),
-          ...optics.flatMap(({ node, surface, volume }) =>
-            volume?.density ? [[node, surface, densityText(volume.density)].filter(Boolean).join(" · ")] : [],
+          ...optics.flatMap(({ node, surface, volume, effectiveVolume }) =>
+            volume?.density ? [[node, surface, volumeText(volume, effectiveVolume)].filter(Boolean).join(" · ")] : [],
           ),
           ...clipLines,
           ...morphLines,
@@ -629,21 +645,7 @@ export const frame = Command.make(
                   "ior " + ior,
                   "thickness " + thickness,
                   dispersion > 0 && "dispersion " + dispersion + " (effective " + effectiveDispersion + ")",
-                  volume !== undefined &&
-                    [
-                      "volume",
-                      !volume.absorption && !volume.scattering && "clear",
-                      volume.absorption === false && "absorption off",
-                      volume.absorption &&
-                        `absorbs to ${volume.absorption.color} after ${volume.absorption.distance} (${aUnit(volume.absorption.coefficients)})`,
-                      volume.scattering === false && "scattering off",
-                      volume.scattering &&
-                        `scatters ${volume.scattering.tint} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
-                      volume.density && densityText(volume.density),
-                      !effectiveVolume && "(nothing lets light through to it)",
-                    ]
-                      .filter(Boolean)
-                      .join(" "),
+                  volume !== undefined && volumeText(volume, effectiveVolume),
                   "roughness " + roughness,
                   "metalness " + metalness,
                   unlit && "unlit",

@@ -178,6 +178,10 @@ fn vs_volume(vertex: Vertex, instance: Instance, @builtin(vertex_index) index: u
   let in = lit_vertex(vertex, instance);
   var out: VolumeVertex;
   out.clip = in.clip;
+  // A free grid uses the footprint of its exit faces, including when the
+  // camera is inside. Keep their world positions for the boundary tree and
+  // put coverage at the near plane so an opaque hit inside cannot hide it.
+  if (free_volume(in)) { out.clip.z = out.clip.w; }
   out.world = in.world;
   out.normal_u = vec4f(in.normal, in.uv.x);
   out.local_v = vec4f(in.local_position, in.uv.y);
@@ -264,8 +268,45 @@ fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
   return out;
 }
 
+// Start the same straight ray for the opaque search and the density walk.
+// The projection maps near to z = w. Intersect the exit sample's ray with
+// that plane. An orthographic camera can fit it behind the eye.
+fn free_entry(exit: Lit, front: bool) -> Lit {
+  if (front) { discard; }
+  let eye = frame.view_proj * vec4f(frame.eye, 1.0);
+  let step = frame.view_proj * vec4f(frame.forward, 0.0);
+  let near = (eye.z - eye.w) / (step.w - step.z);
+  let z = dot(exit.world - frame.eye, frame.forward);
+  if (z <= near) { discard; }
+  var entry = exit;
+  if (frame.projection.z > 0.5) {
+    let way = (exit.world - frame.eye) / z;
+    entry.world = frame.eye + way * near;
+    entry.normal = -normalize(way);
+  } else {
+    entry.world = exit.world - frame.forward * (z - near);
+    entry.normal = -frame.forward;
+  }
+  entry.color_depth.w = near;
+  return entry;
+}
+
 fn filled_glass(input: VolumeVertex, front: bool, sample: u32) -> vec4f {
   let in = volume_entry(input, front);
+  if (free_volume(in)) {
+    var entry = free_entry(in, front);
+    let way = -entry.normal;
+    let crossed = traverse(entry, volume_of(entry), entry.normal, way, 0u, sample);
+    if (all(crossed.through == vec3f(1.0)) && all(crossed.light == vec3f(0.0))) { discard; }
+    entry.world += way * crossed.start;
+    entry.color_depth.w += crossed.start * dot(way, frame.forward);
+    var pane: Pane;
+    pane.layer.a = clamp(in.tint.a * in.coat.z, 0.0, 1.0);
+    pane.shaded.through = 1.0;
+    pane.shaded.tint = vec3f(1.0);
+    let hit = crossed.landing;
+    return transmission_color(entry, pane, crossed, Landings(hit, hit, hit));
+  }
   var pane = pane_at(in, front);
   var crossed: Medium;
   crossed.through = vec3f(1.0);
@@ -295,6 +336,7 @@ fn filled_glass(input: VolumeVertex, front: bool, sample: u32) -> vec4f {
 @fragment
 fn fs_first(input: VolumeVertex, @builtin(front_facing) front: bool) {
   let in = volume_entry(input, front);
+  if (free_volume(in)) { _ = free_entry(in, front); return; }
   var alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) * in.tint.a;
   cut(in);
   // @film-coverage
@@ -337,6 +379,10 @@ struct Entry {
 @fragment
 fn fs_launch(input: VolumeVertex, @builtin(front_facing) front: bool) -> Entry {
   let in = volume_entry(input, front);
+  if (free_volume(in)) {
+    let entry = free_entry(in, front);
+    return Entry(entry.world.x, entry.world.y, entry.world.z, entry.normal.x, entry.normal.y, entry.normal.z, 1.0, 0.0);
+  }
   let pane = pane_at(in, front);
   var out: Entry;
   if (front && pane.shaded.filled && pane.shaded.through > 0.0) {

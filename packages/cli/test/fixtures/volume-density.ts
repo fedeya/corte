@@ -15,6 +15,14 @@ const Shot = Video.view({
         .children(
           h.mesh(mesh).position([-1, 0, 0]).materials({ ink: { volume } }),
           h.mesh(mesh).position([0.5, 0, 0]).material({ volume }),
+          h
+            .volume(density)
+            .medium({ absorption: volume.absorption, scattering: { distance: 2, tint: "#00FF00", forward: 0.3 } }),
+          h.volume(density).medium({}),
+          h
+            .volume(density)
+            .medium({ absorption: volume.absorption })
+            .medium({ absorption: undefined, scattering: false }),
         ),
     ),
 })

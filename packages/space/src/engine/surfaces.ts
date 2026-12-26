@@ -29,7 +29,7 @@ export type PaintedMaterial = Omit<Material, "volume"> & {
     /**
      * A scalar grid from `Space.density` or `Space.field.toGrid`. Its finite non-negative
      * samples multiply absorption and scattering inside the mesh. Density is zero outside
-     * the grid and one without a grid. Use `ior: 1` for smoke in air.
+     * the grid and one without a grid. For smoke in air use `h.volume(grid).medium(medium)`.
      * A named edit follows the part, a whole paint spans a combination, and a rigid glTF
      * node uses its own coordinates. Check the frame and placement in `corte frame`.
      *
@@ -241,9 +241,10 @@ export const densityOf = (
 ) => {
   const grid = override?.volumeGrid ?? material?.volumeGrid ?? run?.volumeGrid
   if (!grid) return undefined
+  if (grid.free) return { grid, coordinates: { boundary: "grid", frame: "object" } as const, toObject: M.identity }
   if (run?.bakedNode) {
     const { node, toObject } = run.bakedNode
-    return { grid, coordinates: { frame: "node" as const, node }, toObject }
+    return { grid, coordinates: { boundary: "mesh", frame: "node", node } as const, toObject }
   }
   // A named override and a part's own grid may come from different levels of nesting.
   const part = override?.volumeGrid
@@ -258,7 +259,7 @@ export const densityOf = (
     : node === undefined
       ? { frame: "object" as const }
       : { frame: "node" as const, node }
-  return { grid, coordinates, toObject }
+  return { grid, coordinates: { boundary: "mesh" as const, ...coordinates }, toObject }
 }
 
 /** A named surface can replace the thing's shader, clear it with null, or just change its layer. */

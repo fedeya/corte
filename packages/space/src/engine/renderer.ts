@@ -1037,7 +1037,7 @@ const prepare = (
               // The last half of the volume row and one extra matrix (density.wgsl).
               const at = frame.palette.length - 8
               frame.palette[at - 1] = column + 1
-              frame.palette.splice(at, 8, ...grid.low, 0, ...grid.high, 0)
+              frame.palette.splice(at, 8, ...grid.low, grid.free ? 1 : 0, ...grid.high, 0)
               frame.palette.push(...inverse, ...grid.cells, 0)
             }
           }
