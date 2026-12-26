@@ -1,7 +1,17 @@
 import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
-import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
+import {
+  surfacePlacement,
+  densityOf,
+  bindingOf,
+  pieceOf,
+  materialOver,
+  runsOf,
+  finishOf,
+  packedGrid,
+  type Run,
+} from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -176,7 +186,7 @@ interface Piece {
   readonly pictured: number
   /** Which of its layer maps it has (`LayerMaps`), and what its own colors and ranges say. */
   readonly layerMaps: number
-  readonly own: Layers.Own
+  readonly own: Run
   readonly normalMap: number
   readonly blend: boolean
   readonly glows: boolean
@@ -814,10 +824,8 @@ const prepare = (
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
       const geometry = original.local
-      const transform =
-        node === undefined || geometry === undefined || geometry.mesh.scene?.skin !== undefined
-          ? mesh.scene?.fit
-          : localPlacement(mesh, node.matrix)
+      const runPlacement = surfacePlacement(mesh, original.own, node)
+      const { transform } = runPlacement
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
@@ -916,6 +924,8 @@ const prepare = (
         { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
         !!call,
       )
+      const density = densityOf(override, thing.material, piece.own, runPlacement)
+      let column: number | undefined
       const participation = Shadows.participation(thing, { unlit: !!material?.unlit, blends: !!blends, transmission })
       const mode = 4 * frame.graph.layer(layer) + (participation.receive ? 0 : 2) + (material?.unlit === true ? 1 : 0)
       const reads =
@@ -1008,7 +1018,29 @@ const prepare = (
               volume: material?.volume !== undefined,
             }),
           )
-          if (material?.volume !== undefined) frame.palette.push(...Layers.volumeRow(material.volume))
+          if (material?.volume !== undefined) {
+            frame.palette.push(...Layers.volumeRow(material.volume))
+            if (density) {
+              const { grid, toObject } = density
+              const problem = (message: string) => invalid(here, "materials", "volume.density", message)
+              if (column === undefined) {
+                const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
+                column = Computes.scalarColumn(frame, grid.cells, grid.values, sources, "volume.density")
+                frame.densities.add(column)
+              }
+              const inverse = M.inverse(
+                toObject === (transform ?? M.identity) ? matrix : M.compose(placement, toObject),
+              )
+              if (!inverse.every((n) => Number.isFinite(Math.fround(n)))) {
+                throw problem("volume.density needs an invertible placement. Give every axis a nonzero scale")
+              }
+              // The last half of the volume row and one extra matrix (density.wgsl).
+              const at = frame.palette.length - 8
+              frame.palette[at - 1] = column + 1
+              frame.palette.splice(at, 8, ...grid.low, 0, ...grid.high, 0)
+              frame.palette.push(...inverse, ...grid.cells, 0)
+            }
+          }
         } else if (hasLayers) {
           // Nothing passes through it, so every copy reads one block.
           if (sharedOptics < 0) {
@@ -1230,7 +1262,16 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
           return false
         }
         const staged = meshes.get(part.mesh)
-        if (part.material?.shader || Object.values(part.materials ?? {}).some((value) => value.shader)) return false
+        // The retained pass has no shot columns or palette. A grid can come
+        // from the object, a named edit or the mesh itself.
+        if (
+          part.material?.shader ||
+          part.material?.volumeGrid ||
+          Object.values(part.materials ?? {}).some((value) => value.shader || value.volumeGrid) ||
+          staged?.pieces.some((piece) => piece.own?.volumeGrid)
+        ) {
+          return false
+        }
         if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
           return false
         }
@@ -1716,6 +1757,7 @@ const frameOf = (
   const settings: WorldSettings = {
     shaders,
     computes: frame.computes,
+    densities: Array.from(frame.densities),
     simulations: frame.simulations,
     packs: frame.packs,
     isosurfaces: Array.from(frame.isosurfaces.values(), ({ job }) => job),

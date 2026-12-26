@@ -41,3 +41,4 @@ export { type Row, check as checkVariants, counts as variantCounts, byVariant } 
 export { definition, type Registered } from "../scene/deformation.ts"
 export { Faces } from "../assets/faces.ts"
 export { checkInputs, picture as pixelsSource, type InputKeys } from "../pixels/sources.ts"
+export * from "./columns.ts"

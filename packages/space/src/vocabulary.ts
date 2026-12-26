@@ -24,7 +24,7 @@ import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./
 import type { Sampling } from "@corte/core/internal/space-engine"
 import { Resource, picture, model, sky, PointCloud, PackedCloud } from "./engine/resources.ts"
 import { isComputed } from "./computed.ts"
-import { plainScattering } from "./engine/surfaces.ts"
+import { type PaintedMaterial, plainScattering } from "./engine/surfaces.ts"
 import type { InstanceColumns } from "./engine/copies.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
@@ -61,8 +61,8 @@ const volumeParts = ["absorption", "scattering"] as const
 type VolumePart = (typeof volumeParts)[number]
 type Retractable<T> = { readonly [F in keyof T]: Empty extends Pick<T, F> ? T[F] | undefined : T[F] }
 type Painting<R = unknown> = {
-  readonly [K in keyof Space.Material]?:
-    | (K extends Layer ? Loose<NonNullable<Space.Material[K]>> : Space.Material[K])
+  readonly [K in keyof PaintedMaterial]?:
+    | (K extends Layer ? Loose<NonNullable<PaintedMaterial[K]>> : PaintedMaterial[K])
     | undefined
 } & {
   /** Group surfaces for pass exclusions and object masks. */
@@ -86,7 +86,7 @@ type StrictFields<P, Shape> = P extends object ? Refused<Exclude<keyof P, keyof 
 type StrictLayers<P> = [Extract<keyof P, Layer>] extends [never]
   ? unknown
   : {
-      readonly [L in Extract<keyof P, Layer>]?: StrictFields<P[L], NonNullable<Space.Material[L]>> &
+      readonly [L in Extract<keyof P, Layer>]?: StrictFields<P[L], NonNullable<PaintedMaterial[L]>> &
         (L extends "volume" ? StrictParts<P[L]> : unknown)
     }
 type Volume = NonNullable<Space.Material["volume"]>
@@ -1538,7 +1538,7 @@ const layerOver = (previous: unknown, next: unknown, key: string): Record<string
   }
   return Record.filter(merged, Predicate.isNotUndefined)
 }
-const painted = (previous: unknown, next: unknown) => {
+export const painted = (previous: unknown, next: unknown) => {
   const merged: Record<string, unknown> = fields(previous, next)
   for (const key of layerKeys) {
     const layer = layerOver(previous, next, key)

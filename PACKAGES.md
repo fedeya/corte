@@ -63,7 +63,7 @@ determines where its lines land. Inspection and drawing use the same layout.
 | [text](packages/core/src/text) | Font metrics, glyph shaping and measurement. |
 | [layout](packages/core/src/layout) | Sizing, placement, text lines, camera framing, visibility and inspection of the placed nodes. |
 | [assets](packages/core/src/assets) | Asset binding, font registration and mapping film time to video frames. |
-| [space](packages/core/src/space) | Camera, pose and shader data shared with inspection, asset bindings, GPU errors and frame bindings. |
+| [space](packages/core/src/space) | Camera, pose, [sampled grids and compute columns](packages/core/src/space/columns.ts) and shader data shared with inspection, asset bindings, GPU errors and frame bindings. |
 | [pixels](packages/core/src/pixels) | Pixel sources, filters, SkSL programs and the workers that draw individual sources. Space shares the template linker and numeric grid and list values through the private shader contract. |
 | [audio](packages/core/src/audio) | Translating placements into a soundtrack, routing strips, mixing and aligning readings to film time. |
 | [speech](packages/core/src/speech) | Casting a voice, placing its lines and comparing the transcript to the script. Providers live in [Speech](packages/speech). |
@@ -229,7 +229,7 @@ import each symbol from the package that implements it.
   to rebuilt meshes and textures. [Mesh composition](packages/space/src/meshes.ts) and
   [projection](packages/space/src/projection.ts) use the same [transforms](packages/space/src/engine/math.ts)
   as rendering. Combining a mesh and staging it for the GPU both follow its
-  [surface runs](packages/space/src/engine/surfaces.ts).
+  [surface runs](packages/space/src/engine/surfaces.ts). The [volume shader](packages/space/native/src/frame/scene/density.wgsl) integrates scalar density along the refracted ray in each occupied span.
   [Surface queries](packages/space/src/query/query.ts) read the same parts a view draws, place them
   by those transforms, poses and deformations, and index each mesh's triangles with three-mesh-bvh.
   The [renderer](packages/space/src/engine/renderer.ts) and

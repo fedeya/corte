@@ -693,6 +693,9 @@ export const Material = Schema.Struct({
    * without painting either. Distances are the world's, as glTF's `attenuationDistance` is: a thing
    * scaled up holds more of it. With neither, it's clear, and only bends the view.
    *
+   * To vary density, add `volume.density` on `Space.Paint` or `Space.Part`. A sampled field
+   * belongs to a drawing, so keep it out of this JSON material and a film's recorded props.
+   *
    * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
    * it itself. The view bends once at entry. Instead of reading `thickness`, corte measures
    * the ray through the placed triangles. It stops at the first opaque surface it hits,
@@ -774,6 +777,13 @@ export const Material = Schema.Struct({
           }),
           Schema.Literal(false),
         ]),
+      ),
+      // Refuse a live grid here instead of silently losing it when recording props.
+      density: Schema.optionalKey(
+        Schema.Never.annotate({
+          message:
+            "Give volume.density to .material, .materials or Space.combine in the view. Keep Space.Material props plain.",
+        }),
       ),
     }),
   ),

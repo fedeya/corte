@@ -5,7 +5,7 @@
 mod boundary;
 pub(super) mod contact;
 pub(super) use contact::Contacts;
-pub(super) use boundary::Builder;
+pub(super) use boundary::{Builder, Payload};
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -36,6 +36,7 @@ pub(crate) fn scene_source() -> String {
             include_str!("sheen.wgsl"), "\n",
             include_str!("../scatter/light.wgsl"), "\n",
             include_str!("boundary.wgsl"), "\n", include_str!("trace.wgsl"), "\n", include_str!("contact.wgsl"), "\n",
+            include_str!("density.wgsl"), "\n",
             include_str!("volume.wgsl"), "\n",
             include_str!("transmission.wgsl"), "\n",
             include_str!("dispersion.wgsl"),
@@ -162,7 +163,7 @@ pub(super) enum Mode {
     Launch,
     /// The depths of a volume's first surface at each sample, which `Volume` then draws.
     First,
-    Volume { fog: bool },
+    Volume { fog: bool, density: bool },
     ClearDepth,
     Front,
     Back,
@@ -206,7 +207,7 @@ impl Things {
     }
 
     pub(super) fn volume(&self) -> Volume {
-        Volume { launch: self.lit(Mode::Launch), boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: [false, true].map(|fog| self.lit(Mode::Volume { fog })) }
+        Volume { launch: self.lit(Mode::Launch), boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: [false, true].map(|density| [false, true].map(|fog| self.lit(Mode::Volume { fog, density }))) }
     }
 
     pub(super) fn layers(&self) -> Layers {
@@ -218,7 +219,7 @@ pub(super) struct Volume {
     pub(super) launch: Lit,
     boundary: Pane,
     pub(super) first: Lit,
-    pub(super) transmission: [Lit; 2],
+    pub(super) transmission: [[Lit; 2]; 2],
 }
 
 impl Maker {
@@ -303,7 +304,8 @@ impl Maker {
                         super::area::rays(way.traces),
                         ("CUTS", f64::from(way.cuts)),
                         ("MULTISAMPLED", f64::from(way.many)),
-                        ("REFRACTED_FOG", f64::from(mode == Mode::Volume { fog: true })),
+                        ("REFRACTED_FOG", f64::from(matches!(mode, Mode::Volume { fog: true, .. }))),
+                        ("SAMPLED_DENSITY", f64::from(matches!(mode, Mode::Volume { density: true, .. }))),
                     ],
                     ..Default::default()
                 },
@@ -688,6 +690,14 @@ impl<'a> Scene<'a> {
         wide.readers.clone_from(&view.readers);
         wide.bit = view.bit;
         wide
+    }
+
+    // The eighth word after the optics block is the column plus one, or zero.
+    pub(super) fn density(&self, batch: &Batch) -> Result<Option<u32>> {
+        let row = (-batch.optics - 1.0) as usize;
+        let volume = self.palette_words.as_chunks::<16>().0.get(row)
+            .ok_or_else(|| failure("missing volume coefficients"))?;
+        Ok((volume[7] as u32).checked_sub(1))
     }
 
     pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {

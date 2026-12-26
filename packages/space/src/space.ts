@@ -253,6 +253,17 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its
  * texels square where the surface shows them larger.
  *
+ * For `volume.density`, give a `Space.SampledGrid` from `Space.density` or `Space.field.toGrid`.
+ * Finite, non-negative corner values multiply absorption and scattering per world unit.
+ * They interpolate trilinearly inside the grid and give zero outside. Without a grid the
+ * multiplier is 1. For smoke in air set `ior: 1` to avoid bending the view.
+ * On a combined mesh, `.material` uses the whole mesh's coordinates and `.materials` the
+ * named part's. On a glTF drawn directly, each rigid node has its own grid placement.
+ * A skinned part uses model coordinates before fitting. In a boolean, the grid follows
+ * the operand it was painted on. Inspect `volume.density.frame`
+ * and `toObject` in `corte frame --json` for the first shutter sample.
+ * Set `density: undefined` to withdraw an edit and inherit the grid underneath.
+ *
  * `R` is what its drawings may read of the views above them: what every frame gives by default,
  * the moment and the fonts, and `never` for pictures that read nothing. A helper generic in its
  * picture keeps what that one reads, so a still image doesn't ask for a clock.
@@ -272,6 +283,7 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
  * ```
  *
+ * @also smoke, clouds, fog volume, heterogeneous volume, volume density
  * @category models
  */
 export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>

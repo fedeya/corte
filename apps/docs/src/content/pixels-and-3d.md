@@ -2210,6 +2210,94 @@ Matte and unlit surfaces disable transmission. A fully metallic surface reflects
 
 For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. A positive thickness factor enables volume attenuation, which is the volume's `absorption`. The renderer keeps the linear color from the file. A zero green channel in the thickness map selects a thin wall. Positive samples use the measured path through the mesh. An opaque part keeps its volume unseen, with a `transmission` of 0: give it a `transmission` to see through it, a `volume` alone doesn't. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 
+### Ink and smoke with varying density
+
+Give `volume.density` a `Space.SampledGrid` made by `Space.field.toGrid` or `Space.density`.
+Use a closed mesh to contain the field. For smoke in air, set `ior` to 1 so the boundary
+doesn't bend the view.
+
+```ts
+import { Space } from "corte-video"
+
+const points = Space.list([-0.1, -0.2, 0, 0, 0.1, 0, 0.1, 0.3, 0], { size: 3 })
+const density = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
+const { low, high } = density
+const container = Space.combine([{
+  mesh: Space.box({ width: high[0] - low[0], height: high[1] - low[1], depth: high[2] - low[2] }),
+  position: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2],
+}])
+export const smoke = Space.tags.mesh(container).material({
+  ior: 1, roughness: 0,
+  volume: {
+    absorption: { color: "#444444", distance: 1 },
+    scattering: { distance: 1, tint: "#B8D6FF" },
+    density,
+  },
+})
+```
+
+Only the overlap of the grid and the mesh contributes. The example places a box around
+the actual grid, including its offset from the origin. Moving the whole object moves the
+grid with it. Making the mesh smaller clips the field. Scaling the object scales the
+world distance through it.
+
+- On a `Space.combine` part, give the grid in the part's coordinates before placement.
+  An edit by that name, `.materials({ ink: { volume: { density } } })`, uses the same
+  coordinates. In a nested combination the part that supplied the name sets its frame.
+  A grid inherited from a part keeps the frame where it was given.
+- On the combined mesh, `.material({ volume: { density } })` puts one grid across all
+  its parts, in the combination's coordinates. That is why the example places the box
+  first and paints the combination.
+- On an unskinned glTF drawn directly, each rigid node uses its own local coordinates,
+  including when several nodes share a material. This applies both to `.material`
+  and to edits by material name. A skinned primitive uses model coordinates before
+  fitting. The grid does not deform with individual joints. `Space.combine` flattens
+  the model into a part, so a grid on that part uses the flattened mesh's coordinates.
+- In `h.union`, `h.subtract` and `h.intersect`, a grid follows the operand where you
+  paint it, including nested operands and rigid glTF nodes. A grid on the outer
+  operation spans the solid. An edit by name follows the named part or node.
+
+Keep `Space.Material` props as JSON and attach the grid in the view with `Space.Paint`
+or on a `Space.Part`. A later `density: undefined` withdraws that setter's edit and
+restores the underlying grid. With no grid the multiplier is 1 throughout the mesh.
+A sample of 2 doubles both absorption and scattering per world unit. Neither changes `ior`.
+
+Each corner must hold a finite non-negative number. A field with negative strengths
+can cut an isosurface, but its final samples must stay non-negative here. Density varies
+trilinearly between corners and is zero outside the grid. For a raw `Space.Grid<3, 1>`,
+use `Space.field.toGrid(raw, { cellSize, low, high })` even if the input uses corners.
+A centered grid interpolates between centers and holds the nearest center up to each
+edge. A corner grid includes both endpoints. Choose a whole number of intervals on
+each axis. Without explicit bounds the sampler adds a margin and aligns to the lattice.
+Resampling can change the field between the original samples.
+
+The GPU integrates each cell the refracted ray crosses inside the mesh, skipping air gaps.
+It places the 24 scattering samples by accumulated density, then uses their world positions
+for light distances and shadows. Incoming light uses the same tangent-plane approximation
+as a uniform volume, with the accumulated optical depth along the view ray.
+Each draw with a grid adds four bytes per sample to the GPU's triangle hierarchy, padded
+to a multiple of 16 bytes. The renderer checks computed values on the GPU.
+Use `corte frame` to read the grid placement. In `corte frame --json`, look under
+`optics[].volume.density`. In `Movie.inspect`, each item of `layout` can have the same
+`optics` entries. They describe the first shutter sample.
+
+- `source` names the producing column or an array. `cells` counts the samples on each
+  axis. Look under `computes` for the runs behind the field.
+- `frame` tells you where `low` and `high` were measured. `"object"` means the mesh as
+  a whole, `"part"` a placed part or boolean operand and `"node"` a rigid glTF node named by `node`.
+- `toObject` maps a point in that frame to the object before placing it in the world.
+  Read three rows of four numbers. Each row multiplied by `[x, y, z, 1]` gives one
+  coordinate. This includes nested part placements or the glTF pose and model fit.
+  Copies share this transform even when they sit in different places.
+
+For example, moving a part two units right leaves its grid bounds alone. The first
+row of `toObject` is then `[1, 0, 0, 2]` for a grid on that part and `[1, 0, 0, 0]`
+for a grid painted over the entire combination, with no other transforms.
+
+These bounds describe the grid before the mesh clips it. Even a transformed bounding
+box cannot tell which parts of the mesh a ray crosses. Inspection does not run the
+GPU to check computed values. Render a frame to check those samples.
+
 ### Programmable materials
 
 Use `Space.shader` when a finish needs the mesh, light or camera. Each block holds WGSL statements, written with the `Space.wgsl` tag, so what a block reads is part of its type. The same program can paint many meshes and take different values in each shutter sample. For a filter on the finished image, use `Pixels.filter`.

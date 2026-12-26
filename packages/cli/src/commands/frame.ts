@@ -39,6 +39,18 @@ const aUnit = (coefficients: readonly [number, number, number]) =>
     ? "nothing"
     : coefficients.map((c) => Number(c.toPrecision(3))).join(" ") + " a unit"
 
+type Optics = NonNullable<Movie.InspectedNode["optics"]>[number]
+const densityText = (density: NonNullable<NonNullable<Optics["volume"]>["density"]>) => {
+  const { frame, cells, low, high, source, toObject } = density
+  const label = frame === "node" ? `node ${density.node}` : frame
+  const row = (start: number) =>
+    toObject
+      .slice(start, start + 4)
+      .map((n) => Number(n.toPrecision(6)))
+      .join(" ")
+  return `density ${source} ${cells.join("×")} in ${label} [${low.join(", ")}] to [${high.join(", ")}] · to object [${row(0)}] [${row(4)}] [${row(8)}]`
+}
+
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
   ...(asked._tag === "Views" ? { views: asked.names } : {}),
   crop,
@@ -517,6 +529,9 @@ export const frame = Command.make(
               ),
             ].join(" · "),
           ),
+          ...optics.flatMap(({ node, surface, volume }) =>
+            volume?.density ? [[node, surface, densityText(volume.density)].filter(Boolean).join(" · ")] : [],
+          ),
           ...clipLines,
           ...morphLines,
           ...anchorLines,
@@ -624,6 +639,7 @@ export const frame = Command.make(
                       volume.scattering === false && "scattering off",
                       volume.scattering &&
                         `scatters ${volume.scattering.tint} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
+                      volume.density && densityText(volume.density),
                       !effectiveVolume && "(nothing lets light through to it)",
                     ]
                       .filter(Boolean)
