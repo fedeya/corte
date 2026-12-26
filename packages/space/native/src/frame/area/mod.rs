@@ -11,6 +11,11 @@ pub(crate) const SOURCE: &str = concat!(include_str!("area.wgsl"), "\n", include
 pub(crate) const LIGHTS_BINDING: u32 = 16;
 pub(crate) const TABLE_BINDING: u32 = 17;
 
+/// Whether a pipeline's shader traces panels' shadows: area.wgsl's constant, set as it's made.
+pub(super) fn rays(traces: bool) -> (&'static str, f64) {
+    ("PANEL_RAYS", f64::from(u8::from(traces)))
+}
+
 const TABLE: &[u8] = include_bytes!("ltc.bin");
 
 /// The table as floats, as the shaders read it, from the little-endian file.
@@ -28,6 +33,14 @@ const SAMPLES: u32 = 32;
 
 pub(super) fn layers(panels: u32, side: u32) -> u32 {
     (panels * SAMPLES * 6).div_ceil((side / SIDE).max(1).pow(2))
+}
+
+/// Whether any of a caster's box is in front of a panel's face, where its light goes.
+fn reaches(lamp: &crate::world::AreaLamp, b: &crate::world::Matrix) -> bool {
+    let ([rx, ry, rz], [tx, ty, tz]) = (lamp.right, lamp.top);
+    let face = [ry * tz - rz * ty, rz * tx - rx * tz, rx * ty - ry * tx];
+    let along = |column: usize, from: [f32; 3]| (0..3).map(|i| face[i] * (b[column * 4 + i] - from[i])).sum::<f32>();
+    along(3, lamp.center) + (0..3).map(|i| along(i, [0.0; 3]).abs()).sum::<f32>() >= 0.0
 }
 
 fn cube(center: [f32; 3], near: f32) -> [crate::world::Matrix; 6] {
@@ -50,7 +63,9 @@ fn cube(center: [f32; 3], near: f32) -> [crate::world::Matrix; 6] {
     })
 }
 
-pub(super) fn lights(world: &World, mapped: bool, side: u32, first: usize) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
+/// The panels as the shaders read them, and the matrices they read after the `first`: when `mapped`,
+/// the views of their shadow maps, and otherwise the boxes round what casts, `boxes`.
+pub(super) fn lights(world: &World, mapped: bool, side: u32, first: usize, boxes: &[crate::world::Matrix]) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
     let layer: u32 = world.lights.iter().filter_map(|l| l.shadow.as_ref()).map(|s| s.layers(side)).sum();
     let mut views = Vec::new();
     let lights = world
@@ -67,6 +82,11 @@ pub(super) fn lights(world: &World, mapped: bool, side: u32, first: usize) -> (V
                 first_view: first as f32,
                 layer: layer as f32,
             };
+            if !mapped && lamp.shadow {
+                // Nothing blocks a panel with every caster behind its face.
+                light.shadow = u8::from(boxes.iter().any(|b| reaches(lamp, b))) as f32;
+                light.layer = boxes.len() as f32;
+            }
             if mapped && lamp.shadow {
                 light.shadow = 2.0;
                 // Tiles are packed across panels, starting after the ordinary lamps.

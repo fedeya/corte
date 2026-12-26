@@ -464,9 +464,14 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
   return normalize(tilted);
 }
 
+// Whether what's drawn can be cut away, set as a pipeline is made. The GPU lights only what ends up
+// in sight if no shader can throw a pixel away, so what's whole is drawn by one that can't.
+override CUTS: bool = true;
+
 // What a thing cuts away from itself, wherever it's drawn: beyond the clip plane, outside a
 // sprite's circle, and what a film's cutout throws away.
 fn cut(in: Lit) {
+  if (!CUTS) { return; }
   if (dot(frame.clip, vec4f(in.world, 1.0)) < 0.0) { discard; }
   if (in.coat.w > 0.5 && distance(in.uv, vec2f(0.5)) > 0.5) { discard; }
   // @film-cutout
@@ -872,7 +877,7 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (CUTS && alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
@@ -893,8 +898,8 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   // where it reaches the cutoff, as `fs_scene` has it, an alpha of 1 at a cutoff of 1 included.
   let across = fwidth(alpha);
   let edge = select(clamp((alpha - own.cutoff) / max(across, 1e-4) + 0.5, 0.0, 1.0), select(0.0, 1.0, alpha >= own.cutoff), across < 1e-4);
-  let coverage = select(edge, 1.0, own.cutoff <= 0.0);
-  if (coverage <= 0.0) {
+  let coverage = select(edge, 1.0, !CUTS || own.cutoff <= 0.0);
+  if (CUTS && coverage <= 0.0) {
     discard;
   }
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
