@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "ES2025.Float16"],
     "types": ["node"],
     "strict": true,
     "exactOptionalPropertyTypes": true,

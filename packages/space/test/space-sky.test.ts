@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Space, Video, VideoUI } from "corte-video"
 import type { Pixels } from "corte-video"
+import { openExr } from "../../../tests/exr.ts"
 import { fonts, services, skia } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId, Using, UseId } from "../../core/src/pixels/sources.ts"
@@ -229,6 +230,56 @@ it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", (
       })
       // Four eighths: half light, #BCBCBC.
       for (const channel of at(50, 50).slice(0, 3)) expect(Math.abs(channel - 188)).toBeLessThan(6)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("reads an EXR's light brighter than white, whatever its floats and with an alpha", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sky-" })
+      const size = { width: 64, height: 32 }
+      for (const bits of [16, 32] as const) {
+        for (const channels of [["R", "G", "B"], ["R", "G", "B", "A"], ["Y"]] as const) {
+          const file = path.join(directory, `${channels.join("")}-${bits}.exr`)
+          yield* fs.writeFile(
+            file,
+            openExr({ ...size, bits }, channels, (channel) => (channel === "A" ? 1 : 4)),
+          )
+          const Bright = spaceSource("Bright", { meshes, panoramas: { bright: { kind: "image", path: file } } })
+          const { at } = yield* drawn(Bright, {
+            camera: front,
+            sky: { kind: "panorama", panorama: "bright", strength: 0.125, shown: false },
+            things: [ball()],
+          })
+          // Four eighths: half light, #BCBCBC. Clipped to white first, an eighth: #636363.
+          for (const channel of at(50, 50).slice(0, 3)) {
+            expect(Math.abs(channel - 188), `${channels.join("")}, ${bits} bits`).toBeLessThan(6)
+          }
+        }
+      }
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shows light past what a half-float EXR holds as the brightest it can be", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const file = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "corte-sky-" }), "sun.exr")
+      // A sun in the middle, behind the origin, brighter than 65504: a half holds it as an infinity.
+      const sun = (x: number, y: number) => Math.abs(x - 31.5) < 2 && Math.abs(y - 15.5) < 2
+      yield* fs.writeFile(
+        file,
+        openExr({ width: 64, height: 32, bits: 16 }, ["R", "G", "B"], (_, x, y) => (sun(x, y) ? 1e6 : 0)),
+      )
+      const Sunny = spaceSource("Sunny", { meshes, panoramas: { sunny: { kind: "image", path: file } } })
+      const { at } = yield* drawn(Sunny, { camera: front, sky: { kind: "panorama", panorama: "sunny" }, things: [] })
+      expect(at(50, 50)).toEqual([255, 255, 255, 255])
+      expect(at(2, 50)).toEqual([0, 0, 0, 255])
     }),
   ).pipe(Effect.provide(services)),
 )

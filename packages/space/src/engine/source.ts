@@ -234,7 +234,7 @@ const highRange = new Set(["hdr", "exr"])
 /** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
 const decodeImage = Effect.fnUntraced(function* (reference: ImageRef) {
   const { width, height, codec, pixels } = yield* (yield* media)
-    .readTexture(reference.path, "rgba")
+    .readTexture(reference.path)
     .pipe(Effect.mapError(spaceError))
   if (highRange.has(codec)) {
     return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
@@ -256,25 +256,17 @@ const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
 
 /**
  * Reads an image file into a panorama of linear light: an HDR or EXR as it holds it, any other
- * picture's sRGB colors decoded. Its size and codec from ffprobe, its pixels from FFmpeg as
- * planar floats.
+ * picture's sRGB colors decoded.
  */
 const decodePanorama = Effect.fnUntraced(function* (reference: ImageRef) {
-  const { width, height, codec, pixels } = yield* (yield* media)
-    .readTexture(reference.path, "gbrpf32le")
+  const { width, height, codec, rgb } = yield* (yield* media)
+    .readFloatTexture(reference.path)
     .pipe(Effect.mapError(spaceError))
-  const texels = width * height
-  // Three planes, green, blue and red, each a float a texel, little-endian.
-  const planes = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
-  const linear = highRange.has(codec)
-  const rgb = new Float32Array(texels * 3)
-  for (let texel = 0; texel < texels; texel++) {
-    const [g, b, r] = [0, 1, 2].map((plane) => planes.getFloat32((plane * texels + texel) * 4, true))
-    ;[r, g, b].forEach((value = 0, channel) => {
-      rgb[texel * 3 + channel] = linear ? value : toLinear(Math.min(Math.max(value, 0), 1))
-    })
+  const panorama: Panorama = {
+    width,
+    height,
+    rgb: highRange.has(codec) ? rgb : rgb.map((value) => toLinear(Math.min(Math.max(value, 0), 1))),
   }
-  const panorama: Panorama = { width, height, rgb }
   return panorama
 })
 

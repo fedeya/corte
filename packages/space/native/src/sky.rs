@@ -24,6 +24,13 @@ pub(crate) struct Picture {
     pub(crate) rgb: Vec<[f32; 3]>,
 }
 
+/// A channel of light as a file or a film gives it. Light is never below 0, and a value that isn't a
+/// number is none. An infinity is light past what its file could hold, as a sun in a half-float
+/// EXR: the most a half holds, which adds up with the light round it where an infinity wouldn't.
+pub(crate) fn light(value: f32) -> f32 {
+    if value == f32::INFINITY { f32::from(f16::MAX) } else { value.max(0.0) }
+}
+
 /// The sky made ready: its reflected levels, widest first, and its light from everywhere.
 pub(crate) struct Prepared {
     pub(crate) reflected: Vec<Picture>,
@@ -331,6 +338,12 @@ mod tests {
         let rough = &prepared.reflected[prepared.reflected.len() - 1];
         assert!(at(smooth, toward) > at(rough, toward));
         assert!(at(rough, aside) > at(smooth, aside));
+    }
+
+    #[test]
+    fn light_past_a_half_is_the_brightest_not_dark() {
+        let given = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -0.25, 4.0, 1e5];
+        assert_eq!(given.map(light), [65504.0, 0.0, 0.0, 0.0, 4.0, 1e5]);
     }
 
     #[test]
