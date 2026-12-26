@@ -46,6 +46,71 @@ const center = Effect.fnUntraced(function* (
   return [...rgba.subarray(at, at + 3)]
 })
 
+it.effect.skipIf(!spaceReady)("keeps the center ray across the diagonal of a panel facing an oblique camera", () =>
+  Effect.gen(function* () {
+    const size = 256
+    const eye = [2.1, 1.3, 4.2] as const
+    const distance = Math.hypot(...eye)
+    const stripe = Space.plane({ width: 2.4 / size, height: 8 })
+    const panel = source("Panel", {
+      meshes: {
+        pane: Space.box({ width: 1.2, height: 1.2, depth: 0.4 }),
+        // Nonintegral spacing puts stripe edges at different subpixel offsets.
+        lines: Space.combine(
+          Array.from({ length: 41 }, (_, i) => ({ mesh: stripe, position: [(i - 20) * 0.0613, 0, 0] as const })),
+        ),
+      },
+    })
+    const prepared = yield* panel[PrepareId]
+    const behind = -1.5 / distance
+    for (const projection of [
+      { kind: "orthographic", height: 2.4 },
+      { kind: "perspective", fov: 27 },
+    ] as const) {
+      const draw = Effect.fnUntraced(function* (antialias: boolean) {
+        const rgba = new Uint8Array(size * size * 4)
+        yield* prepared.fill(
+          { width: size, height: size, rgba },
+          {
+            camera: { position: eye, target: [0, 0, 0], projection },
+            light: false,
+            sky,
+            antialias,
+            things: [
+              {
+                mesh: "lines",
+                position: [eye[0] * behind, eye[1] * behind, eye[2] * behind],
+                target: eye,
+                color: "white",
+                material: { unlit: true },
+              },
+              { mesh: "pane", target: eye, material: { ior: 1, roughness: 0, volume: {} } },
+            ],
+          },
+        )
+        return rgba
+      })
+      const reference = yield* draw(false)
+      const aa = yield* draw(true)
+      // The middle 100 pixels on each axis are wholly inside the panel.
+      // Both triangles must sample the same stripe even when depth is constant.
+      let worst = 0
+      let bright = 0
+      for (let y = 78; y < 178; y++) {
+        for (let x = 78; x < 178; x++) {
+          const i = (y * size + x) * 4
+          const red = reference[i] ?? 0
+          if (red > 200) bright++
+          worst = Math.max(worst, Math.abs((aa[i] ?? 0) - red))
+        }
+      }
+      expect(bright).toBeGreaterThan(0)
+      expect(bright).toBeLessThan(10_000)
+      expect(worst, projection.kind).toBeLessThanOrEqual(1)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 const lenses = [
   { kind: "orthographic", height: 2.4 },
   { kind: "perspective", fov: 20 },

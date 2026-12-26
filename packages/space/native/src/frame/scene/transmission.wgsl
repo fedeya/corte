@@ -164,7 +164,7 @@ struct VolumeVertex {
   @location(1) normal_u: vec4f,
   @location(2) local_v: vec4f,
   @location(3) color: vec4f,
-  @location(4) @interpolate(perspective, centroid) covered: vec3f,
+  @location(4) @interpolate(perspective, centroid) covered: vec4f,
   @location(5) material: vec4f,
   @location(6) @interpolate(flat) extra: vec4f,
   @location(7) coat: vec4f,
@@ -174,17 +174,19 @@ struct VolumeVertex {
 }
 
 @vertex
-fn vs_volume(vertex: Vertex, instance: Instance) -> VolumeVertex {
+fn vs_volume(vertex: Vertex, instance: Instance, @builtin(vertex_index) index: u32) -> VolumeVertex {
   let in = lit_vertex(vertex, instance);
   var out: VolumeVertex;
   out.clip = in.clip;
   out.world_depth = vec4f(in.world, in.depth);
   out.normal_u = vec4f(in.normal, in.uv.x);
   out.local_v = vec4f(in.local_position, in.uv.y);
-  out.covered = in.world;
+  // Carry one vertex index flat to identify the rasterized surface in
+  // the tree. The normal scale is constant across the whole draw.
+  out.covered = vec4f(in.world, in.extra.y);
   out.color = in.color;
   out.material = in.material;
-  out.extra = in.extra;
+  out.extra = vec4f(in.extra.x, f32(index), in.extra.zw);
   out.coat = in.coat;
   out.tangent = in.tangent;
   out.tint = in.tint;
@@ -202,7 +204,7 @@ fn unpack_volume(in: VolumeVertex) -> Lit {
   out.uv = vec2f(in.normal_u.w, in.local_v.w);
   out.color = in.color;
   out.material = in.material;
-  out.extra = in.extra;
+  out.extra = vec4f(in.extra.x, in.covered.w, in.extra.zw);
   out.coat = in.coat;
   out.tangent = in.tangent;
   out.tint = in.tint;
@@ -218,7 +220,6 @@ override MULTISAMPLED: bool = false;
 // contact across the edge of a subpixel object.
 fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
   let input = unpack_volume(vertex);
-  let half_depth = 0.5 * fwidth(input.depth);
   let dx = dpdx(input.world);
   let dy = dpdy(input.world);
   let plane = cross(dx, dy);
@@ -232,24 +233,22 @@ fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
   }
   if (!MULTISAMPLED) { return out; }
 
-  // A centroid can move even on an internal diagonal. Keep the precise
-  // center ray wherever it meets this surface, including its neighboring
-  // triangles. Limit the search to the depth swept by this pixel.
   var offset = vec2f(0.0);
-  if (any(vertex.covered != input.world)) {
-    let span = half_depth / dot(frame.forward, way);
-    let t = find_crossing(out.world, way, -span, !front, true);
-    if (t == NO_HIT) {
+  if (any(vertex.covered.xyz != input.world)) {
+    let winding = boundary[0].z * select(-1.0, 1.0, front);
+    // The farthest corner of the local pixel parallelogram is half
+    // its longer diagonal. Include the actual centroid displacement
+    // too, since perspective interpolation is only locally affine.
+    let radius = max(0.5 * max(length(dx + dy), length(dx - dy)), distance(vertex.covered.xyz, out.world));
+    if (!covers_center(out.world, vertex.covered.xyz, way, winding, vertex.extra.y, radius)) {
       // At an outline only the centroid is covered. Express its offset in
       // the triangle plane so the material and cutouts follow it too.
-      out.world = vertex.covered;
+      out.world = vertex.covered.xyz;
       let delta = out.world - input.world;
       let area = dot(plane, plane);
       if (area > 0.0) {
         offset = vec2f(dot(cross(delta, dy), plane), dot(cross(dx, delta), plane)) / area;
       }
-    } else {
-      out.world += way * t;
     }
     out.depth = (frame.view * vec4f(out.world, 1.0)).z;
   }

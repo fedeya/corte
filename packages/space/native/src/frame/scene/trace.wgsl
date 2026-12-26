@@ -88,13 +88,6 @@ fn plane_distance(corner: u32, origin: vec3f, ray: vec3f, inverse: vec3f) -> f32
 // ray. Test both triangles on shared edges inclusively. Taking the nearest
 // distance once keeps a seam from counting twice.
 fn crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool) -> f32 {
-  return find_crossing(origin, ray, start_at, exiting, false);
-}
-
-// A forward search starts strictly after the last crossing. To check
-// coverage, search both ways within the pixel's depth extent, including
-// the origin itself, and take the nearest surface of the same orientation.
-fn find_crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool, symmetric: bool) -> f32 {
   let info = boundary[0];
   let leaves = u32(info.x);
   let winding = info.z * select(1.0, -1.0, exiting);
@@ -102,7 +95,7 @@ fn find_crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool, symmet
   var closest = NO_HIT;
   var node = 1u;
   loop {
-    if (overlaps(path, node, start_at, select(closest, -start_at, symmetric))) {
+    if (overlaps(path, node, start_at, closest)) {
       if (node < leaves) {
         node *= 2u;
         continue;
@@ -114,9 +107,7 @@ fn find_crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool, symmet
         let face = triangle_at(path, corner);
         if (face.w * ray[path.axes.z] * winding >= 0.0) { continue; }
         let t = plane_distance(corner, origin, ray, path.inverse);
-        if (symmetric) {
-          if (abs(t) <= -start_at && abs(t) < abs(closest)) { closest = t; }
-        } else if (t > start_at) { closest = min(closest, t); }
+        if (t > start_at) { closest = min(closest, t); }
       }
     }
     // Skip the subtree. Climb past every right child to the next sibling.
@@ -125,4 +116,100 @@ fn find_crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool, symmet
     node++;
   }
   return closest;
+}
+
+// A shared vertex can be duplicated at a UV seam.
+fn on_face(point: vec3f, face: u32) -> bool {
+  return all(point == boundary[face].xyz) || all(point == boundary[face+1u].xyz) ||
+    all(point == boundary[face+2u].xyz);
+}
+
+fn edge_distance2(a: vec3f, b: vec3f) -> f32 {
+  let edge = b - a;
+  let p = a + edge * clamp(-dot(a, edge) / dot(edge, edge), 0.0, 1.0);
+  return dot(p, p);
+}
+
+// Rasterization snaps projected vertices to its subpixel grid. Even the
+// covered point can just miss a thin triangle. Rank incident faces by
+// distance to the triangle itself, including its edges.
+fn face_distance2(a: vec3f, b: vec3f, c: vec3f, n: vec3f) -> f32 {
+  if (dot(cross(a, b), n) >= 0.0 && dot(cross(b, c), n) >= 0.0 && dot(cross(c, a), n) >= 0.0) {
+    let h = dot(n, a);
+    return h * h / dot(n, n);
+  }
+  return min(edge_distance2(a, b), min(edge_distance2(b, c), edge_distance2(c, a)));
+}
+
+fn adjacent(a: u32, b: u32) -> bool {
+  return on_face(boundary[a].xyz, b) || on_face(boundary[a+1u].xyz, b) ||
+    on_face(boundary[a+2u].xyz, b);
+}
+
+// A flat panel can have zero depth variation even when reconstruction
+// and intersection round differently. Search the pixel in world space.
+// A center hit must be on the rasterized face or a neighbor sharing a
+// vertex (also across a fan). A nearby parallel layer cannot qualify.
+// Keep the original ray origin, even on a shared edge.
+fn covers_center(origin: vec3f, covered: vec3f, ray: vec3f, winding: f32, vertex: f32, radius: f32) -> bool {
+  let info = boundary[0];
+  let leaves = u32(info.x);
+  let center = along_ray(origin, ray);
+  let facing = ray[center.axes.z] * winding;
+  let lower = min(origin, covered) - radius;
+  let upper = max(origin, covered) + radius;
+  var best = radius * radius;
+  var hit = 0u;
+  var multiple = false;
+  var revisit = false;
+  var face = 0u;
+  var node = 1u;
+  loop {
+    let low = boundary[node * 2u].xyz;
+    let high = boundary[node * 2u + 1u].xyz;
+    if (all(low <= upper) && all(high >= lower)) {
+      if (node < leaves) {
+        node *= 2u;
+        continue;
+      }
+      let first = (node - leaves) * 4u;
+      let end = min(first + 4u, u32(info.y));
+      for (var i = first; i < end; i++) {
+        let corner = leaves * 4u + i * 3u;
+        let indices = vec3f(boundary[corner].w, boundary[corner+1u].w, boundary[corner+2u].w);
+        let incident = any(indices == vec3f(vertex));
+        if (triangle_at(center, corner).w * facing < 0.0 &&
+            abs(plane_distance(corner, origin, ray, center.inverse)) <= radius) {
+          // The provoking vertex already establishes connectivity.
+          if (incident) { return true; }
+          if (revisit && adjacent(corner, face)) { return true; }
+          multiple = multiple || hit != 0u;
+          hit = corner;
+        }
+        if (!revisit && incident) {
+          let a = boundary[corner].xyz;
+          let b = boundary[corner+1u].xyz;
+          let c = boundary[corner+2u].xyz;
+          let n = cross(b - a, c - a);
+          if (dot(n, ray) * winding >= 0.0) { continue; }
+          let d = face_distance2(a - covered, b - covered, c - covered, n);
+          if (d <= best) {
+            best = d;
+            face = corner;
+          }
+        }
+      }
+    }
+    node >>= firstTrailingBit(~node);
+    if (node == 0u) {
+      if (revisit || face == 0u || hit == 0u) { return false; }
+      if (adjacent(hit, face)) { return true; }
+      // Overlapping layers can hide a connected face in the first
+      // pass. Only then revisit the candidates with the face known.
+      if (!multiple) { return false; }
+      revisit = true;
+    }
+    node++;
+  }
+  return false;
 }
