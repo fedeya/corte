@@ -628,6 +628,7 @@ const prepareFlag = Effect.gen(function* () {
   return Effect.fnUntraced(function* ({
     x,
     height = 2,
+    target = [0, 0, 0],
     light = overhead,
     fillLight,
     receiver,
@@ -639,6 +640,7 @@ const prepareFlag = Effect.gen(function* () {
   }: {
     x: number
     height?: number
+    target?: Vec
     light?: Space.RectAreaLight
     fillLight?: Space.RectAreaLight
     receiver?: Partial<Space.Thing>
@@ -651,19 +653,20 @@ const prepareFlag = Effect.gen(function* () {
     const width = 33
     const canvas = { width, height: width, rgba: new Uint8Array(width * width * 4) }
     yield* fill(canvas, {
-      camera: { position: eye, target: [0, 0, 0], projection: { kind: "orthographic", height: viewHeight } },
+      camera: { position: add(eye, target), target, projection: { kind: "orthographic", height: viewHeight } },
       light: dark,
       lights: fillLight ? [light, fillLight] : [light],
       things: [
         {
           mesh: "sheet",
+          position: target,
           scale: 4,
           rotation,
           color: "#FFFFFF",
           ...(metal ? { material: { roughness: 0.15, metalness: 1 } } : {}),
           ...receiver,
         },
-        { mesh: "sheet", rotation: [90, 0, 0], position: [x, height, 0], color: "#000000", ...flag },
+        { mesh: "sheet", rotation: [90, 0, 0], position: add(target, [x, height, 0]), color: "#000000", ...flag },
         ...others,
       ],
     })
@@ -1101,6 +1104,75 @@ it.effect.skipIf(!spaceReady)("keeps a close blocker between the receiver and th
     const close = { x: 0, rotation: [-90, 0, 0], height: 0.00005, flag: { scale: 0.0001 }, viewHeight: 0.001 } as const
     expect((yield* draw({ ...close, flag: { ...close.flag, shadow: { cast: false } } })).value).toBeGreaterThan(0.01)
     expect((yield* draw(close)).value).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+const floorPanel = { ...overhead, intensity: 0.8 }
+const floorShot = { rotation: [-90, 0, 0], light: floorPanel, viewHeight: 0.0005 } as const
+
+it.effect.skipIf(!spaceReady)("keeps a panel contact shadow when the whole shot moves", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    const targets: ReadonlyArray<Vec> = [
+      [0, 0, 0],
+      [50, 0, 0],
+      [250, 0, 0],
+      [500, 0, 0],
+      [1000, 0, 0],
+      [0, -500, 0],
+      [0, 0, -500],
+    ]
+    for (const target of targets) {
+      const light = { ...floorPanel, position: add(target, floorPanel.position), target }
+      const shot = { ...floorShot, target, light, x: 0, height: 0.001 }
+      const flag = { scale: [0.0005, 0.002, 1] } as const
+      const clear = yield* draw({ ...shot, flag: { ...flag, shadow: { cast: false } } })
+      expect(clear.value / light.intensity, String(target)).toBeCloseTo(1, 2)
+      expect((yield* draw({ ...shot, flag })).value, String(target)).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps a panel contact shadow with an opaque picture behind the panel", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    const behind = { mesh: "sheet", position: [20, 8, 0], color: "#FFFFFF", texture: "solid" } as const
+    for (const height of [0.01, 0.02, 0.03, 0.04, 0.05]) {
+      const shot = { ...floorShot, x: 0, height, flag: { scale: [1, 2 * height, 1] } } as const
+      expect((yield* draw(shot)).value, String(height)).toBe(0)
+      expect((yield* draw({ ...shot, others: [behind] })).value, String(height)).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("tracks a thin moving flag without a jump in panel light", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    // Halfway to the light, the flag hides a strip twice its width. Integrate that
+    // strip directly so the reference never snaps an edge to a sample column.
+    const diffuse = (center: number, halfWidth: number) =>
+      reference(
+        { center: [center, 4, 0], right: [halfWidth, 0, 0], top: [0, 0, 1], radiance: 1 },
+        [0, 0, 0],
+        [0, 1, 0],
+        unit(eye),
+        { albedo: 1 },
+        32,
+      )
+    const full = diffuse(0, 1)
+    let previousError: number | undefined
+    for (let i = 0; i <= 16; i++) {
+      const x = -0.36 + i * 0.006
+      const { value } = yield* draw({ ...floorShot, viewHeight: 0.01, x, height: 2, flag: { scale: [0.09, 1, 1] } })
+      const expected = 1 - diffuse(2 * x, 0.18) / full
+      const fraction = value / floorPanel.intensity
+      const error = fraction - expected
+      const sample = JSON.stringify({ x, fraction, expected, previousError })
+      // Allow one of 32 columns to cross the edge, plus 8-bit rounding.
+      expect(Math.abs(error), sample).toBeLessThan(0.04)
+      if (previousError !== undefined) expect(Math.abs(error - previousError), sample).toBeLessThan(0.04)
+      previousError = error
+    }
   }).pipe(Effect.provide(services)),
 )
 

@@ -233,7 +233,11 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, norma
     if (shiny) { specular_share = area_covered_by(gloss, a, b, c, d); }
     if (coat > 0.0) { coat_share = area_covered_by(lacquer, a, b, c, d); }
     if (receives && lamp.shadow > 0.0 && matte + specular_share + coat_share > 0.0) {
-      let origin = receiver + surface * (0.000005 * max(length(receiver), length(middle)));
+      // Scale the bias with the segment. Only coordinate roundoff projected
+      // onto the normal can require a larger step at a distant receiver.
+      // A translation along a floor must not lift the ray above a close flag.
+      let roundoff = dot(abs(receiver), abs(surface)) * 0x1p-23;
+      let origin = receiver + surface * max(0.000005 * length(middle), roundoff);
       // Keep the adaptive ray samples wherever the raster casters cannot
       // intervene. Else both sets must test the same fixed panel positions.
       let rays = PANEL_RAYS && lamp.ray_count > 0.0 && !panel_open(lamp, origin, u32(lamp.first_ray), u32(lamp.ray_count));
