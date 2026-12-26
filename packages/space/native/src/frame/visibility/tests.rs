@@ -144,7 +144,7 @@ fn fixture_with_cutoff(cutoff: f32) -> (Stage, Exposure) {
         "fog":{"color":[0,0,0],"near":0,"far":8,"base":0,"falloff":0,"scatter":0.1,"forward":0},
         "passes":[{"name":"extra","viewProj":matrix,"view":matrix,"eye":[0,0,0.5],
             "right":[1,0,0],"up":[0,1,0],"forward":[0,0,-1],"projection":[1,1,0],
-            "clip":[0,0,0,0],"mirrored":false,"views":2,"exclude":[],"readers":[],
+            "clip":[0,0,0,0],"mirrored":false,"planar":false,"views":2,"exclude":[],"readers":[],
             "outputs":[{"slot":0,"channel":"color","layer":0}]}]
     })).unwrap();
     let rigid = Instance {

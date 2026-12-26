@@ -207,9 +207,26 @@ const EnvironmentReflection = Schema.Literals(["sky", "surroundings"])
 export const Ambient = Schema.Literals(["sky", "surroundings"])
 export type Ambient = typeof Ambient.Type
 
+// Only an individual plane can select its own rest plane for material lighting.
+export const SharedReflections = Schema.Union([
+  EnvironmentReflection,
+  Schema.Literal("mirror"),
+  Schema.Struct({
+    kind: Schema.Literal("mirror"),
+    /** Reflected share from 0 to 1. Defaults to 1. Zero removes the mirror pass. */
+    strength: Schema.optionalKey(Share),
+    /** Distance softening from 0 to 1. Defaults to 0, a sharp reflection. */
+    roughness: Schema.optionalKey(Share),
+    /** Additional blur radius in raster pixels. Defaults to 0. */
+    blur: Schema.optionalKey(NonNegative),
+    /** Layers to omit from the reflected view. Their shadows remain. */
+    exclude: Schema.optionalKey(Schema.Array(Layer)),
+  }),
+])
+
 /**
  * Choose what a surface reflects. Use `"sky"` for the world's sky or panorama (the default),
- * `"surroundings"` for nearby scenery on shiny materials, or `"mirror"` for a flat mirror.
+ * `"surroundings"` for nearby scenery, `"planar"` for a wet floor or waves, or `"mirror"` for a flat mirror.
  *
  * - A mesh or group with `"surroundings"` sees the scene from the center of its bounds at
  *   each shutter sample. It can reflect objects behind the camera. The renderer corrects for
@@ -221,11 +238,17 @@ export type Ambient = typeof Ambient.Type
  *   gets its own view of the other copies.
  * - Reflections have one bounce. A local capture sees a mirror's base material, and shiny
  *   surfaces in captures and camera passes reflect the sky.
+ * - `"planar"` on a plane in perspective takes nearby light from a view reflected across its
+ *   local XY plane at rest. The base follows the shaded normal and the coat follows the
+ *   interpolated geometry normal. Each uses its own roughness and Fresnel response. A vertex
+ *   shader can move the plane within its declared displacement. A field or grid can bend it
+ *   too. Give the material a specular finish such as roughness or a coat. A view holds one layer of
+ *   depth. Directions it misses keep the sky, and a hidden object can disappear.
  * - `"mirror"` reflects the camera across each flat XY surface, following its placement. For a
- *   wet floor use `{ kind: "mirror", strength: 0.7, roughness: 0.2, blur: 2 }`. A miss shows
+ *   fixed mix use `{ kind: "mirror", strength: 0.7, roughness: 0.2, blur: 2 }`. A miss shows
  *   the base material. Coplanar receivers share a view when their exclusions match. Mirrors
  *   omit one another. Use `Space.pass` to specify an explicit reflection plane.
- * - Declare reflections on a single surface, or on a group to share its setting. A surface's
+ * - Choose `"planar"` on individual planes. Other choices can also go on a group. A surface's
  *   own setting wins. Use `.materials({ Glass: { reflections: "mirror" } })` to select one
  *   named part. Mirror strength mixes a camera image over the existing base, including
  *   inherited lighting. Zero keeps that base and removes the pass. A mirror still works
@@ -251,26 +274,12 @@ export type Ambient = typeof Ambient.Type
  * @also planar reflection
  * @category worlds
  */
-export const Reflections = Schema.Union([
-  EnvironmentReflection,
-  Schema.Literal("mirror"),
-  Schema.Struct({
-    kind: Schema.Literal("mirror"),
-    /** Reflected share from 0 to 1. Defaults to 1. Zero removes the mirror pass. */
-    strength: Schema.optionalKey(Share),
-    /** Distance softening from 0 to 1. Defaults to 0, a sharp reflection. */
-    roughness: Schema.optionalKey(Share),
-    /** Additional blur radius in raster pixels. Defaults to 0. */
-    blur: Schema.optionalKey(NonNegative),
-    /** Layers to omit from the reflected view. Their shadows remain. */
-    exclude: Schema.optionalKey(Schema.Array(Layer)),
-  }),
-])
+export const Reflections = Schema.Union([...SharedReflections.members, Schema.Literal("planar")])
 export type Reflections = typeof Reflections.Type
 
 const NamedMaterial = Schema.Struct({
   ...Applied.fields,
-  reflections: Schema.optionalKey(Reflections),
+  reflections: Schema.optionalKey(SharedReflections),
   ambient: Schema.optionalKey(Ambient),
   color: Schema.optionalKey(Color),
   texture: Schema.optionalKey(Schema.NonEmptyString),
@@ -585,7 +594,7 @@ export interface DetailLevel<Names extends string = string> {
 /** What a group's shiny surfaces reflect, and where its matte ones' light from all round comes from. */
 interface Reflecting {
   /** What the surfaces inside reflect by default. See `Space.Reflections`. */
-  readonly reflections?: Reflections
+  readonly reflections?: typeof SharedReflections.Type
   /** Where the light from all round of the surfaces inside comes from by default. See `Space.Ambient`. */
   readonly ambient?: Ambient
 }
@@ -599,7 +608,7 @@ const single = Schema.Array(Schema.Struct({ ...Instance.fields, variant: Schema.
 const selected = Schema.Array(Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })).check(
   Groups.distinctKeys,
 )
-const reflecting = { reflections: Schema.optionalKey(Reflections), ambient: Schema.optionalKey(Ambient) }
+const reflecting = { reflections: Schema.optionalKey(SharedReflections), ambient: Schema.optionalKey(Ambient) }
 export const Group: Schema.Codec<Group> = Schema.Union([
   // Before rows, which would otherwise take copies as a group with excess fields.
   Schema.Struct({

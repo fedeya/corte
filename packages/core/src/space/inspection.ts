@@ -396,12 +396,12 @@ export interface SpatialContents {
   /** Camera passes in dependency order for the first sample, with the outputs their readers request. */
   readonly passes?: ReadonlyArray<PassSummary>
   /**
-   * Local lighting choices and effective flat mirror receivers at the first shutter sample.
+   * Local lighting choices, planar reflections and effective flat mirror receivers at the first shutter sample.
    * A group capture omits its own things. A mirror reports the visible copies of its surface.
    */
   readonly reflections?: ReadonlyArray<
     { readonly at: string; readonly copies: number; readonly things: number } & (
-      | { readonly reflects: "sky" | "surroundings" }
+      | { readonly reflects: "sky" | "surroundings" | "planar" }
       | {
           readonly reflects: "mirror"
           readonly strength: number

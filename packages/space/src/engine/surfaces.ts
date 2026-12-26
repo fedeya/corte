@@ -156,6 +156,18 @@ export const finishOf = (
   }
 }
 
+// A plain color has no specular lobe. A shader can change a finish per pixel,
+// and a clear coat can reflect even when the base is matte.
+export const usesPlanar = (thing: Thing) => {
+  const m = thing.material
+  if (thing.reflections !== "planar" || !m || m.unlit) return false
+  if (strengthOf(m.coat) > 0) return true
+  if (m.matte) return false
+  return (
+    !!m.shader || strengthOf(m.iridescence) > 0 || finishOf(m, m, { roughness: false, metalness: false }, false).shiny
+  )
+}
+
 /** A run of a mesh's triangles, from the `from`th to before the `to`th, and what it's made of. */
 export interface Run extends Omit<Surface, "triangles">, DensityPlacement {
   readonly from: number

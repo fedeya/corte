@@ -127,7 +127,7 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) 
   }
   // The background already contains foreground fog. Keep that share
   // outside the medium, and fog the newly scattered light on its way out.
-  let amount = mist(in.color_depth.w, in.world.y);
+  let amount = mist(in.color_depth.w, in.world);
   let absorbed = 1.0 - crossed.through;
   back = vec4f(back.rgb * crossed.through + crossed.gaps + amount * frame.fog * absorbed + (1.0 - amount) * crossed.light,
     1.0 - dot(crossed.through, vec3f(1.0 / 3.0)) * (1.0 - back.a));

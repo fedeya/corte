@@ -37,10 +37,20 @@ impl Pool {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn draw<A>(&self, device: &wgpu::Device, size: Size, paths: PathPlan, draw: impl FnOnce(&mut Targets) -> Result<A>) -> Result<A> {
-        let temporary = paths.bytes(size);
-        let mut targets = self.take(device, size, temporary)?;
+        self.draw_views(device, size, None, paths, draw)
+    }
+
+    pub(crate) fn draw_views<A>(&self, device: &wgpu::Device, size: Size, extra: Option<Size>, paths: PathPlan, draw: impl FnOnce(&mut Targets) -> Result<A>) -> Result<A> {
+        // Reserve all dimensions together. A second checkout while holding the
+        // main one could wait forever on its own frame's memory.
+        let temporary = paths.bytes(size) + extra.map_or(0, |s| paths.bytes(s));
+        let mut targets = self.take(device, size, extra, temporary)?;
         paths.allocate(device, &mut targets);
+        if let Some(view) = &mut targets.extra {
+            paths.allocate(device, view);
+        }
         let drawn = draw(&mut targets);
         // CPU readback already waited, but Metal output can return after submission,
         // and a later exposure can fail after an earlier one submitted. Wait only
@@ -52,6 +62,9 @@ impl Pool {
             Ok(())
         };
         targets.paths = None;
+        if let Some(view) = &mut targets.extra {
+            view.paths = None;
+        }
         if let Some(captures) = &mut targets.captures {
             captures.faces.paths = None;
         }
@@ -60,19 +73,20 @@ impl Pool {
     }
 
     /// Always admit one frame, even if its targets alone exceed the budget.
-    fn take(&self, device: &wgpu::Device, size: Size, temporary: u64) -> Result<Targets> {
+    fn take(&self, device: &wgpu::Device, size: Size, extra: Option<Size>, temporary: u64) -> Result<Targets> {
         let unusable = || failure("the GPU's targets are unusable after a panic");
         let mut state = self.state.lock().map_err(|_| unusable())?;
         let waiting = std::time::Instant::now();
-        while !state.reserve(size, temporary) {
+        let resident = extra.as_ref().map_or(0, Size::estimated_bytes);
+        while !state.reserve(size, temporary + resident) {
             state = self.freed.wait(state).map_err(|_| unusable())?;
         }
         crate::frame::timing::record(|work| work.target_wait_ms += waiting.elapsed().as_secs_f64() * 1e3);
         // Even a hit can now need more space than the previous draw of this size.
-        let hit = state.free.iter().position(|t| t.size == size).map(|i| state.free.remove(i));
-        let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
+        let hit = state.free.iter().position(|t| t.size == size && t.extra.as_ref().map(|view| view.size) == extra).map(|i| state.free.remove(i));
+        let mut cached: u64 = state.free.iter().map(Targets::resident).sum();
         while !state.free.is_empty() && cached + state.active_bytes > TARGET_BYTES {
-            cached -= state.free.remove(0).size.estimated_bytes();
+            cached -= state.free.remove(0).resident();
         }
         drop(state);
         if let Some(targets) = hit {
@@ -80,13 +94,20 @@ impl Pool {
             return Ok(targets);
         }
         crate::frame::timing::record(|work| work.target_misses += 1);
-        Ok(Targets::new(device, size))
+        let mut targets = Targets::new(device, size);
+        if let Some(plan) = extra {
+            let mut view = Targets::new(device, plan);
+            view.sun = targets.sun.clone();
+            view.lamp_maps = targets.lamp_maps.clone();
+            targets.extra = Some(Box::new(view));
+        }
+        Ok(targets)
     }
 
     /// A failed draw gives back its reservation too, but drops its targets.
     fn give(&self, mut targets: Targets, temporary: u64, succeeded: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.release(targets.size, temporary);
+            state.release(targets.size, temporary + targets.extra.as_ref().map_or(0, |view| view.resident()));
             if succeeded {
                 // Keep the total idle column cache bounded, even across many render sizes.
                 if targets.attributes.bytes() > TARGET_BYTES / MAX_CACHED_SETS as u64 {
@@ -203,6 +224,8 @@ impl Size {
 }
 
 pub(crate) struct Targets {
+    /// Padded reflected cameras share one scratch set and the frame's shadows.
+    pub(crate) extra: Option<Box<Targets>>,
     pub(crate) size: Size,
     /// Scratch shared by successive views, removed before this set goes idle.
     pub(crate) paths: Option<Paths>,
@@ -383,6 +406,10 @@ impl Layers {
 }
 
 impl Targets {
+    fn resident(&self) -> u64 {
+        self.size.estimated_bytes() + self.extra.as_ref().map_or(0, |view| view.size.estimated_bytes())
+    }
+
     pub(crate) fn readback(&self, device: &wgpu::Device) -> &Readback {
         self.readback.get_or_init(|| {
             let row = (self.size.width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -455,6 +482,7 @@ impl Targets {
         Self {
             size,
             paths: None,
+            extra: None,
             submitted: None,
             captures: (size.captures > 0).then(|| Captures::new(device, size, &sun, &lamp_maps)),
             attributes: Default::default(),

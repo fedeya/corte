@@ -80,7 +80,7 @@ fn cameras_share_screen_paths_and_all_capture_faces_share_one_square_set() {
     ] {
         shot.world.passes.push(crate::world::CameraPass {
             name: String::new(), view_proj: [0.; 16], view: [0.; 16], eye: [0.; 3], right: [0.; 3], up: [0.; 3],
-            forward: [0.; 3], projection: [0.; 3], clip: [0.; 4], mirrored: false, views: 2, exclude, readers,
+            forward: [0.; 3], projection: [0.; 3], clip: [0.; 4], mirrored: false, planar: false, views: 2, exclude, readers,
             outputs: vec![crate::world::PassOutput { slot: 0, channel: channel.into(), layer: 0 }],
         });
         assert_eq!(plan(&shot).bytes(frame), expected);
@@ -126,7 +126,7 @@ fn a_hit_evicts_other_idle_targets_when_scratch_needs_the_space() {
         pool.draw(&gpu.device, size, PathPlan::default(), |_| Ok(())).unwrap();
     }
     let original = pool.state.lock().unwrap().free[0].color.clone();
-    let hit = pool.take(&gpu.device, frame, TARGET_BYTES - frame.estimated_bytes()).unwrap();
+    let hit = pool.take(&gpu.device, frame, None, TARGET_BYTES - frame.estimated_bytes()).unwrap();
     assert_eq!(hit.color, original);
     assert!(pool.state.lock().unwrap().free.is_empty());
     pool.give(hit, TARGET_BYTES - frame.estimated_bytes(), true);
@@ -179,7 +179,7 @@ fn a_failed_frame_admits_a_waiting_frame() {
     let pool = Pool::new();
     let frame = size(31, 17, 4);
     // Model pressure with a full reservation without allocating 256 MiB in the test.
-    let active = pool.take(&gpu.device, frame, TARGET_BYTES).unwrap();
+    let active = pool.take(&gpu.device, frame, None, TARGET_BYTES).unwrap();
     std::thread::scope(|scope| {
         let (tx, rx) = std::sync::mpsc::channel();
         let pool = &pool;

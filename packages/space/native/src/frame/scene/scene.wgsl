@@ -599,6 +599,7 @@ fn surroundings(index: i32, at: vec3f, direction: vec3f, roughness: f32) -> vec4
 // round its group where the group reflects it and something's there, and the sky through the rest.
 fn reflected_around(capture: i32, at: vec3f, direction: vec3f, normal: vec3f, roughness: f32) -> vec3f {
   let sky = reflected_light(direction, normal, roughness);
+  // @film-reflection
   if (capture < 0 || frame.capture_read < 0.5) {
     return sky;
   }
@@ -965,7 +966,7 @@ fn clear_color(in: Lit, front: bool) -> vec4f {
   if (alpha <= 0.0) { discard; }
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
   let layer = composite(in, illuminate(in, front, 1.0), alpha);
-  let color = mix(layer.rgb, frame.fog, mist(in.color_depth.w, in.world.y));
+  let color = mix(layer.rgb, frame.fog, mist(in.color_depth.w, in.world));
   // The destination already includes all the scattered light. Replace the
   // covered share of its foreground light so only the air behind us fades.
   let foreground = volume_light(ambient_map, in.clip.xy, in.color_depth.w);

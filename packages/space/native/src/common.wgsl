@@ -181,7 +181,7 @@ fn reflected_light(direction: vec3<f32>, normal: vec3<f32>, roughness: f32) -> v
 }
 
 // How much fog there is in front of a point `z` deep, `height` above the ground.
-fn mist(z: f32, height: f32) -> f32 {
+fn fog_amount(z: f32, height: f32) -> f32 {
   if (frame.fog_on < 0.5) {
     return 0.0;
   }
@@ -190,6 +190,19 @@ fn mist(z: f32, height: f32) -> f32 {
     amount *= exp(-max(0.0, height - frame.fog_base) * frame.fog_falloff);
   }
   return amount;
+}
+
+// A reflected ray passes through the foreground air on its way back to
+// the main camera. Factor that part out of the capture's transmittance.
+fn mist(z: f32, world: vec3f) -> f32 {
+  let total = fog_amount(z, world.y);
+  if (frame.capture_read >= -1.5 || total <= 0.0) { return total; }
+  let side = dot(frame.clip, vec4f(frame.eye, 1.0));
+  let rate = dot(frame.clip.xyz, world - frame.eye);
+  if (rate <= 0.0) { return total; }
+  let t = clamp(-side / rate, 0.0, 1.0);
+  let front = fog_amount(t * z, mix(frame.eye.y, world.y, t));
+  return max(0.0, total - front) / max(1e-6, 1.0 - front);
 }
 
 // A sample's point in view space, from its pixel and depth.

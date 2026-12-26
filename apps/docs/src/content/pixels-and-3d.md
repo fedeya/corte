@@ -2570,6 +2570,25 @@ It sees the world as `"surroundings"` reflections do, and shares that view when 
 
 Each such group draws six small views a frame, 128 pixels a side when nothing reflects its surroundings, and shares the 21 views a world supports with the reflections. On an M5 Max at 1080p it added about 1.5 ms to a frame of the corner above, and up to 5 ms with the housing filling the frame. `corte frame` lists each group and how many things it leaves out. `benchmarks/space-bounce.ts` measures the corner against a reference that integrates the panel's light.
 
+### Water and wet floors
+
+In a perspective shot, use `"planar"` on a plane to see nearby objects in the material, even after they leave the picture. Move the floor or its group and the reflected view follows.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+export const floor = h.plane
+  .geometry({ width: 16, height: 16 })
+  .rotation([-90, 0, 0])
+  .material({ color: "#364554", roughness: 0.11, coat: { strength: 0.32, roughness: 0.028 } })
+  .reflections("planar")
+```
+
+A plain color has no reflection. Give the material roughness or a coat. A matte base can still reflect through a coat. A normal map or a shader's `surface.normal` bends the base reflection. The coat follows the interpolated geometry normal. For waves, move vertices of a subdivided plane in a shader with `maxDisplacement`, or use a deformation field or grid. Keep the camera outside the displaced sheet. It can cross the height of the water beyond the sheet’s edges. The reference plane is the local XY plane at rest, including for `h.mesh(Space.plane(...))`.
+
+Each distinct plane needs a reflected view with color and depth, taking two shader texture inputs. Coplanar tiles share it. Planar surfaces and automatic mirrors omit one another from these views. A plane replaces inherited `"surroundings"` reflections and leaves `ambient` alone. The view holds one layer of depth. A hidden object can disappear, particularly near a steep wave or the edge of the view. A miss keeps the sky. Use `"surroundings"` for curved objects or an orthographic shot.
+
 ### Flat mirrors
 
 Use `.reflections("mirror")` for a sharp mirror at full strength. Like `"sky"` and `"surroundings"`, this setting can go on a single object, a group or a set of instances. The camera follows each flat surface at every shutter sample.
