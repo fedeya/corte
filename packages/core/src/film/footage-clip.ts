@@ -13,6 +13,10 @@ import { framesBefore } from "../time/frames.ts"
  */
 export const rates = { minimum: 0.1, maximum: 10 } as const
 
+const validRange = ({ from, to }: { readonly from: Duration.Duration; readonly to: Duration.Duration }) =>
+  (Duration.isFinite(from) && !Duration.isNegative(from) && Duration.isFinite(to) && Duration.isLessThan(from, to)) ||
+  "A clip needs finite source times with 0 <= from < to. The out point is exclusive."
+
 /**
  * A clip of a video in the film, as `Footage.play` placed it: the video, by its name, where the
  * clip starts and is placed to end in the film, its source interval, and how many of
@@ -33,7 +37,7 @@ export const Placed = Schema.Struct({
   to: Schema.Duration,
   /** The video's seconds it plays a film second: 1 as it was shot, 2 twice as fast. */
   rate: Schema.Finite.check(Schema.isBetween(rates)),
-})
+}).check(Schema.makeFilter(validRange))
 export type Placed = typeof Placed.Type
 
 /**
@@ -51,7 +55,7 @@ export const Looped = Schema.Struct({
   to: Schema.Duration,
   rate: Schema.Finite.check(Schema.isBetween(rates)),
   loop: Schema.Literal(true),
-})
+}).check(Schema.makeFilter(validRange))
 export type Looped = typeof Looped.Type
 
 /**
@@ -65,28 +69,28 @@ export const Clip = Schema.Union([Placed, Looped])
 export type Clip = typeof Clip.Type
 
 type Clock = { readonly at: Moment.Moment; readonly fps: Moment.FrameRate }
-export type Mapping = Pick<Placed,"start"|"from"|"rate"> | Looped
+export type Mapping = Pick<Placed, "start" | "from" | "rate"> | Looped
 
 /** The first film frame touched by a clip shows its in point. The sound
  * check follows this mapping beyond a stop to detect a picture playing on. */
-export const sourceTime = (clip:Mapping, now:Clock):number => {
+export const sourceTime = (clip: Mapping, now: Clock): number => {
   const from = Duration.toSeconds(clip.from)
   const first = Moment.fromFrameUnsafe(Moment.toFrame(clip.start, now.fps), now.fps).flicks
   const elapsed = Math.max(0, now.at.flicks - first) / Moment.flicksPerSecond
   const advanced = elapsed * clip.rate
   if (!("loop" in clip)) return from + advanced
   // Work in Duration's nanoseconds so a whole turn lands on the in point.
-  const span = Math.round((Duration.toSeconds(clip.to) - from)*1e9)
+  const span = Math.round((Duration.toSeconds(clip.to) - from) * 1e9)
   return span > 0 ? from + (Math.round(advanced * 1e9) % span) / 1e9 : from
 }
 
 /** Hold the last representable instant before the exclusive source cut.
  * Film time rounds independently, so even two equal ends can hold different pictures. */
-export const timeAt = (clip:Clip, now:Clock, vector = false):number => {
-  const time = sourceTime(clip,now)
+export const timeAt = (clip: Clip, now: Clock, vector = false): number => {
+  const time = sourceTime(clip, now)
   if ("loop" in clip) return time
   const to = Duration.toSeconds(clip.to)
-  const last = vector ? (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps : (Math.round(to * 1e9)-1)/1e9
+  const last = vector ? (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps : (Math.round(to * 1e9) - 1) / 1e9
   const held = Math.max(Duration.toSeconds(clip.from), last)
   return now.at.flicks >= clip.end.flicks ? held : Math.min(time, held)
 }
@@ -94,7 +98,7 @@ export const timeAt = (clip:Clip, now:Clock, vector = false):number => {
 /** Compare at the same precision as the source interval, including for NTSC rates. */
 export const nestFrame = (time: number, fps: Moment.FrameRate, end: Moment.Moment): number => {
   const frames = Math.max(1, framesBefore(end, fps))
-  const frame = Math.floor(time*fps)
-  const following = Math.round((frame+1)/fps*1e9) <= Math.round(time*1e9)
-  return Math.min(frames-1,Math.max(0,following ? frame+1 : frame))
+  const frame = Math.floor(time * fps)
+  const following = Math.round(((frame + 1) / fps) * 1e9) <= Math.round(time * 1e9)
+  return Math.min(frames - 1, Math.max(0, following ? frame + 1 : frame))
 }

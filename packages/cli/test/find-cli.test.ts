@@ -132,7 +132,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         expect(past.answer).toMatchObject({ ok: false, code: "region_outside_error" })
 
         // Through the film, at half size: 1.04 s falls between the film's frames 31 and 32, and FFmpeg
-        // shows it from 31, the nearest; 2.32 s, between 69 and 70, from 70.
+        // presents it at 32. The change at 2.32 s, between 69 and 70, shows from 70.
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         expect(through.code).toBe(0)
@@ -142,7 +142,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           ok: true,
           footage: { name: "Recording", width: 320, height: 180 },
           changes: [
-            { frame: 31, box: halved, video: { frames: [26, 26] } },
+            { frame: 32, box: halved, video: { frames: [26, 26] } },
             { frame: 70, box: halvedSecond, video: { frames: [50, 50] } },
           ],
         })
@@ -152,7 +152,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "160x90+100+50"])
         expect(seen.answer).toMatchObject({
           changes: [
-            { frames: [31, 31], box: halved },
+            { frames: [32, 32], box: halved },
             { frames: [70, 70], box: halvedSecond },
           ],
         })
@@ -190,7 +190,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           ),
         )
         const covered = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
-        expect(covered.answer).toMatchObject({ ok: true, changes: [{ frame: 31, box: halved }] })
+        expect(covered.answer).toMatchObject({ ok: true, changes: [{ frame: 32, box: halved }] })
         expect(covered.answer).toHaveProperty("changes.length", 1)
         // Looked for from the frame it's on, it's still checked against the frame before: hidden.
         const fromIt = yield* corte(folder, [
@@ -209,7 +209,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const beyond = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         expect(beyond.answer).toMatchObject({
           ok: true,
-          changes: [{ frame: 31, box: { ...halved, left: 420, right: 450 }, video: { frames: [26, 26] } }],
+          changes: [{ frame: 32, box: { ...halved, left: 420, right: 450 }, video: { frames: [26, 26] } }],
         })
         expect(beyond.answer).toHaveProperty("changes.length", 1)
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
@@ -376,6 +376,36 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         expect(seen.answer).toHaveProperty("changes.length", 1)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
+  )
+
+  it.live(
+    "finds a one-picture flash at quarter speed with a shifted file clock",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=white:s=320x180:r=120:d=1,drawbox=x=40:y=40:w=60:h=30:color=black:t=fill:enable='eq(n,62)'",
+          "-output_ts_offset",
+          "2",
+          "-c:v",
+          "libx264",
+          "-bf",
+          "3",
+          "screen.mp4",
+        ])
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          film.replace("{ gain: 0 }", '{ gain: 0, rate: 0.25, to: "1 second" }'),
+        )
+        const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+        expect(through.answer).toMatchObject({ ok: true, changes: [expect.objectContaining({ frame: 62 })] })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60000,
   )
 
   it.live("finds a change in footage the film plays at twice its rate", () =>

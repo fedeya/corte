@@ -21,7 +21,7 @@ const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
 })
 
 // Twenty seconds at 25 fps, a keyframe each second.
-const clipFile = Effect.fnUntraced(function* () {
+const clipFile = Effect.fnUntraced(function* (rate = fps) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const directory = yield* fs.makeTempDirectoryScoped()
@@ -30,7 +30,7 @@ const clipFile = Effect.fnUntraced(function* () {
     "-f",
     "lavfi",
     "-i",
-    `testsrc2=size=${width}x${height}:rate=${fps}`,
+    `testsrc2=size=${width}x${height}:rate=${rate}`,
     "-frames:v",
     "500",
     "-c:v",
@@ -38,7 +38,7 @@ const clipFile = Effect.fnUntraced(function* () {
     "-preset",
     "ultrafast",
     "-g",
-    String(fps),
+    String(rate),
     "-pix_fmt",
     "yuv420p",
     file,
@@ -191,3 +191,22 @@ describe("Runs of a clip read at once", () => {
     120_000,
   )
 })
+
+it.effect("filters a silent manual run before RGBA and starts a jump on the requested source picture", () =>
+  Effect.gen(function* () {
+    const file = yield* clipFile(100)
+    const { spawner, decoders } = yield* counting
+    const clip = yield* load(file, spawner)
+    const times = Array.from({ length: 60 }, (_, i) => Duration.seconds(2.517 + i / fps))
+    const read = yield* Effect.forEach(times, (time) => clip.frameAt(time))
+    expect(read.map(({ index }) => index)).toEqual(times.map((_, i) => 251 + i * 4))
+    expect(decoders.seeks).toEqual([2.51])
+    const [run] = decoders.reads
+    if (!run) return expect.fail("no decoder")
+    expect(run.bytes - run.last).toBeLessThan(60 * stride)
+    expect(run.bytes).toBeGreaterThanOrEqual(60 * stride)
+    // An unplanned request and a seek back must never get a nearby frame's pixels.
+    expect((yield* clip.frameAt("2520 millis")).index).toBe(252)
+    expect((yield* clip.frameAt("2510 millis")).rgba).toEqual(read[0]?.rgba)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)

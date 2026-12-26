@@ -88,7 +88,14 @@ describe("Counting picture frames", () => {
       )
       expect(prepared.video.durationInFrames).toBe(1)
       const outer = Cut.fromLayout(prepared.layout, prepared.video.fps)
-      const clip = { video: "flash", start: Moment.zero, end: outer.end, from: Duration.zero, to:Duration.millis(200),rate: 2 }
+      const clip = {
+        video: "flash",
+        start: Moment.zero,
+        end: outer.end,
+        from: Duration.zero,
+        to: Duration.millis(200),
+        rate: 2,
+      }
       const local = { at: Moment.zero, fps: Moment.FrameRate.make(60) }
       const playback = Option.getOrThrow(Cut.nested(outer, clip, local))
       expect(playback.cut.fps).toBe(10)

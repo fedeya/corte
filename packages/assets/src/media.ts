@@ -18,7 +18,11 @@ import {
 // Read the container and its streams together. Decode only the first picture and sound,
 // the streams selected by -map 0:v:0 and -map 0:a:0 when the file is played.
 const Header = Schema.Struct({
-  format: Schema.Struct({ format_name: Schema.String, duration: Schema.optionalKey(Schema.String) }),
+  format: Schema.Struct({
+    format_name: Schema.String,
+    start_time: Schema.optionalKey(Schema.String),
+    duration: Schema.optionalKey(Schema.String),
+  }),
   streams: Schema.Array(Schema.Unknown),
 })
 const isPicture = Schema.is(Schema.Struct({ codec_type: Schema.Literal("video") }))
@@ -46,6 +50,20 @@ export type Audio = typeof Audio.Type
 export const startOf = (text: string | undefined) => {
   const value = Number(text)
   return Number.isFinite(value) ? value : 0
+}
+
+/** Last picture already presented at a source time. Compare both sides at
+ * Duration precision, without rounding to a container tick or a film frame. */
+export const indexAt = (times: ReadonlyArray<number>, seconds: number) => {
+  const ns = Math.round(seconds * 1e9)
+  let lo = 0,
+    hi = times.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (Math.round((times[mid] ?? Infinity) * 1e9) <= ns) lo = mid + 1
+    else hi = mid
+  }
+  return Math.max(0, lo - 1)
 }
 
 export const ratio = (text: string | undefined) => {
@@ -101,7 +119,7 @@ const picture = (stream: typeof Video.Type, format: string) => {
 }
 
 const entries = [
-  "format=format_name,duration",
+  "format=format_name,duration,start_time",
   "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
   "stream_tags=alpha_mode",
   "stream_side_data=rotation,displaymatrix",
@@ -118,6 +136,7 @@ export const probe = Effect.fn("Media.header")(function* (file: string, select?:
   const duration = Number(format.duration)
   return {
     container: format.format_name,
+    origin: startOf(format.start_time),
     picture: video === undefined ? undefined : picture(yield* decodeVideo(video), format.format_name),
     audio: audio === undefined ? undefined : yield* decodeAudio(audio),
     seconds: Number.isFinite(duration) ? duration : undefined,

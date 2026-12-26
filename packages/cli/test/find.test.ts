@@ -1,3 +1,4 @@
+import { indexAt } from "@corte/assets/internal/media"
 import { describe, expect, it } from "vitest"
 import { Effect, Schema } from "effect"
 import * as Find from "../src/reading/find.ts"
@@ -166,19 +167,13 @@ describe("corte find", () => {
     )
   })
 
-  it("shows the frame of a video a film's decoder picks: its time to the film's frame, the nearest frame of the video", () => {
-    // 25 fps in a film at 30: the video's frame 1, at 0.04 s, is nearest the film's frame 1, at
-    // 0.033 s, so it shows from there, before its own time; a frame lost leaves the one before.
+  it("shows the same picture as the decoder, right up to the next timestamp", () => {
     const times = [0, 0.04, 0.08, 0.4, 0.44]
-    expect([0, 0.032, 0.034, 0.2, 0.39, 0.4, 9].map((time) => Find.shownAt(times, time, 30))).toEqual([
-      0, 0, 1, 2, 2, 3, 4,
+    expect([0, 0.034, 0.039999999, 0.04, 0.2, 0.39, 0.4, 9].map((time) => indexAt(times, time))).toEqual([
+      0, 0, 0, 1, 2, 2, 3, 4,
     ])
-    // At the video's own rate, each frame at its time.
-    expect([0, 0.039, 0.04].map((time) => Find.shownAt(times, time, 25))).toEqual([0, 0, 1])
-    // 60 fps in a film at 30: frame 131, at 2.18333… s, falls halfway between the film's 65 and 66,
-    // and FFmpeg rounds it to 66, so 65 shows 130; and frame 71 to 36, so 35 shows 70.
-    const sixty = Array.from({ length: 180 }, (_, frame) => (frame * 256) / 15_360)
-    expect([35, 65, 66].map((frame) => Find.shownAt(sixty, frame / 30, 30))).toEqual([70, 130, 132])
+    const fast = Array.from({ length: 300 }, (_, frame) => frame / 120)
+    expect(indexAt(fast, 242 / 120)).toBe(242)
   })
 
   it("maps occurrences and changes to the film frames that show them, and where", () => {

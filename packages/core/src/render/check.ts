@@ -578,11 +578,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
                 rate: placed.rate ?? 1,
                 loop: true,
               }
-            : {
-                start: placed.start,
-                from: placed.from,
-                rate: placed.rate ?? 1,
-              },
+            : { start: placed.start, from: placed.from, rate: placed.rate ?? 1 },
         loudness: input === undefined ? undefined : FilmSound.gainThrough(input),
         on: [],
         drawn: 0,
@@ -662,9 +658,11 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
       })
       // A held picture can be only one nanosecond before the untrimmed
       // time. The tolerance for a manually timed source would count it as playing.
-      const asPlaced = moves(clip.video, placed) && matches.some(({ time, playback }) =>
-        playback === undefined ? Math.abs(time-placed)<1e-6 : Math.round(time*1e9) === Math.round(placed*1e9),
-      )
+      const asPlaced =
+        moves(clip.video, placed) &&
+        matches.some(({ time, playback }) =>
+          playback === undefined ? Math.abs(time - placed) < 1e-6 : Math.round(time * 1e9) === Math.round(placed * 1e9),
+        )
       if (asPlaced) clip.placedOn.add(frame)
       if (playsOn(clip, frame)) {
         clip.on.push(frame)

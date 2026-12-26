@@ -122,7 +122,7 @@ export type PlayRange = {
   readonly rate?: number | undefined
 } & (
   | {
-      /** Where to stop in the source, by default its end. */
+      /** Exclusive source out point, by default the source end. */
       readonly to?: Moment.Span
       readonly length?: never
     }
@@ -139,6 +139,10 @@ export type PlayRange = {
  * `h.video.clip(clip, h.reads.time)`: the view does no trim or speed math of its own, so a
  * changed trim or an earlier shot moves the picture and the sound together. A shot as long as the
  * clip waits for its end, `Film.until(clip.end)`, or for `ended`, which a `stop` ends.
+ *
+ * For a recording, each film frame samples the original picture already on screen at its
+ * source time. At quarter speed, a 30 fps film can show every picture recorded at 120 fps.
+ * A picture between samples can go unseen. The returned `to` excludes a picture starting there.
  *
  * It plays until its end or until the Scope it was started in closes, as `Sound.loop` plays: a shot
  * cut before the clip ends cuts its sound there too. Its sound is the video's first; a video
@@ -251,7 +255,7 @@ export type LoopOptions = {
   Routing.Route
 
 /**
- * Starts a clip of a video that goes round, from `from` to `to` and back, its picture and its sound
+ * Repeats the source interval from `from` up to but excluding `to`, its picture and its sound
  * together, and goes on at once: a spinner, an idle pose, a background plate. As `Sound.loop`, it
  * plays until the Scope it was started in closes, so a shot that waits for a line loops its clip as
  * long as the line lasts, however long a new take is. It returns a `Clip`, which the shot's view

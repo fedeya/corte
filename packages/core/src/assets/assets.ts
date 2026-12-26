@@ -16,7 +16,6 @@ import * as Semaphore from "effect/Semaphore"
 import type * as HttpClient from "effect/http/HttpClient"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
-import { FrameIndex } from "../time/frame-index.ts"
 import {
   type DecodedSound,
   NoFramesError,
@@ -292,6 +291,16 @@ export interface Options<Sources extends Pixels.Any = never> {
 }
 
 /**
+ * A zero-based picture number in a video's presentation order. A film frame can
+ * show several sources, each with its own numbering. Use `Film.FrameIndex` for
+ * the film itself and `VideoFrame.start` to trim a source at a picture.
+ *
+ * @category models
+ */
+export const PictureIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand("PictureIndex"))
+export type PictureIndex = typeof PictureIndex.Type
+
+/**
  * A decoded frame of a video: its zero-based index in file presentation order and its decoded straight
  * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the film's
  * requested width, which may be smaller than `DecodedVideo.width` and `DecodedVideo.height`).
@@ -299,7 +308,13 @@ export interface Options<Sources extends Pixels.Any = never> {
  * @category models
  */
 export interface VideoFrame {
-  readonly index: FrameIndex
+  readonly index: PictureIndex
+  /**
+   * When this picture starts showing, measured from the start of the file, including
+   * any delay before its first picture. Reuse it in `frameAt` or as `Footage.play`'s
+   * `from` to start on this picture, even at a variable rate.
+   */
+  readonly start: Duration.Duration
   readonly width: number
   readonly height: number
   /** Straight RGBA pixels (`width * height * 4`). Shared with the decoder cache: treat as read-only. */
@@ -531,20 +546,21 @@ const measureFaces = Effect.fnUntraced(function* (
 })
 
 /**
- * The frame rate a film draws its videos at, and its width, which they are decoded no wider
- * than. The rate is a number as a film's video writes it, `30` or `30000 / 1001`, decoded as
- * `Moment.FrameRate` decodes it.
+ * The film format used to plan video decoding. Raster pictures keep their original timestamps.
  *
  * @category models
  */
 export interface VideoFormat {
+  /** Film frames per second, such as 30 or 30000 / 1001. Used to predict which pictures to read ahead. */
   readonly fps: number
+  /** Maximum width of a decoded picture in pixels. */
   readonly width: number
 }
 
 /**
- * Reads the fonts and images, probes the videos and decodes the sounds, for a film drawn at
- * `format`.
+ * Reads the fonts and images, indexes video presentation times and decodes sounds for a film
+ * drawn at `format`. Raster pictures are read on demand. Changing the film rate changes read-ahead
+ * predictions and leaves the source frame count and indices intact.
  *
  * @category loading
  */
@@ -664,12 +680,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
           const duration = Span.durationOf(at, "frameAt")
           const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : info.seconds
           return frame(time).pipe(
-            Effect.map(({ index, ...pixels }) => ({ index: FrameIndex.make(index), ...pixels })),
+            Effect.map(({ index, start, ...pixels }) => ({ index: PictureIndex.make(index), start: Duration.seconds(start), ...pixels })),
             Effect.mapError(assetError),
           )
         }),
     }
-    videos.set(id,Object.assign(raster,{[Presentation.Key]: new Presentation.Presentation(indexAt,plan)}))
+    videos.set(id, Object.assign(raster, { [Presentation.Key]: new Presentation.Presentation(indexAt, plan) }))
   })
   for (const handle of options.images ?? []) yield* readImage(handle)
   for (const handle of options.videos ?? []) yield* readVideo(handle)

@@ -117,7 +117,7 @@ export const loadTimeline = Effect.fnUntraced(function* <E, R>(
       const drawn = yield* Effect.exit(
         render(fonts).pipe(
           Effect.provideService(PictureSizes, sizes),
-          Effect.provideService(Videos,assets.videos),
+          Effect.provideService(Videos, assets.videos),
           // A view may draw a fallback on a failed measurement. Its bindings
           // are speculative until the first missing face has been measured.
           Effect.provideService(Sources.Using, (value) => (Metrics.pending(fonts) ? Effect.void : bindSource(value))),

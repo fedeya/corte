@@ -1,3 +1,4 @@
+import { indexAt } from "@corte/assets/internal/media"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
@@ -295,7 +296,7 @@ export const find = Command.make(
       })
       const shown: Array<Find.Shown> = draws.map(({ frame, laid, shows }) => ({
         frame,
-        source: Find.shownAt(found.scanned.times, laid.picture?.time ?? 0, fps),
+        source: indexAt(found.scanned.times, laid.picture?.time ?? 0),
         time: laid.picture?.time ?? 0,
         placement: shows === undefined || laid.picture === undefined ? undefined : { ...laid.picture, shows },
         ...(laid.texture === undefined ? {} : { texture: laid.texture.name }),

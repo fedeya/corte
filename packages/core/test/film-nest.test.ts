@@ -292,7 +292,14 @@ describe("Film.nest", () => {
       })
       const second = Moment.makeUnsafe("0.1 seconds")
       const end = Moment.makeUnsafe("0.2 seconds")
-      const clip: Footage.Clip = { video: "echo", start: second, end, from: Duration.zero, to:Duration.millis(100),rate: 1 }
+      const clip: Footage.Clip = {
+        video: "echo",
+        start: second,
+        end,
+        from: Duration.zero,
+        to: Duration.millis(100),
+        rate: 1,
+      }
       const film = Film.make({
         video,
         defaultFont,
@@ -470,7 +477,14 @@ describe("Film.nest", () => {
     expect(Schema.is(Cut.Shape)(stale)).toBe(false)
     expect(Schema.is(Cut.Shape)(Cut.fromTiming(inset, thirty))).toBe(true)
     const cut: Cut.Shape = { end: seconds(1), fps, shots: [], tempo: [], nests: { inset } }
-    const clip = { video: "inset", start: Moment.zero, end: seconds(1), from: Duration.zero, to:Duration.seconds(1),rate: 1 }
+    const clip = {
+      video: "inset",
+      start: Moment.zero,
+      end: seconds(1),
+      from: Duration.zero,
+      to: Duration.seconds(1),
+      rate: 1,
+    }
     expect(Schema.is(Cut.Shape)({ ...cut, nests: { inset: stale } })).toBe(false)
     const same = Option.getOrThrow(Cut.nested(cut, clip, { at: Moment.zero, fps }))
     expect(same.cut.shots).toBe(inset.shots)

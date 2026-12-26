@@ -2,6 +2,6 @@
 "corte-video": patch
 ---
 
-Breaking change for raster footage. `RasterVideo.frameAt` now returns the original picture on screen at the requested source time, including at variable frame rates. `frames` counts pictures in the file and `VideoFrame.index` counts from zero in presentation order. Replace `index / filmFps` with the source time you passed to `frameAt`, and use `seconds` for duration. Invalidate saved frame numbers and caches made on the film grid. `Footage.play` and `h.video.clip` keep their syntax. A held trim excludes the picture starting at its out point.
+Breaking change for raster footage. `RasterVideo.frameAt` now returns the original picture on screen at the requested source time, including at variable frame rates. `frames` counts pictures in the file and `VideoFrame.index` counts from zero in presentation order. Replace `index / filmFps` with `VideoFrame.start`, the presentation time as a `Duration` from file start, and use `seconds` for duration. Use `Assets.PictureIndex` for the new index and keep a separate `Film.FrameIndex` for film frames. Invalidate saved frame numbers and caches made on the film grid. `Footage.play` and `h.video.clip` keep their syntax. A held trim excludes the picture starting at its out point.
 
 `Footage.Playing` and the JSON of a placed `Footage.Clip` require the original exclusive `to` as a `Duration`, including for nests. Regenerate saved clips and shot props from the edit or supply the original out point. The rounded film end cannot recover it. Test `"loop" in clip` instead of `"to" in clip` for loops.

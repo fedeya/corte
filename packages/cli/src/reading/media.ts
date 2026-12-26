@@ -26,6 +26,8 @@ export interface Media {
   readonly file: string
   readonly kind: "image" | "video"
   readonly hasSound: boolean
+  /** File start in seconds on the original stream clock. */
+  readonly origin?: number
   /** Its size in the pixels it's stored in, upright: what a region of it is measured in. */
   readonly width: number
   readonly height: number
@@ -47,7 +49,7 @@ const unavailable = (file: string) =>
 
 /** What the file is: a picture or a video, its size, length and the rate its header gives. */
 export const probe = Effect.fn("Media.probe")(function* (file: string) {
-  const { picture, seconds, audio } = yield* Metadata.probe(file).pipe(
+  const { picture, seconds, audio, origin } = yield* Metadata.probe(file).pipe(
     Effect.mapError((error) =>
       error._tag === "FfmpegUnavailableError"
         ? unavailable(file)
@@ -63,6 +65,7 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
     height,
     shown,
     hasSound: audio !== undefined,
+    origin,
     ...(still
       ? {}
       : { seconds, exactRate, headerRate: exactRate === undefined ? undefined : Math.round(exactRate * 1000) / 1000 }),
@@ -167,6 +170,7 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
   const child = yield* Ffmpeg.spawn([
     "-loglevel",
     "info",
+    "-copyts",
     "-i",
     media.file,
     "-map",
@@ -227,10 +231,10 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
   const base = over === undefined || under === undefined ? undefined : Number(over) / Number(under)
   for (const line of log.split("\n")) {
     const found = showinfo.exec(line)
-    // FFmpeg counts them from the file's start already: it takes the start off as it reads.
+    // Keep the original clock through decoding. Subtract the file start once, as playback does.
     if (found === null) continue
     const lasting = shownFor.exec(line)
-    times[Number(found[1])] = base === undefined ? Number(found[3]) : Number(found[2]) * base
+    times[Number(found[1])] = (base === undefined ? Number(found[3]) : Number(found[2]) * base) - (media.origin ?? 0)
     durations[Number(found[1])] = base === undefined ? Number(lasting?.[2]) : Number(lasting?.[1]) * base
   }
   if (times.length !== steps.length || times.some((time) => !Number.isFinite(time))) {

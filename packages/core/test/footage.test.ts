@@ -1213,73 +1213,128 @@ describe("Footage", () => {
   )
 })
 
-it.effect("samples silent nested footage at two speeds, with an exclusive hold and a loop off the film grid",()=>
- Effect.gen(function*(){
-   const directory=yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-   const {file}=yield* recording(directory,"silent",{rate:"120",silent:true})
-   const source=Assets.video("HighSpeed",file)
-   const Pair=Video.view({
-     name:"Pair",
-     props:Schema.Struct({slow:Footage.Clip,loop:Footage.Clip}),
-     reads:{time:Video.Time},
-     view:h=>h.group(
-       h.video.clip(h.props.slow,h.reads.time).geometry(full),
-       h.video.clip(h.props.loop,h.reads.time).geometry(full),
-     ),
-   })
-   const prepared=yield* Film.prepare(Film.make({video,defaultFont,timeline:()=>Effect.gen(function*(){
-     const nested=yield* Film.nest("pair",Film.shot(Pair,Effect.gen(function*(){
-       const slow=yield* Footage.play(source,{rate:0.25,to:"1 second"})
-       const loop=yield* Footage.loop(source,{from:"13 millis",to:"113 millis"})
-       yield* Effect.sleep("4.2 seconds")
-       return {slow,loop}
-     })),{size:full})
-     yield* shotOf(Footage.play(nested),"screen")
-   })}),undefined)
-   const [clip]=prepared.assets.videos.values()
-   if (clip?.kind !== "raster") return expect.fail("missing clip")
-   const read=Effect.fnUntraced(function*(frame:number){
-     const scene=yield* prepared.sceneAt(Film.FrameIndex.make(frame))
-     const videos=(node:Scene.Node):ReadonlyArray<number>=> node._tag==="Group"?node.children.flatMap(videos):node._tag==="Video" && node.asset==="HighSpeed"?[node.time]:[]
-     const times=videos(scene.root)
-     return yield* Effect.forEach(times,t=>Effect.map(clip.frameAt(Duration.seconds(t)),f=>f.index))
-   })
-   expect(yield* read(122)).toEqual([119,9])
-   expect(yield* read(62)).toEqual([62,9])
-   expect(yield* read(3)).toEqual([3,1])
-   expect(yield* read(1)).toEqual([1,5])
-   expect(yield* read(120)).toEqual([119,1])
- }).pipe(Effect.scoped,Effect.provide(services)))
+it.effect("samples silent nested footage at two speeds, with an exclusive hold and a loop off the film grid", () =>
+  Effect.gen(function* () {
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+    const { file } = yield* recording(directory, "silent", { rate: "120", silent: true })
+    const source = Assets.video("HighSpeed", file)
+    const Pair = Video.view({
+      name: "Pair",
+      props: Schema.Struct({ slow: Footage.Clip, loop: Footage.Clip }),
+      reads: { time: Video.Time },
+      view: (h) =>
+        h.group(
+          h.video.clip(h.props.slow, h.reads.time).geometry(full),
+          h.video.clip(h.props.loop, h.reads.time).geometry(full),
+        ),
+    })
+    const prepared = yield* Film.prepare(
+      Film.make({
+        video,
+        defaultFont,
+        timeline: () =>
+          Effect.gen(function* () {
+            const nested = yield* Film.nest(
+              "pair",
+              Film.shot(
+                Pair,
+                Effect.gen(function* () {
+                  const slow = yield* Footage.play(source, { rate: 0.25, to: "1 second" })
+                  const loop = yield* Footage.loop(source, { from: "13 millis", to: "113 millis" })
+                  yield* Effect.sleep("4.2 seconds")
+                  return { slow, loop }
+                }),
+              ),
+              { size: full },
+            )
+            yield* shotOf(Footage.play(nested), "screen")
+          }),
+      }),
+      undefined,
+    )
+    const [clip] = prepared.assets.videos.values()
+    if (clip?.kind !== "raster") return expect.fail("missing clip")
+    const picture = yield* clip.frameAt(Duration.seconds(62/120))
+    expect(picture.index).toBe(Assets.PictureIndex.make(62))
+    expect((yield* clip.frameAt(picture.start)).index).toBe(picture.index)
+    // @ts-expect-error a source picture number is not a film frame
+    const wrong = () => prepared.sceneAt(picture.index)
+    expect(wrong).toBeDefined()
+    const read = Effect.fnUntraced(function* (frame: number) {
+      const scene = yield* prepared.sceneAt(Film.FrameIndex.make(frame))
+      const videos = (node: Scene.Node): ReadonlyArray<number> =>
+        node._tag === "Group"
+          ? node.children.flatMap(videos)
+          : node._tag === "Video" && node.asset === "HighSpeed"
+            ? [node.time]
+            : []
+      const times = videos(scene.root)
+      return yield* Effect.forEach(times, (t) => Effect.map(clip.frameAt(Duration.seconds(t)), (f) => f.index))
+    })
+    expect(yield* read(122)).toEqual([119, 9])
+    expect(yield* read(62)).toEqual([62, 9])
+    expect(yield* read(3)).toEqual([3, 1])
+    expect(yield* read(1)).toEqual([1, 5])
+    expect(yield* read(120)).toEqual([119, 1])
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
 
-it.effect("keeps each exact source out point through the clip schema when two film ends coincide",()=>
- Effect.gen(function*(){
-   const directory=yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-   for(const silent of [true,false]){
-     const {file}=yield* recording(directory,silent?"mute":"sound",{rate:"30",silent})
-     const source=Assets.video("CloseCuts",file)
-     for(const order of [[0,1],[1,0]]){
-       const prepared=yield* prepare(()=>Film.shot(Split(false),Effect.gen(function*(){
-         const clips=yield* Effect.forEach(order,ns=>Footage.play(source,{rate:10,to:Duration.nanos(1000000000n+BigInt(ns))}))
-         const [heard,muted]=clips
-         if(!heard || !muted) return expect.fail("missing pair")
-         expect(heard.end).toEqual(muted.end)
-         expect([heard.to,muted.to]).toEqual(order.map(ns=>Duration.nanos(1000000000n+BigInt(ns))))
-         const roundTrip=Schema.toCodecJson(Footage.Clip)
-         const copy=Effect.fnUntraced(function*(clip:Footage.Clip){
-           const json=yield* Schema.encodeEffect(roundTrip)(clip).pipe(Effect.orDie)
-           return yield* Schema.decodeEffect(roundTrip)(json).pipe(Effect.orDie)
-         })
-         yield* Effect.sleep("300 millis")
-         return {heard:yield* copy(heard),muted:yield* copy(muted)}
-       })))
-       const [video]=prepared.assets.videos.values()
-       if(video?.kind!=="raster") return expect.fail("missing video")
-       for(const frame of [3,5]){
-         const scene=yield* prepared.sceneAt(Film.FrameIndex.make(frame))
-         const times=scene.root.children.flatMap(child=>child._tag==="Video"?[child.time]:[])
-         const shown=yield* Effect.forEach(times,t=>Effect.map(video.frameAt(Duration.seconds(t)),f=>f.index))
-         expect(shown).toEqual(order.map(ns=>29+ns))
-       }
-     }
-   }
- }).pipe(Effect.scoped,Effect.provide(services)))
+it.effect("keeps each exact source out point through the clip schema when two film ends coincide", () =>
+  Effect.gen(function* () {
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+    for (const silent of [true, false]) {
+      const { file } = yield* recording(directory, silent ? "mute" : "sound", { rate: "30", silent })
+      const source = Assets.video("CloseCuts", file)
+      for (const order of [
+        [0, 1],
+        [1, 0],
+      ]) {
+        const prepared = yield* prepare(() =>
+          Film.shot(
+            Split(false),
+            Effect.gen(function* () {
+              const clips = yield* Effect.forEach(order, (ns) =>
+                Footage.play(source, { rate: 10, to: Duration.nanos(1000000000n + BigInt(ns)) }),
+              )
+              const [heard, muted] = clips
+              if (!heard || !muted) return expect.fail("missing pair")
+              expect(heard.end).toEqual(muted.end)
+              expect([heard.to, muted.to].map(Duration.toNanosUnsafe)).toEqual(
+                order.map((ns) => 1000000000n + BigInt(ns)),
+              )
+              const roundTrip = Schema.toCodecJson(Footage.Clip)
+              const copy = Effect.fnUntraced(function* (clip: Footage.Clip) {
+                const json = yield* Schema.encodeEffect(roundTrip)(clip).pipe(Effect.orDie)
+                return yield* Schema.decodeEffect(roundTrip)(json).pipe(Effect.orDie)
+              })
+              yield* Effect.sleep("300 millis")
+              return { heard: yield* copy(heard), muted: yield* copy(muted) }
+            }),
+          ),
+        )
+        const [video] = prepared.assets.videos.values()
+        if (video?.kind !== "raster") return expect.fail("missing video")
+        for (const frame of [3, 5]) {
+          const scene = yield* prepared.sceneAt(Film.FrameIndex.make(frame))
+          const times = scene.root.children.flatMap((child) => (child._tag === "Video" ? [child.time] : []))
+          const shown = yield* Effect.forEach(times, (t) =>
+            Effect.map(video.frameAt(Duration.seconds(t)), (f) => f.index),
+          )
+          expect(shown).toEqual(order.map((ns) => 29 + ns))
+        }
+      }
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it("rejects missing, empty and reversed source intervals for both kinds of clip", () => {
+  const isClip = Schema.is(Footage.Clip)
+  const fields = { video: "Example", start: Moment.zero, rate: 1, from: Duration.seconds(1) }
+  const once = { ...fields, end: Moment.makeUnsafe("1 second") }
+  expect(isClip(once)).toBe(false)
+  for (const clip of [once, { ...fields, loop: true }]) {
+    expect(isClip({ ...clip, to: Duration.seconds(2) })).toBe(true)
+    expect(isClip({ ...clip, to: Duration.seconds(1) })).toBe(false)
+    expect(isClip({ ...clip, to: Duration.zero })).toBe(false)
+  }
+})

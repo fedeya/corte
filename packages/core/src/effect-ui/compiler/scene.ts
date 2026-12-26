@@ -45,7 +45,7 @@ const layerFields = (fields: object, composite: unknown) => {
   }
 }
 
-const isClip = Schema.is(Schema.Struct({clip:Clip,now:Now}))
+const isClip = Schema.is(Schema.Struct({ clip: Clip, now: Now }))
 
 // The tag of the node each element that draws one shape draws.
 const leafTags = {
@@ -199,10 +199,10 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       if (node.tag === "video") {
         const placed = node.props["corte/clip"]
         if (isClip(placed)) {
-          const {clip,now} = placed
+          const { clip, now } = placed
           const video = (yield* Presentation.Videos).get(clip.video)
           if (video?.kind === "vector") {
-            return {...fieldsOf(node.props["paint"]), _tag:"Video",time:timeAt(clip,now,true)}
+            return { ...fieldsOf(node.props["paint"]), _tag: "Video", time: timeAt(clip, now, true) }
           }
         }
       }
