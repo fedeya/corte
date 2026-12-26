@@ -533,6 +533,8 @@ export const cast = Villain.toLayer({
 })
 ```
 
+When migrating a Chatterbox cast, remove `speed` from `Speech.model("chatterbox", …)`, even if it was `1`. To change the pace of the recording, use `take.speed` as shown below. If the model name is a union, narrow it to a model that accepts synthesis speed before setting that option.
+
 Chatterbox acts an intensity. Its cast can set one for every line, and a line's own wins. It speaks in its own voice, or in one it copies from a few seconds of a recording, a WAV named by its file URL:
 
 ```ts

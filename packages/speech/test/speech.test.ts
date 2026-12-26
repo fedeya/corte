@@ -502,6 +502,31 @@ it.effect("says a recorded voice's lines again when the recording changes", () =
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("discards cached runaway Chatterbox takes made before the per-line limit", () =>
+  withCache((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const old = JSON.stringify([
+        "as said",
+        "chatterbox@452d3f4/default/en",
+        "chatterbox",
+        "Okay.",
+        null,
+        null,
+        null,
+        1,
+      ])
+      const key = (yield* sha256(new TextEncoder().encode(old))).slice(0, 32)
+      yield* fs.makeDirectory(join(directory, "speech"))
+      yield* fs.writeFile(join(directory, "speech", key + ".wav"), stereoPcm16(24_000, 12 * 24_000).bytes)
+      const voice = yield* Speech.model("chatterbox")
+      // With only the old take in this cache, a fresh synthesis needs the missing model.
+      const failure = yield* Effect.flip(voice.speak([{ text: "Okay.", intensity: 1 }]))
+      expect(failure.message).toContain("Chatterbox Multilingual is not installed")
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!present("chatterbox"))(
   "says lines with chatterbox, acted and the same every time, and keeps its own pace",
   () =>
@@ -659,6 +684,8 @@ export const designedCast = [
   Speech.model("qwen3-tts", { voice: "M1" }),
   // @ts-expect-error Kokoro can't say a designed voice
   Speech.model("kokoro", { voice: Speech.designed("An old pirate.") }),
+  // @ts-expect-error Chatterbox always uses its own synthesis pace, even at the former default
+  Speech.model("chatterbox", { speed: 1 }),
   // @ts-expect-error Qwen3-TTS keeps its own pace
   Speech.model("qwen3-tts", { speed: 0.9 }),
   // @ts-expect-error a direction is a line's, not a cast's

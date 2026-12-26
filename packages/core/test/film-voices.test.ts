@@ -479,6 +479,29 @@ describe("A word said as a film says it", () => {
     }),
   )
 
+  it.effect("matches whole words across text fragments and respects explicit and cast readings", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrador.say(["shadow", "s"])
+          yield* Narrador.say(["shadow", Speech.word("s", { alias: "z" })])
+          yield* Narrador.say(["sha", "dow, pull ", "request, ", Speech.word("AWS", { alias: "A W S" }), "."])
+        }),
+      )
+      const cast = Narrador.toLayer(
+        reader(asked, { language: "es", lexicon: { shadow: { alias: "shado" }, AWS: { alias: "otro" } } }),
+      )
+      yield* Film.layout(timeline).pipe(Effect.provide([lexicon, cast]))
+      expect(asked).toEqual([
+        "shadows",
+        "shadowz [s=z/-]",
+        "shado, pul ricuést, A W S. [shadow=shado/- pull request=pul ricuést/- AWS=A W S/-]",
+      ])
+    }),
+  )
+
   it.effect("lets a cast's lexicon win over the film's, and a word in a line over both", () =>
     Effect.gen(function* () {
       const asked: Array<string> = []
@@ -598,6 +621,52 @@ describe("A line that ends on a mark", () => {
     }),
   )
 
+  for (const unavailable of [false, true]) {
+    it.effect(`never asks a discarded ${unavailable ? "unavailable" : "metered"} voice to speak`, () =>
+      Effect.gen(function* () {
+        const asked: Array<ReadonlyArray<string>> = []
+        const charged: Array<ReadonlyArray<string>> = []
+        const timeline = Film.shot(
+          Black,
+          Effect.gen(function* () {
+            // The first estimate is 0.8 s. The recording lasts only 0.4 s.
+            const take = yield* Narrator.take("Cut.")
+            if (Duration.toSeconds(take.length) > 0.5) yield* Fox.say("Fallback")
+            else yield* take.say()
+            yield* Narrator.say("Cut.")
+          }),
+        )
+        const fallback = unavailable
+          ? Fox.toLayer({ speak: () => Effect.fail(new Speech.SpeechError({ message: "unavailable" })) })
+          : Fox.toLayer(fake(charged))
+        const layout = yield* Film.layout(timeline).pipe(Effect.provide([Narrator.toLayer(fake(asked)), fallback]))
+        expect(spans(layout)).toEqual([
+          [0, 0.4],
+          [0.4, 0.8],
+        ])
+        expect(asked).toEqual([["Cut."]])
+        expect(charged).toEqual([])
+      }),
+    )
+  }
+
+  it.effect("removes a line stopped before its scheduled start", () =>
+    Effect.gen(function* () {
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          const line = yield* Narrator.say("Cut.", { end: at(10), wait: false })
+          yield* Effect.sleep("1 second")
+          yield* line.stop
+          yield* Effect.sleep("1 second")
+        }),
+      )
+      const { timing } = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(timing.problems).toEqual([])
+      expect(timing.lines).toEqual([])
+    }),
+  )
+
   it.effect("lands two voices on one mark, neither waiting for the other", () =>
     Effect.gen(function* () {
       const layout = yield* Film.layout(
@@ -681,7 +750,26 @@ describe("A line that ends on a mark", () => {
     }),
   )
 
-  it.effect("keeps a measurement without playing it and retries an edit refused due to the estimate", () =>
+  it.effect("makes progress through more than eight successive measurements", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          for (let i = 0; i < 10; i++) {
+            const take = yield* Narrator.take(String(i))
+            expect(Duration.toSeconds(take.length)).toBe(0.1)
+            yield* take.say()
+          }
+        }),
+      )
+      const layout = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked))))
+      expect(asked.flat()).toEqual(Array.from({ length: 10 }, (_, i) => String(i)))
+      expect(seconds(layout.timing.end)).toBe(1)
+    }),
+  )
+
+  it.effect("keeps a measurement without playing it and uses it to place a different line", () =>
     Effect.gen(function* () {
       const layout = yield* Film.layout(
         Film.shot(

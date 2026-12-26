@@ -2,7 +2,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import { InvalidValueError } from "../film/timing.ts"
+import { InvalidValueError, type Spoken } from "../film/timing.ts"
 
 // How a film says a word its voices would say wrong: an alias the engine reads instead, or the
 // word's phonemes in IPA, as W3C's Pronunciation Lexicon and SSML's <sub> and <phoneme> say it. A
@@ -138,6 +138,23 @@ export const lexicon = (languages: { readonly [language: string]: Words }): Laye
     }),
   )
 
+// String fragments are just a way of assembling a line. Only an explicit
+// pronunciation interrupts a run of text the dictionaries can match.
+export const joinText = (parts: ReadonlyArray<Part>) => {
+  const joined: Array<Part> = []
+  let text = ""
+  for (const part of parts) {
+    if (typeof part === "string") text += part
+    else {
+      if (text !== "") joined.push(text)
+      joined.push(part)
+      text = ""
+    }
+  }
+  if (text !== "") joined.push(text)
+  return joined
+}
+
 /** A line as its voice says it: its parts, each word of a lexicon found in its text. */
 export type Part = string | Word
 
@@ -150,12 +167,26 @@ const escape = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.r
 export const pronounce = (parts: ReadonlyArray<Part>, words: Words): ReadonlyArray<Part> => {
   const written = Object.keys(words).sort((a, b) => b.length - a.length)
   if (written.length === 0) return parts
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${written.map(escape).join("|")})(?![\\p{L}\\p{N}_])`, "gu")
-  return parts.flatMap((part) => {
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{M}\\p{N}_])(?:${written.map(escape).join("|")})(?![\\p{L}\\p{M}\\p{N}_])`,
+    "gu",
+  )
+  return parts.flatMap((part, index) => {
     if (typeof part !== "string") return [part]
+    const before = parts[index - 1]
+    const after = parts[index + 1]
     const found: Array<Part> = []
     let at = 0
     for (const match of part.matchAll(pattern)) {
+      // An adjacent explicit or higher-priority reading can be part of the same word.
+      if (match.index === 0 && isWord(before) && /[\p{L}\p{M}\p{N}_]$/u.test(before.written)) continue
+      if (
+        match.index + match[0].length === part.length &&
+        isWord(after) &&
+        /^[\p{L}\p{M}\p{N}_]/u.test(after.written)
+      ) {
+        continue
+      }
       const said = words[match[0]]
       if (said === undefined) continue
       if (at < match.index) found.push(part.slice(at, match.index))
@@ -177,3 +208,37 @@ export const writtenOf = (parts: ReadonlyArray<Part>) =>
 /** What a voice reads of parts: each word's alias, or its written form. */
 export const saidOf = (parts: ReadonlyArray<Part>) =>
   parts.map((part) => (typeof part === "string" ? part : (part.alias ?? part.written))).join("")
+
+// The mix needs the exact occurrence even when the same word appears earlier
+// without a prescription. Keep the position with the prepared reading.
+type Reading = NonNullable<Spoken["pronounced"]>[number]
+class Occurrence implements Reading {
+  readonly word: string
+  declare readonly alias?: string
+  declare readonly ipa?: string
+  readonly #offset: number
+  constructor(part: Word, offset: number) {
+    this.word = part.written
+    if (part.alias !== undefined) this.alias = part.alias
+    if (part.ipa !== undefined) this.ipa = part.ipa
+    this.#offset = offset
+  }
+  get offset() {
+    return this.#offset
+  }
+}
+
+export const isOccurrence = Schema.is(Schema.instanceOf(Occurrence))
+
+export const occurrences = (parts: ReadonlyArray<Part>) => {
+  const found: Array<Occurrence> = []
+  let offset = 0
+  for (const part of parts) {
+    if (typeof part === "string") offset += part.length
+    else {
+      found.push(new Occurrence(part, offset))
+      offset += part.written.length
+    }
+  }
+  return found
+}

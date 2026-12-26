@@ -356,6 +356,8 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
 
 export const model: Model.Model<"intensity"> = {
   name: "chatterbox",
+  // Earlier takes could run on for 40 seconds even for a single word.
+  takes: 2,
   title: "Chatterbox Multilingual",
   description:
     "19 languages, acts a line from flat to a shout, and copies a voice from a recording; slower than real time",

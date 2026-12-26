@@ -145,6 +145,8 @@ export interface FilmRecords {
   readonly takes: Map<string, Take>
   /** Originals measured and versions played in this run, including takes used only for timing. */
   readonly usedTakes: Set<string>
+  /** A missing explicit measurement blocks decisions in every cut until replay. */
+  measuring: boolean
   /** The lines this run met without a take, by the key their take will have. */
   readonly requests: Map<string, Request>
   /** The nests laid out so far, by name, in any cut: one name is one nest, as one is one video. */
@@ -299,6 +301,7 @@ export const makeRecorder = (
       casts: new Map(),
       takes,
       usedTakes: new Set(),
+      measuring: false,
       requests: new Map(),
       nests: new Map(),
       placed: new Set(),

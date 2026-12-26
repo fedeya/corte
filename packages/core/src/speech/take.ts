@@ -10,7 +10,7 @@ import { placeable } from "../audio/level.ts"
 import { levelsOf } from "../audio/mix-filter.ts"
 import { now, type OpenLine, type Recorder, type Request, refuse, type Take, Timeline } from "../film/timeline.ts"
 import * as Moment from "../moment.ts"
-import { isWord } from "./pronunciation.ts"
+import { occurrences } from "./pronunciation.ts"
 import type { Voice } from "./voice.ts"
 
 const seconds = (duration: Duration.Duration) => Number(Duration.toSeconds(duration).toFixed(4))
@@ -56,7 +56,7 @@ export const prepareTake = Effect.fnUntraced(function* (
     implementation,
     line: { text: spoken, parts, speed },
   } = asked
-  const pronounced = parts?.filter(isWord) ?? []
+  const pronounced = occurrences(parts ?? [])
   const who = `"${key}" says "${text}"`
   const { film } = owner
   const original = film.takes.get(id)
@@ -64,8 +64,8 @@ export const prepareTake = Effect.fnUntraced(function* (
   // Direct say requests a missing take only once its placement has passed validation.
   // A standalone take can affect the edit even when the film never plays it.
   const request = () => {
-    film.usedTakes.add(id)
-    if (original === undefined) {
+    if (original !== undefined) film.usedTakes.add(id)
+    else if (!film.measuring) {
       owner.firstGuess ??= when
       film.requests.set(id, asked)
     }
@@ -148,15 +148,7 @@ export const prepareTake = Effect.fnUntraced(function* (
         ...(voice.speaker === undefined ? {} : { speaker: voice.speaker }),
         text,
         ...(spoken === text ? {} : { said: spoken }),
-        ...(pronounced.length === 0
-          ? {}
-          : {
-              pronounced: pronounced.map(({ written: word, alias, ipa }) => ({
-                word,
-                ...(alias === undefined ? {} : { alias }),
-                ...(ipa === undefined ? {} : { ipa }),
-              })),
-            }),
+        ...(pronounced.length === 0 ? {} : { pronounced }),
         ...(caption === undefined || caption.length === 0 ? {} : { caption }),
         ...(implementation.language === undefined ? {} : { language: implementation.language }),
         start,
@@ -207,18 +199,26 @@ export const prepareTake = Effect.fnUntraced(function* (
         const nearest = Math.round(Duration.toSeconds(room) * rate)
         const count = Duration.isGreaterThan(duration(nearest), room) ? nearest - 1 : nearest
         if (count >= heard) return version(heard, count, playbackSpeed)
-        if (original !== undefined && (count < 1 || source > count * fastest)) {
+        if (count < 1 || source > count * fastest) {
           return yield* refuse(
             "line",
             `${who} in ${seconds(take.length)} s. Fitting it into ${seconds(room)} s would exceed ${fastest}× playback speed. Cut words or allow more time.`,
           )
         }
-        const fitted = Math.max(1, count)
-        return version(fitted, fitted, original === undefined ? playbackSpeed : source / fitted)
+        return version(count, count, source / count)
       }),
     }
     return take
   }
   const take = version(source, original?.samples ?? source, 1)
-  return { take, request, play: (line?: Voice.PlaybackOptions) => take.say(line) }
+  // A film can choose a completely different provider based on this value.
+  // End this pass before returning an estimate to it. Freeze the batch too:
+  // concurrent cuts and finalizers must not add speculative requests.
+  const measure = Effect.suspend(() => {
+    request()
+    if (original !== undefined) return Effect.succeed(take)
+    film.measuring = true
+    return Effect.interrupt
+  })
+  return { measure, play: (line?: Voice.PlaybackOptions) => take.say(line) }
 })

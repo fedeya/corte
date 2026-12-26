@@ -13,6 +13,7 @@ import type * as Moment from "../moment.ts"
 import {
   checkWords,
   isWord,
+  joinText,
   Lexicon,
   type Part,
   pronounce,
@@ -413,7 +414,7 @@ export const Voice =
     ) {
       const implementation = yield* Base
       const recorder = yield* Timeline
-      const asked: ReadonlyArray<Part> = typeof written === "string" ? [written] : written
+      const asked: ReadonlyArray<Part> = typeof written === "string" ? [written] : joinText(written)
       // What captions show: the words as written.
       const text = writtenOf(asked)
       registerVoice(recorder, key, voice)
@@ -452,8 +453,9 @@ export const Voice =
       const film = language === undefined ? {} : (films[language] ?? {})
       const castParts = pronounce(asked, casts)
       if (language === undefined) {
-        const remaining = castParts.filter((part) => typeof part === "string")
-        const lost = Object.entries(films).find(([, words]) => pronounce(remaining, words).some(isWord))
+        const lost = Object.entries(films).find(([, words]) =>
+          pronounce(castParts, words).some((part) => isWord(part) && !castParts.includes(part)),
+        )
         if (lost !== undefined) {
           return yield* refuse(
             "line",
@@ -529,8 +531,7 @@ export const Voice =
       line?: Voice.TakeOptions<Voice.Acting>,
     ) {
       const prepared = yield* prepare(text, line)
-      prepared.request()
-      return prepared.take
+      return yield* prepared.measure
     })
     const say = Effect.fnUntraced(function* (
       text: string | ReadonlyArray<Part>,

@@ -53,6 +53,7 @@ import {
 import * as Rate from "../time/rate.ts"
 import * as Parts from "./encoding/parts.ts"
 import * as Yuv from "./encoding/yuv.ts"
+import { isOccurrence } from "../speech/pronunciation.ts"
 import * as Words from "../speech/words.ts"
 import type { Sound } from "../speech/speech.ts"
 import * as Film from "../film/value.ts"
@@ -974,7 +975,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
       text: line.text,
       speaker: line.speaker,
       language: line.language,
-      pronounced: (line.pronounced ?? []).map(({ word }) => word),
+      pronounced: (line.pronounced ?? []).filter(isOccurrence),
       recording: undefined,
       cut,
       from,
@@ -1083,14 +1084,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
             : {
                 recognition: "recognized" as const,
                 transcript,
-                understood: Words.understood(line.text, transcript, spellers.get(line.language), line.language),
-                ...(line.pronounced.length === 0
-                  ? {}
-                  : {
-                      misheard: line.pronounced.filter(
-                        (word) => Words.understood(word, transcript, spellers.get(line.language), line.language) < 1,
-                      ),
-                    }),
+                ...Words.compare(line.text, transcript, spellers.get(line.language), line.language, line.pronounced),
               }),
         }
       : {

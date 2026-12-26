@@ -76,7 +76,11 @@ export const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   }
   const end = covered
   const sounds = recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) }))
-  const lines = recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start }))
+  // A stop before a scheduled start closes the line at its start. It never plays,
+  // so it has no caption, overlap, route or deadline to check.
+  const lines = recorder.lines.flatMap((line) =>
+    line.end !== undefined && Moment.isGreaterThan(line.end, line.start) ? [{ ...line, end: line.end }] : [],
+  )
   const nests = recorder.placements.map((placed): PlacedNest => ({ ...placed }))
   // An overlay is on until it's taken off or the film ends, whichever is first; one on for no time
   // is never seen, and warned of.
