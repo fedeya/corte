@@ -1,7 +1,10 @@
 import * as ReaderInstall from "../src/reading/reader-install.ts"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Schema, Stream } from "effect"
+import { Assets, Film, Footage, Video } from "corte-video"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
+import * as Span from "@corte/runtime/Span"
+import { Duration, Effect, FileSystem, Option, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Find from "../src/reading/find.ts"
 import * as Media from "../src/reading/media.ts"
@@ -119,30 +122,30 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           frames: 75,
           rate: { steady: false },
           changes: [
-            { start: 1.04, frames: [26, 26], box: first },
+            { start: 1.04, lastStart: 1.04, end: 1.08, frames: [26, 26], box: first },
             { start: 2.32, frames: [50, 50], box: second },
           ],
           warnings: [expect.stringContaining("didn't come evenly")],
         })
         // A region that leaves the boxes out sees nothing; one past the picture is refused.
         const elsewhere = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "60x180+120+0"])
-        expect(elsewhere.answer).toMatchObject({ ok: true, changes: [] })
+        expect(elsewhere.answer, JSON.stringify(elsewhere.answer)).toMatchObject({ ok: true, changes: [] })
         const past = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "400x180+0+0"])
         expect(past.code).not.toBe(0)
         expect(past.answer).toMatchObject({ ok: false, code: "region_outside_error" })
 
-        // Through the film, at half size: 1.04 s falls between the film's frames 31 and 32, and FFmpeg
-        // shows it from 31, the nearest; 2.32 s, between 69 and 70, from 70.
+        // Through the film, at half size: 1.04 s falls between the film's frames 31 and 32, and the film
+        // first samples it at 32. The change at 2.32 s, between 69 and 70, shows from 70.
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
-        expect(through.code).toBe(0)
+        expect(through.code, JSON.stringify(through.answer)).toBe(0)
         const halved = { left: 120, top: 70, right: 150, bottom: 85 }
         const halvedSecond = { left: 200, top: 100, right: 220, bottom: 120 }
         expect(through.answer).toMatchObject({
           ok: true,
           footage: { name: "Recording", width: 320, height: 180 },
           changes: [
-            { frame: 31, box: halved, video: { frames: [26, 26] } },
+            { frame: 32, box: halved, video: { start: 1.04, lastStart: 1.04, end: 1.08, frames: [26, 26] } },
             { frame: 70, box: halvedSecond, video: { frames: [50, 50] } },
           ],
         })
@@ -152,7 +155,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "160x90+100+50"])
         expect(seen.answer).toMatchObject({
           changes: [
-            { frames: [31, 31], box: halved },
+            { frames: [32, 32], box: halved },
             { frames: [70, 70], box: halvedSecond },
           ],
         })
@@ -190,7 +193,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           ),
         )
         const covered = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
-        expect(covered.answer).toMatchObject({ ok: true, changes: [{ frame: 31, box: halved }] })
+        expect(covered.answer).toMatchObject({ ok: true, changes: [{ frame: 32, box: halved }] })
         expect(covered.answer).toHaveProperty("changes.length", 1)
         // Looked for from the frame it's on, it's still checked against the frame before: hidden.
         const fromIt = yield* corte(folder, [
@@ -209,7 +212,13 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const beyond = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         expect(beyond.answer).toMatchObject({
           ok: true,
-          changes: [{ frame: 31, box: { ...halved, left: 420, right: 450 }, video: { frames: [26, 26] } }],
+          changes: [
+            {
+              frame: 32,
+              box: { ...halved, left: 420, right: 450 },
+              video: { start: 1.04, lastStart: 1.04, end: 1.08, frames: [26, 26] },
+            },
+          ],
         })
         expect(beyond.answer).toHaveProperty("changes.length", 1)
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
@@ -256,7 +265,15 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
       const late = yield* corte(folder, ["find", "late.mp4", "--changes", "--region", "100x100+1+1"])
       expect(late.answer).toMatchObject({
         ok: true,
-        changes: [{ start: 1.04, frames: [26, 26], box: { left: 40, top: 40, right: 100, bottom: 70 } }],
+        changes: [
+          {
+            start: 1.04,
+            lastStart: 1.04,
+            end: 1.08,
+            frames: [26, 26],
+            box: { left: 40, top: 40, right: 100, bottom: 70 },
+          },
+        ],
       })
       // Frames cut at an odd place and size come out that size, every one asked for.
       const media = yield* Media.probe(`${folder}/late.mp4`)
@@ -351,7 +368,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         yield* fs.makeDirectory(`${root}/out`, { recursive: true })
         const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
         // At 60 fps: black from frame 7 on, and a flash on frame 4 only; the film, at 10 fps, shows
-        // neither frame.
+        // frames 0, 6 and 12. The persistent change first shows on film frame 2.
         yield* ffmpeg(folder, [
           "-f",
           "lavfi",
@@ -366,16 +383,270 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         yield* fs.writeFileString(`${folder}/Film.ts`, film.replace("fps: 30", "fps: 10"))
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         const halved = { left: 120, top: 70, right: 150, bottom: 85 }
-        expect(through.answer).toMatchObject({ ok: true, changes: [{ frame: 1, box: halved }] })
+        expect(through.answer).toMatchObject({ ok: true, changes: [{ frame: 2, box: halved }] })
         expect(through.answer).toHaveProperty("changes.length", 1)
         // The film as it renders shows it there, and no flash.
         const rendered = yield* corte(folder, ["render", "Film.ts", "--output", "film.mp4", "--silent"])
         expect(rendered.code).toBe(0)
         const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "160x90+100+50"])
-        expect(seen.answer).toMatchObject({ changes: [{ frames: [1, 1], box: halved }] })
+        expect(seen.answer).toMatchObject({ changes: [{ frames: [2, 2], box: halved }] })
         expect(seen.answer).toHaveProperty("changes.length", 1)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
+  )
+
+  it.live(
+    "uses the stream clock for a copied final picture, a whole clip and a nonzero transport origin",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const folder = yield* fs.makeTempDirectoryScoped()
+        const Screen = Video.view({
+          name: "Screen",
+          props: Schema.Struct({ clip: Footage.Clip }),
+          reads: { time: Video.Time },
+          view: (h) => h.video.clip(h.props.clip, h.reads.time),
+        })
+        const blank = Video.view({ name: "Blank", view: (h) => h.group() })
+        for (const count of [31, 20, 120]) {
+          const transport = count === 120
+          const fps = transport ? 120 : 30
+          const name = transport ? "high.ts" : `${count}.mp4`
+          yield* ffmpeg(folder, [
+            "-f",
+            "lavfi",
+            "-i",
+            `testsrc2=s=64x36:r=${fps}:d=2`,
+            "-frames:v",
+            String(count),
+            "-an",
+            "-c:v",
+            "libx264",
+            "-bf",
+            "2",
+            ...(transport ? ["-f", "mpegts"] : ["-movie_timescale", "90000"]),
+            name,
+          ])
+          const path = `${folder}/${name}`
+          const media = yield* Media.probe(path)
+          const scan = yield* Media.scan(media, { left: 0, top: 0, right: 64, bottom: 36 })
+          expect(scan.times[0]).toBe(0)
+          expect(scan.times[1]).toBeCloseTo(1 / fps, 12)
+          expect(scan.end).toBeCloseTo(count / fps, 12)
+          expect(media.seconds).toBeCloseTo(count / fps, 12)
+          const file = Assets.video("Dial", path)
+          const prepared = yield* Film.prepare(
+            Film.make({
+              video: { width: 64, height: 36, fps: 30 },
+              defaultFont,
+              timeline: () =>
+                Effect.gen(function* () {
+                  yield* Film.shot(
+                    Screen,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(file, {
+                        from: count === 31 ? "1 second" : "0 seconds",
+                        rate: transport ? 0.25 : 1,
+                      })
+                      expect(Duration.toNanosUnsafe(clip.to)).toBe(
+                        Duration.toNanosUnsafe(Duration.seconds(count / fps)),
+                      )
+                      yield* Film.until(clip.end)
+                      return { clip }
+                    }),
+                  )
+                  if (count === 31) yield* Film.shot(blank, { length: "1 frame" })
+                }),
+            }),
+            undefined,
+          )
+          expect(prepared.video.durationInFrames).toBe(count === 31 ? 2 : count)
+          if (count === 31) expect(prepared.shots[1]?.startFrame).toBe(1)
+          const [video] = prepared.assets.videos.values()
+          if (video?.kind !== "raster") return expect.fail("missing recording")
+          expect(video.seconds).toBe(media.seconds)
+          if (transport) {
+            const first = yield* video.frameAt(Duration.zero)
+            expect(Duration.toNanosUnsafe(first.start)).toBe(0n)
+            expect((yield* video.frameAt(Duration.nanos(8_333_332n))).index).toBe(0)
+            expect((yield* video.frameAt(Duration.nanos(8_333_333n))).index).toBe(1)
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.live("bounds a final VFR occurrence by the file end after a long gap", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      yield* ffmpeg(folder, [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=white:s=64x36:r=10:d=0.4,drawbox=x=0:y=0:w=30:h=30:color=black:t=fill:enable='gte(n,3)'",
+        "-vf",
+        "setpts='N+7*gte(N,3)'",
+        "-fps_mode",
+        "passthrough",
+        "-c:v",
+        "ffv1",
+        "tail.mkv",
+      ])
+      const media = yield* Media.probe(`${folder}/tail.mkv`)
+      const box = { left: 0, top: 0, right: 64, bottom: 36 }
+      const { times, end } = yield* Media.scan(media, box)
+      expect(times).toEqual([0, 0.1, 0.2, 1])
+      const reads = [{ first: 3, last: 3, lines: [{ text: "End", box, confidence: 1 }] }]
+      const [hit] = Find.occurrencesOf(reads, "End", times, end)
+      expect(hit?.end).toBe(1.1)
+      expect(hit?.end).toBe(media.seconds)
+      const tail = yield* corte(folder, ["find", "tail.mkv", "--changes"])
+      expect(tail.answer).toMatchObject({ changes: [{ start: 1, lastStart: 1, end: 1.1, frames: [3, 3] }] })
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.live(
+    "copies find times from text and JSON into an exact trim, including adjacent pictures and variable rates",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const region = { left: 0, top: 0, right: 64, bottom: 36 }
+        const Screen = Video.view({
+          name: "Replay",
+          props: Schema.Struct({ clip: Footage.Clip }),
+          reads: { time: Video.Time },
+          view: (h) => h.video.clip(h.props.clip, h.reads.time),
+        })
+        const copy = Schema.decodeUnknownEffect(Schema.TemplateLiteral([Schema.Finite, " seconds"]))
+        const spans = Effect.fnUntraced(function* (description: string) {
+          const words = description.match(/[\d.]+ seconds/g)
+          const from = yield* copy(words?.[0])
+          const to = yield* copy(words?.[1])
+          expect(Option.isSome(Span.parse(from)) && Option.isSome(Span.parse(to))).toBe(true)
+          return { from, to }
+        })
+        expect(Find.seconds(1e-9)).toBe("0.000000001 seconds")
+        expect(Find.seconds(1.23)).toBe("1.230 seconds")
+        for (const variable of [false, true]) {
+          const name = variable ? "uneven.mp4" : "sixty.mp4"
+          // Three successive changes. Picture 133 is the last change and the first
+          // picture without the words. No still frame to absorb a rounding error.
+          const shifts = variable ? "+gte(N,131)+40*gte(N,132)+7*gte(N,133)" : ""
+          yield* ffmpeg(folder, [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=64x36:r=60:d=2.5,drawbox=x=10:y=10:w=35:h=20:color=black:t=fill:enable='eq(n,131)',drawbox=x=10:y=10:w=35:h=20:color=gray:t=fill:enable='eq(n,132)'",
+            "-vf",
+            `settb=1/12000,setpts='200*N${shifts}'`,
+            "-enc_time_base:v",
+            "1/12000",
+            "-fps_mode",
+            "passthrough",
+            "-c:v",
+            "libx264",
+            name,
+          ])
+          const path = `${folder}/${name}`
+          const { times, end } = yield* Media.scan(yield* Media.probe(path), region)
+          // Supply the recognition result so this runs without an installed OCR model.
+          const reads = [{ first: 131, last: 132, lines: [{ text: "Replay", box: region, confidence: 1 }] }]
+          const [found] = Find.occurrencesOf(reads, "Replay", times, end)
+          if (!found) return expect.fail("missing text")
+          const occurrence = yield* Schema.decodeEffect(Schema.fromJsonString(Find.Occurrence))(JSON.stringify(found))
+          const answer = yield* corte(folder, ["find", name, "--changes"])
+          const { changes } = yield* Schema.decodeUnknownEffect(Schema.Struct({ changes: Schema.Array(Find.Change) }))(
+            answer.answer,
+          )
+          const [change] = changes
+          if (!change || change.end === undefined || occurrence.start === undefined || occurrence.end === undefined) {
+            return expect.fail("missing times")
+          }
+          expect(change.frames).toEqual([131, 133])
+          expect(occurrence.frames).toEqual([131, 132])
+          expect([change.start, change.lastStart]).toEqual([occurrence.start, occurrence.end])
+          expect([change.start, change.lastStart, change.end]).toEqual(
+            variable ? [2.183416667, 2.220666667, 2.237333333] : [2.183333333, 2.216666667, 2.233333333],
+          )
+          const description = Find.describeChange(change)
+          const last = yield* copy(/lastStart ([\d.]+ seconds)/.exec(description)?.[1])
+          const file = Assets.video("Replay", path)
+          for (const [trim, final] of [
+            [yield* spans(Find.describeOccurrence(found)), 132],
+            [{ from: Duration.seconds(occurrence.start), to: Duration.seconds(occurrence.end) }, 132],
+            [yield* spans(description), 133],
+            [{ from: Duration.seconds(change.start), to: Duration.seconds(change.end) }, 133],
+          ] as const) {
+            const prepared = yield* Film.prepare(
+              Film.make({
+                video: { width: 64, height: 36, fps: 60 },
+                defaultFont,
+                timeline: () =>
+                  Film.shot(
+                    Screen,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(file, trim)
+                      yield* Effect.sleep("100 millis")
+                      return { clip }
+                    }),
+                  ),
+              }),
+              undefined,
+            )
+            const [source] = prepared.assets.videos.values()
+            if (source?.kind !== "raster") return expect.fail("no source")
+            const shown = yield* Effect.forEach([0, 4], (i) =>
+              Effect.gen(function* () {
+                const scene = yield* prepared.sceneAt(Film.FrameIndex.make(i))
+                const node = scene.root.children.find((item) => item._tag === "Video")
+                if (!node) return expect.fail("missing screen")
+                return (yield* source.frameAt(Duration.seconds(node.time))).index
+              }),
+            )
+            expect(shown).toEqual([131, final])
+            expect((yield* source.frameAt(trim.to)).index).toBe(final + 1)
+            expect((yield* source.frameAt(last)).index).toBe(133)
+            expect((yield* source.frameAt(Duration.seconds(change.lastStart))).index).toBe(133)
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.live(
+    "finds a one-picture flash at quarter speed with a shifted file clock",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=white:s=320x180:r=120:d=1,drawbox=x=40:y=40:w=60:h=30:color=black:t=fill:enable='eq(n,62)'",
+          "-output_ts_offset",
+          "2",
+          "-c:v",
+          "libx264",
+          "-bf",
+          "3",
+          "screen.mp4",
+        ])
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          film.replace("{ gain: 0 }", '{ gain: 0, rate: 0.25, to: "1 second" }'),
+        )
+        const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+        expect(through.answer).toMatchObject({
+          ok: true,
+          changes: [{ frame: 62, video: { start: 0.516666667, lastStart: 0.525, end: 0.533333333, frames: [62, 63] } }],
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
   )
 
   it.live("finds a change in footage the film plays at twice its rate", () =>

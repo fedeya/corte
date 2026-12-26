@@ -220,7 +220,7 @@ export class VideoUnreadableError extends Schema.TaggedError<VideoUnreadableErro
   { asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Cannot read the length of video "${this.asset}": ${this.path}`
+    return `Cannot read the duration or presentation times of video "${this.asset}": ${this.path}`
   }
 }
 

@@ -1,3 +1,4 @@
+import * as Presentation from "./assets/presentation.ts"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
@@ -20,10 +21,11 @@ import * as Assets from "./assets/assets.ts"
 
 /**
  * A clip of a video in the film, as `Footage.play` placed it or `Footage.loop` started it: the
- * video, by its name, where it starts in the film, the video's time at its start, `from`, and how
+ * video, by its name, where it starts in the film, the source interval from `from` up to but excluding `to`, and how
  * many of the video's seconds it plays a film second, `rate`; and where it's placed to end, `end`,
- * or, going round, where in the video it goes back to `from`, `to`. A Schema, for the props of the
- * view that draws it with `h.video.clip(clip, h.reads.time)`; a shot returns what `play` or `loop`
+ * or `loop: true` when it repeats. Test `"loop" in clip` to distinguish them. A Schema, for the props of the
+ * view that draws it with `h.video.clip(clip, h.reads.time)`. If a saved `end` contradicts the trim
+ * and rate, place the clip again with `Footage.play`. A shot returns what `play` or `loop`
  * returned, which is one.
  *
  * @category models
@@ -34,7 +36,8 @@ export type Clip = Clips.Clip
 /**
  * A clip playing in the film: where it's placed, as a `Clip`, and how to stop it and wait for
  * its end. As a `Sound.Playing`'s, `start` and `end` are where it was placed, values a shot returns
- * its view: `stop` doesn't move them. `ended` waits for where it ends, stopped or not.
+ * its view. `to` is the exclusive source out point, resolved even for a length or an implicit end.
+ * `stop` doesn't move these times. `ended` waits for where it ends, stopped or not.
  *
  * @category models
  */
@@ -120,7 +123,7 @@ export type PlayRange = {
   readonly rate?: number | undefined
 } & (
   | {
-      /** Where to stop in the source, by default its end. */
+      /** Exclusive source out point, by default the source end. */
       readonly to?: Moment.Span
       readonly length?: never
     }
@@ -137,6 +140,10 @@ export type PlayRange = {
  * `h.video.clip(clip, h.reads.time)`: the view does no trim or speed math of its own, so a
  * changed trim or an earlier shot moves the picture and the sound together. A shot as long as the
  * clip waits for its end, `Film.until(clip.end)`, or for `ended`, which a `stop` ends.
+ *
+ * For a recording, each film frame samples the original picture already on screen at its
+ * source time. At quarter speed, a 30 fps film can show every picture recorded at 120 fps.
+ * A picture between samples can go unseen. The returned `to` excludes a picture starting there.
  *
  * It plays until its end or until the Scope it was started in closes, as `Sound.loop` plays: a shot
  * cut before the clip ends cuts its sound there too. Its sound is the video's first; a video
@@ -249,7 +256,7 @@ export type LoopOptions = {
   Routing.Route
 
 /**
- * Starts a clip of a video that goes round, from `from` to `to` and back, its picture and its sound
+ * Repeats the source interval from `from` up to but excluding `to`, its picture and its sound
  * together, and goes on at once: a spinner, an idle pose, a background plate. As `Sound.loop`, it
  * plays until the Scope it was started in closes, so a shot that waits for a line loops its clip as
  * long as the line lasts, however long a new take is. It returns a `Clip`, which the shot's view
@@ -370,6 +377,7 @@ const loopVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     looping,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
   )
+  Presentation.of(decoded)?.plan(rate)
   return looping
 })
 
@@ -436,6 +444,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     recorder.sounds.push(record)
   }
   const made = yield* playing(video.name, start, end, range, record, playback)
+  Presentation.of(decoded)?.plan(rate)
   Playback.registerListenable(
     made,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
@@ -461,6 +470,7 @@ const playing = Effect.fnUntraced(function* (
     start,
     end,
     from: Duration.seconds(range.from),
+    to: Duration.seconds(range.to),
     rate: range.rate,
     stop,
     at: (time) =>

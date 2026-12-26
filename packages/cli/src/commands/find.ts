@@ -1,3 +1,4 @@
+import { indexAt } from "@corte/assets/internal/media"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
@@ -80,7 +81,7 @@ const look = Effect.fnUntraced(function* (
     media.kind === "image"
       ? { times: [0], steps: [{ changed: 0, box: undefined, brightness: 0 }], end: undefined }
       : yield* Monitor.spinning(`scanning ${media.file}`, Media.scan(media, region))
-  const changes = media.kind === "image" ? [] : Find.changesOf(scanned.steps, scanned.times, scan)
+  const changes = media.kind === "image" ? [] : Find.changesOf(scanned.steps, scanned.times, scan, scanned.end)
   if (options.text === undefined || reader === undefined) return { scanned, changes, text: undefined }
   // The text is read once a still run of frames, on its first: it can't appear without a change.
   const runs = media.kind === "image" ? [{ first: 0, last: 0 }] : Find.stillRuns(changes, scanned.times)
@@ -138,7 +139,7 @@ export const find = Command.make(
     ),
     changes: Flag.Boolean("changes").pipe(
       Flag.withDescription(
-        "When the region changes: each run of changed frames, how much, where, darker or lighter after",
+        "Find consecutive pictures that change in the region. Copy start and exclusive end into from and to. lastStart is when the last changed picture begins. If end is unknown, choose a cut. Omitting to can include trailing audio.",
       ),
       Flag.withDefault(false),
     ),
@@ -179,7 +180,7 @@ export const find = Command.make(
         const rate = media.kind === "image" ? undefined : Find.rateOf(found.scanned.times, media.headerRate)
         const warnings = Find.rateWarnings(rate)
         const facts = `${shownFile} · ${media.kind}, ${media.width}×${media.height}${
-          media.seconds === undefined ? "" : `, ${media.seconds.toFixed(3)} s`
+          media.seconds === undefined ? "" : `, ${Find.seconds(media.seconds)}`
         }${media.kind === "image" ? "" : `, ${found.scanned.times.length} frames`}${
           rate === undefined ? "" : ` at ${rate.frames} fps${rate.steady ? "" : ", unevenly"}`
         }`
@@ -295,7 +296,7 @@ export const find = Command.make(
       })
       const shown: Array<Find.Shown> = draws.map(({ frame, laid, shows }) => ({
         frame,
-        source: Find.shownAt(found.scanned.times, laid.picture?.time ?? 0, fps),
+        source: indexAt(found.scanned.times, laid.picture?.time ?? 0),
         time: laid.picture?.time ?? 0,
         placement: shows === undefined || laid.picture === undefined ? undefined : { ...laid.picture, shows },
         ...(laid.texture === undefined ? {} : { texture: laid.texture.name }),

@@ -873,9 +873,82 @@ export const timeline = Effect.gen(function* () {
 - `clip.stop` cuts the sound; the picture is drawn from where the clip was placed, so end the shot there with `yield* clip.ended`.
 - `corte check` warns of a clip with sound scheduled that no frame references (`footage_unseen`), and of a picture that plays on after its sound was stopped (`footage_silent`). Each `Footage.play` has its own placement, even when two clips play the same frames together. This checks the scene and the sound schedule before master effects.
 
+### Slow motion and held pictures
+
+Raster footage holds each original picture from its presentation time until the next one starts. A clip held past its end shows the picture just before `to`. In a 30 fps film, `yield* Footage.play(Demo, { rate: 0.25 })` shows all 120 pictures of a second recorded at 120 fps. Change the rate to 1 and it samples pictures 0, 4, 8 and so on. A brief flash can fall between samples even when its sound is heard. A loop starts again at `from` when it reaches `to`. A nest samples its own timeline and holds its last frame before the cut.
+
+Copy a time from `corte find`. The text gives source times in a form you can paste into a clip, with up to nine decimal places. At 60 fps, `from: "2.183333333 seconds"` starts on picture 131. Rounding to `"2.183 seconds"` starts one picture earlier. In JSON the same times are numbers in seconds. Convert them with `Duration.seconds` before passing them to the film.
+
+A text occurrence and a run of changes both include the first and last indices in `frames`. Copy `start` and `end` into `from` and `to` to include both pictures. The exclusive `end` is the next picture's presentation time or the end of the picture track. If neither is known, the result omits `end`. Check that `end` is present before copying it to `to`. If it is missing, choose an out point yourself. Still images have neither `start` nor `end`. Leaving out `to` plays to the end of the file, which can include more sound.
+
+For `--changes`, `start` is when the first changed picture begins and `lastStart` is when the last one begins. For a single change at 1.04 seconds lasting until 1.08, both starts are 1.04 and `end` is 1.08. **Migration** — use `lastStart` wherever you previously read the start of the last changed picture from `end`. With `--footage`, read these fields on `change.video`. The outer `frame` belongs to the film.
+
+For example, in the 120 fps dial from `benchmarks/footage`, the corner lights up on picture 62 and goes dark again on 63. Run `corte find benchmarks/footage/regular.mp4 --changes --region 30x30+0+0` after generating the recording. The two changes are consecutive. The full run ends at 0.533333333 seconds and includes the first dark picture. Use its `lastStart` of 0.525 seconds as the exclusive cut to isolate the flash for one frame at 30 fps.
+
+```ts
+import { Assets, Footage } from "corte-video"
+
+export const fullChange = (dial: Assets.VideoFile) =>
+  Footage.play(dial, { from: "0.516666667 seconds", to: "0.533333333 seconds", rate: 0.25 })
+
+export const flash = (dial: Assets.VideoFile) =>
+  Footage.play(dial, { from: "0.516666667 seconds", to: "0.525 seconds", rate: 0.25 })
+```
+
+### Reading the start of a picture in code
+
+Use the original presentation time to start an edit on a particular picture. It is measured from the file start, so a delayed picture stream keeps its offset from sound. A request before the first picture returns that picture early. Its `start` still tells you when it first appears in the file. Read the picture before preparing the film. Reading a picture with `frameAt` can require file I/O, which the timeline cannot wait for in film time. The example uses the same file for both steps and releases the decoder once it has the time.
+
+```ts
+import { Assets, Film, Footage, Scene, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+
+const Screen = Video.view({
+  name: "Screen",
+  props: Schema.Struct({ clip: Footage.Clip }),
+  reads: { time: Video.Time },
+  view: (h) => h.video.clip(h.props.clip, h.reads.time),
+})
+
+export const replay = (file: Assets.VideoFile) =>
+  Effect.gen(function* () {
+    const format = { width: 1280, height: 720, fps: 30 }
+    const { videos } = yield* Assets.load({ videos: [file] }, format)
+    const video = videos.get(Scene.AssetId.make(file.name))
+    if (video?.kind !== "raster") return yield* Effect.fail(new Error("Replay needs raster footage"))
+    const { start } = yield* video.frameAt("2 seconds")
+    return Film.make({
+      video: format,
+      timeline: () =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.play(file, { from: start, rate: 0.25 })
+            yield* Film.until(clip.end)
+            return { clip }
+          }),
+        ),
+    })
+  }).pipe(Effect.scoped)
+```
+
+WebM and Matroska often record presentation times in milliseconds. A 30 fps file can start at 0, 33, 67 and 100 ms. At 2/30 s or one nanosecond before 67 ms the second picture still shows. The third starts at 67 ms. Playing at the nominal rate can therefore repeat or skip pictures.
+
+When migrating from film-rate decoding, replace `index / fps` with `picture.start` for the picture's onset. The returned `VideoFrame.index` is an `Assets.PictureIndex` in file presentation order, starting at zero. Use a separate `Film.FrameIndex` for `prepared.sceneAt`. Rebuild saved indices for each file. Dividing an index by the film rate no longer gives its time. At variable rates even the file's average rate cannot tell you that. Use `video.seconds` for duration and `video.frames` for the number of pictures. Opening raster footage reads its timestamps, so a long recording can take longer to open.
+
+### Migrating saved clips
+
+The clip returned by `Footage.play` now includes `to`, a required Effect `Duration` in source time. The same applies to nests. For `{ from: "2 seconds", length: "1 second", rate: 2 }` the source interval is [2 s, 4 s). Without a trim the out point is the source end. Calls to `Footage.play` and `h.video.clip` stay the same.
+
+Regenerate stored `Footage.Clip` JSON and shot props from the original edits. When constructing a clip directly, supply the original exclusive `to` as a `Duration`. Film time rounds independently, so rebuilding it from `end` can select a different picture. Replace `"to" in clip` with `"loop" in clip` to detect a loop. Both kinds now have an out point.
+
+A saved placement with an `end` that contradicts its trim or speed fails at `end`. For example, changing `rate` from 5 to 1 on a five-second source interval also changes its film duration from one second to five. Place it again with `Footage.play` and save the returned clip. A loop has no placed end. Stopping playback leaves the original placement intact.
+
+When both source times round-trip through the film clock exactly, corte takes their difference on that clock before scaling by speed. Otherwise it keeps the difference at nanosecond precision. This keeps a single picture at 120 fps on one 30 fps film frame at quarter speed, while retaining distinct source times even when they map to one film clock tick. A length counted in frames still ends at the counted film boundary.
+
 ### Lottie animations
 
-A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound.
+A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound. A held clip of a Lottie stops on the last film-frame boundary before its out point, or on its in point if that comes later.
 
 ```ts
 import { Effect, Schema } from "effect"

@@ -1,3 +1,4 @@
+import * as Presentation from "./presentation.ts"
 import * as Span from "@corte/runtime/Span"
 import type * as Moment from "../moment.ts"
 import { ModelsId, Receiving, isResource, type Models, type Receiver } from "../space/resources.ts"
@@ -15,7 +16,6 @@ import * as Semaphore from "effect/Semaphore"
 import type * as HttpClient from "effect/http/HttpClient"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "@corte/runtime/Ffmpeg"
-import { FrameIndex } from "../time/frame-index.ts"
 import {
   type DecodedSound,
   NoFramesError,
@@ -291,14 +291,30 @@ export interface Options<Sources extends Pixels.Any = never> {
 }
 
 /**
- * A decoded frame of a video: its index at the film's frame rate and its decoded straight
+ * A zero-based picture number in a video's presentation order. A film frame can
+ * show several sources, each with its own numbering. Use `Film.FrameIndex` for
+ * the film itself and `VideoFrame.start` to trim a source at a picture.
+ *
+ * @category models
+ */
+export const PictureIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand("PictureIndex"))
+export type PictureIndex = typeof PictureIndex.Type
+
+/**
+ * A decoded frame of a video: its zero-based index in file presentation order and its decoded straight
  * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the film's
  * requested width, which may be smaller than `DecodedVideo.width` and `DecodedVideo.height`).
  *
  * @category models
  */
 export interface VideoFrame {
-  readonly index: FrameIndex
+  readonly index: PictureIndex
+  /**
+   * When this picture starts showing, measured from the start of the file, including
+   * any delay before its first picture. Reuse it in `frameAt` or as `Footage.play`'s
+   * `from` to start on this picture, even at a variable rate.
+   */
+  readonly start: Duration.Duration
   readonly width: number
   readonly height: number
   /** Straight RGBA pixels (`width * height * 4`). Shared with the decoder cache: treat as read-only. */
@@ -314,7 +330,7 @@ export interface VideoFrame {
 export type DecodedVideo = RasterVideo | VectorVideo
 
 /**
- * A declared video decoded at the film's frame rate, with straight RGBA pixels for drawing.
+ * A declared video decoded at its original presentation times, with straight RGBA pixels for drawing.
  *
  * @category models
  */
@@ -327,6 +343,7 @@ export interface RasterVideo {
   readonly width: number
   readonly height: number
   readonly seconds: number
+  /** Number of pictures in the first video stream, independent of film rate and audio duration. */
   readonly frames: number
   /** Whether the source video carries an alpha channel. */
   readonly alpha: boolean
@@ -336,8 +353,11 @@ export interface RasterVideo {
    */
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
-   * Decoded straight-RGBA pixels for the frame showing `at` into the video, at the film's
-   * frame rate. Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
+   * Decoded straight-RGBA pixels for the frame showing `at` into the video. Each picture holds from its
+   * presentation timestamp up to, but excluding, the next, even at a variable rate.
+   * Before a delayed first picture, this returns the first picture with its actual
+   * positive `start`. After the last starts, this keeps returning it through any audio tail.
+   * Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
    * bare number does not compile because Effect reads numbers as milliseconds. Values outside
    * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that
    * loaded the assets; do not mutate the returned `rgba` buffer.
@@ -528,20 +548,21 @@ const measureFaces = Effect.fnUntraced(function* (
 })
 
 /**
- * The frame rate a film draws its videos at, and its width, which they are decoded no wider
- * than. The rate is a number as a film's video writes it, `30` or `30000 / 1001`, decoded as
- * `Moment.FrameRate` decodes it.
+ * The film format used to plan video decoding. Raster pictures keep their original timestamps.
  *
  * @category models
  */
 export interface VideoFormat {
+  /** Film frames per second, such as 30 or 30000 / 1001. Used to predict which pictures to read ahead. */
   readonly fps: number
+  /** Maximum width of a decoded picture in pixels. */
   readonly width: number
 }
 
 /**
- * Reads the fonts and images, probes the videos and decodes the sounds, for a film drawn at
- * `format`.
+ * Reads the fonts and images, indexes video presentation times and decodes sounds for a film
+ * drawn at `format`. Raster pictures are read on demand. Changing the film rate changes read-ahead
+ * predictions and leaves the source frame count and indices intact.
  *
  * @category loading
  */
@@ -646,13 +667,13 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     }
     const fps = Rate.snap(format.fps)
     if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(format.fps) }))
-    const { frame, sound, ...info } = yield* (yield* videoReader)
-      .readVideo(handle, id, file, { fps, ratio: Rate.ratio(fps), width: format.width })
+    const { frame, sound, indexAt, plan, ...info } = yield* (yield* videoReader)
+      .readVideo(handle, id, file, { fps, width: format.width })
       .pipe(
         Effect.mapError(assetError),
         Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
       )
-    videos.set(id, {
+    const raster: RasterVideo = {
       kind: "raster",
       ...info,
       sound: sound?.pipe(Effect.mapError(assetError)),
@@ -660,12 +681,17 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         Effect.suspend(() => {
           const duration = Span.durationOf(at, "frameAt")
           const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : info.seconds
-          return frame(Math.floor(time * fps + 1e-6)).pipe(
-            Effect.map(({ index, ...pixels }) => ({ index: FrameIndex.make(index), ...pixels })),
+          return frame(time).pipe(
+            Effect.map(({ index, start, ...pixels }) => ({
+              index: PictureIndex.make(index),
+              start: Duration.seconds(start),
+              ...pixels,
+            })),
             Effect.mapError(assetError),
           )
         }),
-    })
+    }
+    videos.set(id, Object.assign(raster, { [Presentation.Key]: { indexAt, plan } }))
   })
   for (const handle of options.images ?? []) yield* readImage(handle)
   for (const handle of options.videos ?? []) yield* readVideo(handle)

@@ -1,5 +1,6 @@
+import type * as Assets from "../assets/assets.ts"
+import * as Presentation from "../assets/presentation.ts"
 import * as Cause from "effect/Cause"
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Inspectable from "effect/Inspectable"
@@ -517,7 +518,7 @@ interface Watched {
   readonly start: number
   readonly end: number
   /** Its mapping, carried on past its end, as a picture drawn from where it was placed shows it. */
-  readonly placed: Clips.Clip
+  readonly placed: Clips.Mapping
   /** How loud it plays at a moment, in flicks, as the mix plays it: its gain, and the fades of its role and of the master. */
   readonly loudness: ((flicks: number) => number) | undefined
   /** Frames covered by the scheduled sound. */
@@ -547,13 +548,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   const { assets } = prepared
   const fps = prepared.video.fps
   const shotAt = shotsOf(prepared)
-  // A Lottie has a frame for each of the film's in its length, its keyframes worked out on each.
-  const decoded = new Map<string, number>(
-    [...assets.videos.values()].map((video) => [
-      video.id,
-      video.kind === "raster" ? video.frames : Math.ceil(video.seconds * fps - 1e-6),
-    ]),
-  )
+  const decoded: ReadonlyMap<string, Assets.DecodedVideo> = assets.videos
   const inputs = FilmSound.inputs(prepared.layout)
   const direct = new Map(
     inputs.flatMap((input) =>
@@ -583,13 +578,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
                 rate: placed.rate ?? 1,
                 loop: true,
               }
-            : {
-                video: placed.sound,
-                start: placed.start,
-                end: Moment.add(placed.start, Duration.days(1)),
-                from: placed.from,
-                rate: placed.rate ?? 1,
-              },
+            : { start: placed.start, from: placed.from, rate: placed.rate ?? 1 },
         loudness: input === undefined ? undefined : FilmSound.gainThrough(input),
         on: [],
         drawn: 0,
@@ -628,8 +617,12 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
   }
   // Where the video has more to show: before its last frame, which a time past it holds, as the
   // decoder does.
-  const moves = (video: string, time: number) =>
-    Math.floor(time * fps + 1e-6) < (decoded.get(video) ?? Number.POSITIVE_INFINITY) - 1
+  const moves = (video: string, time: number) => {
+    const source = decoded.get(video)
+    if (source === undefined) return true
+    const frame = Presentation.of(source)?.indexAt(time) ?? Math.floor(time * fps + 1e-6)
+    return frame < (source.kind === "raster" ? source.frames : Math.ceil(source.seconds * fps - 1e-6)) - 1
+  }
   const frame = (frame: number, drawnNow: ReadonlyArray<VideoReference>) => {
     for (const through of scheduledThrough) {
       const nest = nests.get(through.placement)
@@ -647,7 +640,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
     }
     const now = { at: Moment.fromFrameUnsafe(frame, fps), fps }
     for (const clip of seen) {
-      const placed = Clips.timeAt(clip.placed, now)
+      const placed = Clips.sourceTime(clip.placed, now)
       const matches = drawnNow.filter(({ asset, playback, time }) => {
         if (asset !== clip.video) return false
         if (playback !== undefined) return playback._tag === "Sound" && playback.index === clip.playback.index
@@ -659,11 +652,17 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
               other !== clip &&
               other.video === asset &&
               playsOn(other, frame) &&
-              Math.abs(Clips.timeAt(other.placed, now) - time) < 1e-6,
+              Math.abs(Clips.sourceTime(other.placed, now) - time) < 1e-6,
           )
         )
       })
-      const asPlaced = moves(clip.video, placed) && matches.some(({ time }) => Math.abs(time - placed) < 1e-6)
+      // A held picture can be only one nanosecond before the untrimmed
+      // time. The tolerance for a manually timed source would count it as playing.
+      const asPlaced =
+        moves(clip.video, placed) &&
+        matches.some(({ time, playback }) =>
+          playback === undefined ? Math.abs(time - placed) < 1e-6 : Math.round(time * 1e9) === Math.round(placed * 1e9),
+        )
       if (asPlaced) clip.placedOn.add(frame)
       if (playsOn(clip, frame)) {
         clip.on.push(frame)
@@ -676,7 +675,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           (other) =>
             other.video === clip.video &&
             playsOn(other, frame) &&
-            Math.abs(Clips.timeAt(other.placed, now) - placed) < 1e-6,
+            Math.abs(Clips.sourceTime(other.placed, now) - placed) < 1e-6,
         )
       ) {
         clip.past.push(frame)

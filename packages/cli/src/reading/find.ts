@@ -1,3 +1,4 @@
+import { presentationNanos } from "@corte/assets/internal/media"
 import * as Schema from "effect/Schema"
 import { pictureFit } from "@corte/core/internal/picture-fit"
 
@@ -16,6 +17,7 @@ export const Box = Schema.Struct({
 export type Box = typeof Box.Type
 
 const tenth = (value: number) => Math.round(value * 10) / 10
+const sourceSeconds = (time: number) => presentationNanos(time) / 1e9
 const thousandth = (value: number) => Math.round(value * 1000) / 1000
 
 /** A box at a tenth of a pixel. */
@@ -74,9 +76,11 @@ export const step = (previous: Uint8Array, next: Uint8Array, width: number): Ste
 export const Change = Schema.Struct({
   /** The video's time of its first changed frame, in seconds. */
   start: Schema.Finite,
-  /** The video's time of its last changed frame. */
-  end: Schema.Finite,
-  /** Its first and last frames, counted from 0 in the order the file has them. */
+  /** When its last changed picture starts, in source seconds. Previously called end. */
+  lastStart: Schema.Finite,
+  /** Exclusive source out point after the last changed picture. Absent if unknown. */
+  end: Schema.optionalKey(Schema.Finite),
+  /** Inclusive first and last indices, counted from 0 in file presentation order. */
   frames: Schema.Tuple([Schema.Int, Schema.Int]),
   /** The most of the region one of its frames changed, from 0 to 1. */
   share: Schema.Finite,
@@ -117,14 +121,23 @@ const union = (one: Box, other: Box): Box => ({
 export const areasOf = (steps: ReadonlyArray<Step>, scan: Scan): ReadonlyArray<Box | undefined> =>
   steps.map((step) => (step.box === undefined ? undefined : unscaled(step.box, scan)))
 
+// A change and a text occurrence cover all their frames, including the last.
+// At the end of the track there may be no known out point to copy.
+const outPoint = (times: ReadonlyArray<number>, last: number, end: number | undefined) => {
+  const after = times[last + 1] ?? end
+  return after === undefined ? {} : { end: sourceSeconds(after) }
+}
+
 /**
  * The runs of frames in which the region changed: `steps[i]` is how frame `i` differs from frame
- * `i - 1` (the first frame's is nothing changed), `times[i]` its time.
+ * `i - 1` (the first frame's is nothing changed), `times[i]` its time. The optional
+ * track end closes a run that includes the file's last picture.
  */
 export const changesOf = (
   steps: ReadonlyArray<Step>,
   times: ReadonlyArray<number>,
   scan: Scan,
+  end?: number,
 ): ReadonlyArray<Change> => {
   const total = scan.width * scan.height
   const changes: Array<Change> = []
@@ -132,8 +145,9 @@ export const changesOf = (
   const close = () => {
     if (open === undefined) return
     changes.push({
-      start: thousandth(times[open.first] ?? 0),
-      end: thousandth(times[open.last] ?? 0),
+      start: sourceSeconds(times[open.first] ?? 0),
+      lastStart: sourceSeconds(times[open.last] ?? 0),
+      ...outPoint(times, open.last, end),
       frames: [open.first, open.last],
       share: Math.round(open.share * 10_000) / 10_000,
       box: unscaled(open.box, scan),
@@ -227,9 +241,9 @@ export const matches = (line: Line, wanted: string): ReadonlyArray<Box> =>
 export const Occurrence = Schema.Struct({
   /** What the reader read on the line it's on. */
   line: Schema.String,
-  /** The video's time it shows from, in seconds; an image has no time. */
+  /** The first source time in seconds. Still images have neither start nor end. */
   start: Schema.optional(Schema.Finite),
-  /** The video's time it stops showing at, the time of the frame after its last; its end, at the last frame. */
+  /** Exclusive time of the next picture or the end of the picture track. Omitted if unknown or on a still image. */
   end: Schema.optional(Schema.Finite),
   /** Its first and last frames, counted from 0 in the order the file has them. */
   frames: Schema.Tuple([Schema.Int, Schema.Int]),
@@ -273,14 +287,13 @@ export const occurrencesOf = (
   const done: Array<Occurrence> = []
   let open: Array<{ line: string; first: number; last: number; box: Box; confidence: number }> = []
   const finish = (entry: (typeof open)[number]) => {
-    const after = times?.[entry.last + 1] ?? end
     done.push({
       line: entry.line,
-      ...(times === undefined ? {} : { start: thousandth(times[entry.first] ?? 0) }),
-      ...(times === undefined || after === undefined ? {} : { end: thousandth(after) }),
+      ...(times === undefined ? {} : { start: sourceSeconds(times[entry.first] ?? 0) }),
+      ...(times === undefined ? {} : outPoint(times, entry.last, end)),
       frames: [entry.first, entry.last],
       box: rounded(entry.box),
-      confidence: Math.round(entry.confidence * 1000) / 1000,
+      confidence: thousandth(entry.confidence),
     })
   }
   for (const read of reads) {
@@ -376,28 +389,6 @@ export const within = (box: Box, { width, height }: { readonly width: number; re
     bottom: Math.min(box.bottom, height),
   }
   return cut.right > cut.left && cut.bottom > cut.top ? cut : undefined
-}
-
-/**
- * The frame of the video a film at `fps` shows at the video's time `time`, as its decoder picks
- * it: the time falls to the film's frame at or before it, and FFmpeg's `fps` filter gives that
- * frame the last of the video's whose own time, rounded to the nearest of the film's frames, isn't
- * past it. So a frame of the video may show a little before its time, never a whole frame. `times`
- * in order. A time halfway between two film frames goes to the later, as FFmpeg rounds it, though
- * the times, in floating point, fall a hair short of the half.
- */
-export const shownAt = (times: ReadonlyArray<number>, time: number, fps: number): number => {
-  const slot = Math.floor(time * fps + 1e-6)
-  const slotOf = (index: number) => Math.floor((times[index] ?? 0) * fps + 0.5 + 1e-6)
-  let low = 0
-  let high = times.length - 1
-  if (high < 0 || slotOf(0) > slot) return 0
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2)
-    if (slotOf(middle) <= slot) low = middle
-    else high = middle - 1
-  }
-  return low
 }
 
 /** A film frame that shows the footage: where it draws it, and the video's frame it shows. */
@@ -631,17 +622,20 @@ export const rateWarnings = (rate: Rate | undefined): ReadonlyArray<string> => {
   return warnings
 }
 
-const seconds = (time: number | undefined) => (time === undefined ? "" : `${time.toFixed(3)} s`)
+// Use the full Duration unit, keep exact millisecond times short, and
+// avoid scientific notation for a span as small as one nanosecond.
+export const seconds = (time: number | undefined) =>
+  time === undefined ? "" : `${time.toFixed(9).replace(/0{1,6}$/, "")} seconds`
 const boxText = ({ left, top, right, bottom }: Box) => `[${left}, ${top}, ${right}, ${bottom}]`
 
 /** A change, said: when, how much, where, and whether the region darkened or lightened. */
 export const describeChange = (change: Change, where = boxText(change.box)) => {
   const { before, after } = change.brightness
   const shift = after - before > 0.05 ? ", lighter after" : before - after > 0.05 ? ", darker after" : ""
-  const when =
-    change.frames[0] === change.frames[1]
-      ? `at ${seconds(change.start)} (frame ${change.frames[0]})`
-      : `from ${seconds(change.start)} to ${seconds(change.end)} (frames ${change.frames[0]}–${change.frames[1]})`
+  const [first, last] = change.frames
+  const frames = first === last ? `frame ${first}` : `frames ${first}–${last}`
+  const until = change.end === undefined ? "" : ` to ${seconds(change.end)} exclusive`
+  const when = `from ${seconds(change.start)}${until} (${frames}, lastStart ${seconds(change.lastStart)})`
   return `changes ${when}: ${(change.share * 100).toFixed(2)}% of the region, in ${where}${shift}`
 }
 

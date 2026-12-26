@@ -18,13 +18,24 @@ import {
 // Read the container and its streams together. Decode only the first picture and sound,
 // the streams selected by -map 0:v:0 and -map 0:a:0 when the file is played.
 const Header = Schema.Struct({
-  format: Schema.Struct({ format_name: Schema.String, duration: Schema.optionalKey(Schema.String) }),
+  format: Schema.Struct({
+    format_name: Schema.String,
+    start_time: Schema.optionalKey(Schema.String),
+    duration: Schema.optionalKey(Schema.String),
+  }),
   streams: Schema.Array(Schema.Unknown),
 })
 const isPicture = Schema.is(Schema.Struct({ codec_type: Schema.Literal("video") }))
 const isSound = Schema.is(Schema.Struct({ codec_type: Schema.Literal("audio") }))
 
+const Timing = Schema.Struct({
+  time_base: Schema.optionalKey(Schema.String),
+  start_pts: Schema.optionalKey(Schema.Int),
+  duration_ts: Schema.optionalKey(Schema.Int),
+})
+type StreamTime = typeof Timing.Type
 const Video = Schema.Struct({
+  ...Timing.fields,
   width: Schema.Int.check(Schema.isGreaterThan(0)),
   height: Schema.Int.check(Schema.isGreaterThan(0)),
   pix_fmt: Schema.optionalKey(Schema.String),
@@ -39,13 +50,39 @@ const Video = Schema.Struct({
     ),
   ),
 })
-const Audio = Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })
+const Audio = Schema.Struct({ ...Timing.fields, sample_rate: Schema.FiniteFromString, channels: Schema.Int })
 export type Audio = typeof Audio.Type
 
 /** ffprobe can leave a timestamp out or give it as N/A. */
 export const startOf = (text: string | undefined) => {
   const value = Number(text)
   return Number.isFinite(value) ? value : 0
+}
+
+// Write one record per picture, including those without any input tags. Unlike
+// showinfo this is a filter output with integer timestamps, independent of logs.
+export const reportPts = String.raw`metadata=mode=add:key=corte:value=1,metadata=mode=print:key=corte:file='pipe\:2':direct=1`
+export const reportedPts = (line: string) => {
+  const tick = /^frame:\s*\d+\s+pts:\s*(-?\d+)\b/.exec(line)?.[1]
+  return tick === undefined ? undefined : Number(tick)
+}
+
+// Shared with the source times printed by corte find. A timestamp copied
+// into a Duration must land on the same side of the presentation boundary.
+export const presentationNanos = (seconds: number) => Math.round(seconds * 1e9)
+
+/** Last picture already presented at a source time. Compare both sides at
+ * Duration precision, without rounding to a container tick or a film frame. */
+export const indexAt = (times: ReadonlyArray<number>, seconds: number) => {
+  const ns = presentationNanos(seconds)
+  let lo = 0,
+    hi = times.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (presentationNanos(times[mid] ?? Infinity) <= ns) lo = mid + 1
+    else hi = mid
+  }
+  return Math.max(0, lo - 1)
 }
 
 export const ratio = (text: string | undefined) => {
@@ -102,8 +139,8 @@ const picture = (stream: typeof Video.Type, format: string) => {
 }
 
 const entries = [
-  "format=format_name,duration",
-  "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
+  "format=format_name,duration,start_time",
+  "stream=codec_type,codec_name,width,height,pix_fmt,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
   "stream_tags=alpha_mode",
   "stream_side_data=rotation,displaymatrix",
 ].join(":")
@@ -111,16 +148,64 @@ const decodeHeader = Schema.decodeEffect(Schema.fromJsonString(Header))
 const decodeVideo = Schema.decodeUnknownEffect(Video)
 const decodeAudio = Schema.decodeUnknownEffect(Audio)
 
+const starts = (stream: StreamTime | undefined) => {
+  const unit = ratio(stream?.time_base)
+  return stream?.start_pts === undefined || unit === undefined ? undefined : stream.start_pts * unit
+}
+
+// ffprobe prints the file origin in microseconds. Recover the actual stream
+// origin if it rounds to that value. A delayed track retains its own offset.
+const originOf = (start: string | undefined, video: StreamTime | undefined, audio: StreamTime | undefined) => {
+  const earliest = Math.min(starts(video) ?? Infinity, starts(audio) ?? Infinity)
+  const origin = startOf(start)
+  return Number.isFinite(earliest) && (start === undefined || Math.round(earliest * 1e6) === Math.round(origin * 1e6))
+    ? earliest
+    : origin
+}
+
+export interface StreamClock {
+  readonly time: (pts: number) => number
+  readonly unit: number
+  readonly end: number | undefined
+}
+
+const clockOf = (stream: StreamTime | undefined, origin: number): StreamClock | undefined => {
+  const unit = ratio(stream?.time_base)
+  if (unit === undefined || stream === undefined) return undefined
+  const first = stream.start_pts ?? 0
+  const delay = first * unit - origin
+  // Subtract ticks before converting to seconds. In particular 127500 on
+  // a 90 kHz transport clock is not the rounded value 1.416667 seconds.
+  const time = (pts: number) => (pts - first) * unit + delay
+  const end =
+    stream.duration_ts === undefined || stream.start_pts === undefined || stream.duration_ts <= 0
+      ? undefined
+      : time(first + stream.duration_ts)
+  return { unit, time, end }
+}
+
 export const probe = Effect.fn("Media.header")(function* (file: string, select?: "a:0" | "v:0") {
   const options = select === undefined ? [] : ["-select_streams", select]
   const { format, streams } = yield* decodeHeader(yield* read(file, entries, options))
   const video = streams.find(isPicture)
   const audio = streams.find(isSound)
-  const duration = Number(format.duration)
+  const image = video === undefined ? undefined : yield* decodeVideo(video)
+  const sound = audio === undefined ? undefined : yield* decodeAudio(audio)
+  const origin = originOf(format.start_time, image, sound)
+  const clock = clockOf(image, origin)
+  const audioEnd = clockOf(sound, origin)?.end
+  // A muxer can round format.duration to its movie timescale. Prefer stream
+  // ends, using the container only for a track with no exact duration.
+  const fallback = Number(format.duration)
+  const unknownEnd =
+    (image !== undefined && clock?.end === undefined) || (sound !== undefined && audioEnd === undefined)
+  const duration = Math.max(clock?.end ?? 0, audioEnd ?? 0, unknownEnd && Number.isFinite(fallback) ? fallback : 0)
   return {
-    picture: video === undefined ? undefined : picture(yield* decodeVideo(video), format.format_name),
-    audio: audio === undefined ? undefined : yield* decodeAudio(audio),
-    seconds: Number.isFinite(duration) ? duration : undefined,
+    container: format.format_name,
+    clock,
+    picture: image === undefined ? undefined : picture(image, format.format_name),
+    audio: sound,
+    seconds: duration > 0 ? duration : undefined,
   }
 })
 

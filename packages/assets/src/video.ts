@@ -1,3 +1,5 @@
+import * as Queue from "effect/Queue"
+import { presentation, selection } from "./presentation.ts"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Pull from "effect/Pull"
@@ -8,11 +10,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError, spawn } from "@corte/runtime/Ffmpeg"
 import { type AssetId, location } from "./files.ts"
 import { NoFramesError, VideoDecodeError, type VideoFile, VideoUnreadableError } from "./media-files.ts"
-import { decodeSamples, probe } from "./media.ts"
+import { decodeSamples, probe, reportedPts, reportPts } from "./media.ts"
 
 const ffmpegUnavailable = (cause: unknown) => new FfmpegUnavailableError({ tool: "ffmpeg", cause })
 
-// Nearby requests share an FFmpeg cursor. A seek starts on a reproducible two-second boundary.
+// Nearby requests share an FFmpeg cursor. Limit how much a jump can read through the pipe.
 const windowSeconds = 2
 // What each decoder keeps of the frames it decoded last, for requests that arrive out of order.
 const videoCacheBytes = 32 * 1024 * 1024
@@ -21,16 +23,19 @@ const videoCacheBytes = 32 * 1024 * 1024
 const decoders = 8
 
 interface Decoder {
-  readonly read: () => Effect.Effect<Uint8Array | undefined, FfmpegUnavailableError | VideoDecodeError>
+  readonly read: (
+    index: number,
+  ) => Effect.Effect<Uint8Array, FfmpegUnavailableError | VideoDecodeError | VideoUnreadableError>
   readonly owner: Scope.Closeable
 }
 
 interface Cursor {
   readonly lock: Semaphore.Semaphore
   decoder: Decoder | undefined
-  /** The frame it decodes next, or where it starts when it's restarted. */
+  indices: ReadonlyArray<number>
+  /** Position in indices, including while the process starts. */
   next: number
-  restart: boolean
+  promised: number
   used: number
   /** Requests that chose it and haven't finished. */
   users: number
@@ -41,54 +46,80 @@ export const readVideo = Effect.fnUntraced(function* (
   handle: VideoFile,
   id: AssetId,
   file: string,
-  { fps, ratio, width: maxWidth }: { readonly fps: number; readonly ratio: string; readonly width: number },
+  { fps, width: maxWidth }: { readonly fps: number; readonly width: number },
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const unreadable = (cause: unknown) => new VideoUnreadableError({ asset: id, path: file, cause })
-  const { picture, seconds, audio } = yield* probe(file).pipe(
+  const { picture, seconds, audio, container, clock } = yield* probe(file).pipe(
     Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? error : unreadable(error))),
   )
   if (picture === undefined) return yield* new NoFramesError({ asset: id, path: file })
   if (seconds === undefined) return yield* unreadable("The file has no duration")
-  const frames = Math.max(1, Math.round(seconds * fps))
+  if (clock === undefined) return yield* unreadable("The file has no video time base")
+  const samples = container.split(",").includes("mp4") && (picture.codec === "h264" || picture.codec === "hevc")
+  const {
+    ticks,
+    start: secondsOf,
+    indexAt,
+  } = yield* presentation(file, samples, clock).pipe(
+    Effect.mapError((error) => (error instanceof FfmpegUnavailableError ? error : unreadable(error))),
+  )
+  const frames = ticks.length
+  if (frames === 0) return yield* new NoFramesError({ asset: id, path: file })
   const { libvpx, alpha, shown: display } = picture
   const width = Math.max(1, Math.min(display.width, maxWidth))
   const height = Math.max(1, Math.round((display.height * width) / display.width))
   const stride = width * height * 4
   const keep = Math.max(1, Math.min(120, Math.floor(videoCacheBytes / stride)))
-  const window = Math.max(1, Math.round(windowSeconds * fps))
+
   const scope = yield* Effect.scope
-  const start = Effect.fnUntraced(function* (first: number, owner: Scope.Closeable) {
+  const start = Effect.fnUntraced(function* (indices: ReadonlyArray<number>, owner: Scope.Closeable) {
     const handle = yield* spawn(
       [
         "-v",
-        "error",
+        "quiet",
+        "-nostats",
+        "-copyts",
         ...(libvpx === undefined ? [] : ["-c:v", libvpx]),
         "-noaccurate_seek",
         "-ss",
-        (first / fps).toFixed(6),
+        Math.max(0, secondsOf(indices[0] ?? 0)).toFixed(6),
         "-i",
         file,
         "-map",
         "0:v:0",
         "-vf",
-        `fps=${ratio}:start_time=0,scale=${width}:${height}`,
+        `select='${selection(indices, ticks)}',${reportPts},scale=${width}:${height}`,
+        "-fps_mode",
+        "passthrough",
+        "-frames:v",
+        String(indices.length),
         "-pix_fmt",
         "rgba",
         "-f",
         "rawvideo",
         "pipe:1",
       ],
-      // The public error reports the exit status. Never leave a full stderr pipe blocking the next frame.
-      { killSignal: "SIGKILL", stderr: "ignore" },
+      { killSignal: "SIGKILL" },
     ).pipe(Scope.provide(owner), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
     const pull = yield* Stream.toPull(handle.stdout).pipe(Scope.provide(owner))
+    // Reserve pipe 2 for frame metadata. The filter prints the timestamp and
+    // our marker even on pictures without tags. Direct writes avoid buffering
+    // the first timestamp behind a full pixel pipe. No log prefixes to parse.
+    const reported = yield* handle.stderr.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line !== "corte=1" && line !== ""),
+      Stream.map(reportedPts),
+      Stream.toQueue({ capacity: indices.length + 1 }),
+      Scope.provide(owner),
+    )
     // Stop a decoder blocked on a full output pipe before releasing its stream reader.
     yield* Scope.addFinalizer(owner, handle.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore))
     let chunks: ReadonlyArray<Uint8Array> = []
     let chunk = 0,
       offset = 0
-    const read = Effect.fnUntraced(function* () {
+    const read = Effect.fnUntraced(function* (index: number) {
       const rgba = new Uint8Array(stride)
       let filled = 0
       while (filled < stride) {
@@ -102,7 +133,7 @@ export const readVideo = Effect.fnUntraced(function* (
             if (code !== 0 || filled !== 0) {
               return yield* new VideoDecodeError({ asset: id, path: file, exitCode: code })
             }
-            return undefined
+            return yield* unreadable(`Missing picture at timestamp ${ticks[index]}`)
           }
           chunks = next
           chunk = 0
@@ -119,6 +150,13 @@ export const readVideo = Effect.fnUntraced(function* (
           offset = 0
         }
       }
+      const pts = yield* Queue.take(reported).pipe(
+        Pull.catchDone(() => Effect.undefined),
+        Effect.mapError(ffmpegUnavailable),
+      )
+      if (pts !== ticks[index]) {
+        return yield* unreadable(`Expected picture at timestamp ${ticks[index]}, received ${pts}`)
+      }
       return rgba
     })
     const decoder: Decoder = { read, owner }
@@ -131,7 +169,8 @@ export const readVideo = Effect.fnUntraced(function* (
     lock: Semaphore.makeUnsafe(1),
     decoder: undefined,
     next: 0,
-    restart: false,
+    indices: [],
+    promised: 0,
     used: 0,
     users: 0,
     recent: new Map(),
@@ -141,6 +180,7 @@ export const readVideo = Effect.fnUntraced(function* (
     Effect.suspend(() => {
       const old = cursor.decoder
       cursor.decoder = undefined
+      cursor.indices = []
       return old === undefined ? Effect.void : Scope.close(old.owner, Exit.void)
     })
   const saved = (index: number) => {
@@ -150,77 +190,109 @@ export const readVideo = Effect.fnUntraced(function* (
     }
     return undefined
   }
-  const reaches = (cursor: Cursor, index: number) => cursor.next <= index && index - cursor.next < window
-  // The decoder nearest behind the frame, or else the one unused longest, set to start on the
-  // frame's window: whoever asks near it meanwhile waits for it rather than start another.
-  const choose = (index: number) => {
+  // Placement rates are hints for the next requests, independent of the sound
+  // track. Each seek starts with the actual source time (including loop phase).
+  // Even a completely wrong prediction can only cost a new window.
+  let fastest = 0
+  const plan = (rate: number) => {
+    fastest = Math.max(fastest, rate)
+  }
+  const window = (time: number, index: number) => {
+    const indices = [index]
+    // A manual time on no declared run normally advances one film frame.
+    // If another run skips this picture, cover the intervening pictures too.
+    const missed = cursors.some((c) => {
+      const next = c.indices[c.next]
+      const first = c.indices[0]
+      return first !== undefined && first < index && next !== undefined && next > index
+    })
+    const step = (fastest || 1) / fps
+    // Bound both the filter expression and the time an isolated seek can cover.
+    for (let i = 1; i < 256; i++) {
+      const next = missed ? index + i : indexAt(time + i * step)
+      if (next >= frames || secondsOf(next) - secondsOf(index) > 12) break
+      if (next !== indices.at(-1)) indices.push(next)
+      if (next === frames - 1) break
+    }
+    return indices
+  }
+  const distance = (cursor: Cursor, index: number) => {
+    const from = Math.max(cursor.next, cursor.promised)
+    const first = cursor.indices[from]
+    if (first === undefined || index < first || secondsOf(index) - secondsOf(first) >= windowSeconds) return Infinity
+    const place = cursor.indices.indexOf(index, from)
+    return place < 0 || place - from > 32 ? Infinity : place - from
+  }
+  const choose = (index: number, time: number) => {
     let chosen: Cursor | undefined
+    let best = Infinity
     for (const cursor of cursors) {
-      if (reaches(cursor, index) && (chosen === undefined || cursor.next > chosen.next)) chosen = cursor
+      const gap = distance(cursor, index)
+      if (gap < best) {
+        chosen = cursor
+        best = gap
+      }
     }
     if (chosen === undefined) {
-      // When every decoder is in use, wait for the one unused longest.
       const idle = cursors.filter((cursor) => cursor.users === 0)
       chosen = (idle.length > 0 ? idle : cursors).reduce((oldest, cursor) =>
         cursor.used < oldest.used ? cursor : oldest,
       )
       if (chosen.users === 0) {
-        chosen.next = Math.floor(index / window) * window
-        chosen.restart = true
+        chosen.indices = window(time, index)
+        chosen.next = 0
+        chosen.promised = 0
       }
-    }
+    } else chosen.promised = chosen.indices.indexOf(index, chosen.next)
     chosen.used = ++tick
     chosen.users++
     return chosen
   }
-  // Decodes up to `index` with `cursor`, or says the file ends before it.
-  const advance = (cursor: Cursor, index: number) =>
-    Effect.gen(function* () {
-      const kept = saved(index)
-      if (kept !== undefined) return { index, rgba: kept }
-      let decoder = cursor.decoder
-      if (cursor.restart || decoder === undefined || !reaches(cursor, index)) {
-        yield* stop(cursor)
-        cursor.recent.clear()
-        cursor.restart = false
-        const first = Math.floor(index / window) * window
-        const owner = yield* Scope.fork(scope)
-        decoder = yield* start(first, owner).pipe(Effect.onError(() => Scope.close(owner, Exit.void)))
-        cursor.decoder = decoder
-        cursor.next = first
+  const advance = Effect.fnUntraced(function* (cursor: Cursor, index: number, time: number) {
+    const kept = saved(index)
+    if (kept !== undefined) return kept
+    let decoder = cursor.decoder
+    if (cursor.next === 0 || decoder === undefined || !cursor.indices.includes(index, cursor.next)) {
+      const indices = cursor.next === 0 && cursor.indices[0] === index ? cursor.indices : window(time, index)
+      yield* stop(cursor)
+      cursor.indices = indices
+      cursor.next = 0
+      cursor.recent.clear()
+      const owner = yield* Scope.fork(scope)
+      decoder = yield* start(indices, owner).pipe(Effect.onError(() => Scope.close(owner, Exit.void)))
+      cursor.decoder = decoder
+    }
+    for (;;) {
+      const n = cursor.indices[cursor.next]
+      if (n === undefined) return yield* unreadable("Missing frame in decode window")
+      const rgba = yield* decoder.read(n)
+      cursor.next++
+      cursor.recent.set(n, rgba)
+      if (cursor.recent.size > keep) {
+        const oldest = cursor.recent.keys().next().value
+        if (oldest !== undefined) cursor.recent.delete(oldest)
       }
-      // Positioned at or before the frame: it reaches it, or the end of the file.
-      for (;;) {
-        const rgba = yield* decoder.read()
-        if (rgba === undefined) {
-          yield* stop(cursor)
-          return { index: cursor.next - 1, rgba: undefined }
-        }
-        const n = cursor.next++
-        cursor.recent.set(n, rgba)
-        if (cursor.recent.size > keep) {
-          const oldest = cursor.recent.keys().next().value
-          if (oldest !== undefined) cursor.recent.delete(oldest)
-        }
-        if (n === index) return { index, rgba }
-      }
-    }).pipe(Effect.onError(() => stop(cursor)))
-  const frame = (requested: number) =>
-    Effect.gen(function* () {
-      let index = Math.min(frames - 1, Math.max(0, requested))
-      while (index >= 0) {
-        const kept = saved(index)
-        if (kept !== undefined) return { index, width, height, rgba: kept }
-        const cursor = choose(index)
-        const read = yield* cursor.lock
-          .withPermits(1)(advance(cursor, index))
-          .pipe(Effect.ensuring(Effect.sync(() => cursor.users--)))
-        if (read.rgba !== undefined) return { index: read.index, width, height, rgba: read.rgba }
-        // Past the end of the file: the last frame it has.
-        index = Math.min(index - 1, read.index)
-      }
-      return yield* new NoFramesError({ asset: id, path: file })
-    })
+      if (n === index) return rgba
+    }
+  })
+  const frame = Effect.fnUntraced(function* (time: number) {
+    const index = indexAt(time)
+    const start = secondsOf(index)
+    const kept = saved(index)
+    if (kept !== undefined) return { index, start, width, height, rgba: kept }
+    const cursor = choose(index, time)
+    const rgba = yield* cursor.lock
+      .withPermits(1)(advance(cursor, index, time).pipe(Effect.onError(() => stop(cursor))))
+      .pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            cursor.users--
+            if (cursor.users === 0) cursor.promised = 0
+          }),
+        ),
+      )
+    return { index, start, width, height, rgba }
+  })
   // Its sound, when it has one, starts where its stream does in the file: its frames are counted
   // from the file's start, as seeking counts them, and its picture's stream may start later.
   // Decode once on demand with the spawner that loaded the video.
@@ -232,5 +304,5 @@ export const readVideo = Effect.fnUntraced(function* (
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           ),
         )
-  return { id, ...location(handle.file), ...display, seconds, frames, alpha, sound, frame }
+  return { id, ...location(handle.file), ...display, seconds, frames, alpha, sound, frame, indexAt, plan }
 })

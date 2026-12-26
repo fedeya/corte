@@ -27,9 +27,9 @@ const pixelsOf = Effect.fnUntraced(function* (args: ReadonlyArray<string>, pixel
   return Uint8Array.from(chunks.flatMap((chunk) => [...chunk]))
 })
 
-// The frame `index` at 30 fps, as decoding the whole file gives it: what a window must match.
+// The frame `index` in presentation order, as decoding the whole file gives it: what a window must match.
 const wholeFile = (file: string, index: number) =>
-  pixelsOf(["-i", file, "-vf", String.raw`fps=${fps},select=eq(n\,${index})`, "-frames:v", "1"], "rgba")
+  pixelsOf(["-i", file, "-vf", String.raw`select=eq(n\,${index})`, "-frames:v", "1"], "rgba")
 
 const clipOf = (loaded: Assets.Loaded, file: string) =>
   [...loaded.videos.values()].find(
@@ -129,9 +129,13 @@ describe("A clip's frames", () => {
         expect(
           (yield* fs.readDirectory(path.dirname(directory))).filter((name) => name.startsWith("corte-video-Long-")),
         ).toHaveLength(0)
+        expect([vfr.frames, straddle.frames]).toEqual([20, 4])
         // A variable frame rate: each frame is the one showing then.
         for (const time of [0.55, 1.275, 1.9]) {
           const frame = yield* vfr.frameAt(Duration.seconds(time))
+          const again = yield* vfr.frameAt(frame.start)
+          expect(again.index).toBe(frame.index)
+          expect(again.rgba).toEqual(frame.rgba)
           expect(meanDifference(frame.rgba, yield* wholeFile(varying, frame.index))).toBeLessThan(2)
         }
         // At a window's start, the picture still showing from before it; then the next, at 2.1 s.
@@ -140,6 +144,13 @@ describe("A clip's frames", () => {
           expect(meanDifference(frame.rgba, yield* wholeFile(straddling, frame.index))).toBeLessThan(2)
         }
         const [atStart, atNext] = yield* Effect.forEach([2, 2.1], (time) => straddle.frameAt(Duration.seconds(time)))
+        expect([atStart?.index, atNext?.index]).toEqual([1, 2])
+        expect(atStart?.start).toEqual(Duration.millis(1900))
+        expect(atNext?.start).toEqual(Duration.millis(2100))
+        const around = yield* Effect.forEach([2_099_999_999n, 2_100_000_000n, 2_100_000_001n], (ns) =>
+          Effect.map(straddle.frameAt(Duration.nanos(ns)), (frame) => frame.index),
+        )
+        expect(around).toEqual([1, 2, 2])
         expect(meanDifference(atStart?.rgba ?? new Uint8Array(), atNext?.rgba ?? new Uint8Array())).toBeGreaterThan(40)
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
@@ -198,49 +209,99 @@ describe("A clip's frames", () => {
   )
 })
 
-it.effect("probes once and shares the first frame and soundtrack between concurrent requests", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const directory = yield* fs.makeTempDirectoryScoped()
-    const file = path.join(directory, "both.mkv")
-    yield* ffmpeg([
-      "-f",
-      "lavfi",
-      "-i",
-      "color=green:s=32x24:r=30:d=1",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=sample_rate=44100:duration=1",
-      "-c:v",
-      "ffv1",
-      "-c:a",
-      "pcm_s16le",
-      file,
-    ])
-    const calls: Array<string> = []
-    const actual = yield* ChildProcessSpawner.ChildProcessSpawner
-    const counted = ChildProcessSpawner.make((command) => {
-      if (command._tag === "StandardCommand") calls.push(command.command)
-      return actual.spawn(command)
-    })
-    const loaded = yield* Assets.load(
-      { fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Clip", file)] },
-      { ...format, fps: 30_000 / 1001 },
-    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, counted))
-    const video = clipOf(loaded, file)
-    if (video?.sound === undefined) return expect.fail("no soundtrack")
-    expect(calls).toEqual(["ffprobe"])
-    const [first, again] = yield* Effect.all([video.frameAt("0 seconds"), video.frameAt("0 seconds")], {
-      concurrency: 2,
-    })
-    expect(first.rgba).toBe(again.rgba)
-    expect(calls).toEqual(["ffprobe", "ffmpeg"])
-    const [sound, repeat] = yield* Effect.all([video.sound, video.sound], { concurrency: 2 })
-    expect(sound).toBe(repeat)
-    expect(sound.sampleRate).toBe(44_100)
-    expect(sound.channels[0].length).toBe(44_100)
-    expect(calls).toEqual(["ffprobe", "ffmpeg", "ffmpeg"])
-  }).pipe(Effect.scoped, Effect.provide(services)),
+it.effect(
+  "reads the header and presentation times once and shares the first frame and soundtrack between concurrent requests",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const file = path.join(directory, "both.mkv")
+      yield* ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=green:s=32x24:r=30:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=sample_rate=44100:duration=1",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "pcm_s16le",
+        file,
+      ])
+      const calls: Array<string> = []
+      const actual = yield* ChildProcessSpawner.ChildProcessSpawner
+      const counted = ChildProcessSpawner.make((command) => {
+        if (command._tag === "StandardCommand") calls.push(command.command)
+        return actual.spawn(command)
+      })
+      const loaded = yield* Assets.load(
+        { fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Clip", file)] },
+        { ...format, fps: 30_000 / 1001 },
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, counted))
+      const video = clipOf(loaded, file)
+      if (video?.sound === undefined) return expect.fail("no soundtrack")
+      expect(calls).toEqual(["ffprobe", "ffprobe"])
+      const [first, again] = yield* Effect.all([video.frameAt("0 seconds"), video.frameAt("0 seconds")], {
+        concurrency: 2,
+      })
+      expect(first.rgba).toBe(again.rgba)
+      expect(calls).toEqual(["ffprobe", "ffprobe", "ffmpeg"])
+      const [sound, repeat] = yield* Effect.all([video.sound, video.sound], { concurrency: 2 })
+      expect(sound).toBe(repeat)
+      expect(sound.sampleRate).toBe(44_100)
+      expect(sound.channels[0].length).toBe(44_100)
+      expect(calls).toEqual(["ffprobe", "ffprobe", "ffmpeg", "ffmpeg"])
+      // Matroska writes 30 fps on a millisecond clock: 0, 33, 67, 100.
+      const times = [Duration.seconds(2 / 30), ...[66_999_999n, 67_000_000n, 67_000_001n].map(Duration.nanos)]
+      const shown = yield* Effect.forEach(times, (at) => Effect.map(video.frameAt(at), (frame) => frame.index))
+      expect(shown).toEqual([1, 1, 2, 2])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect(
+  "keeps fractional presentation order across seeks, B frames and an audio tail",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+      const file = (yield* Path.Path).join(directory, "fractional.mp4")
+      yield* ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=48x32:rate=120000/1001:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=d=2",
+        "-c:v",
+        "libx264",
+        "-bf",
+        "3",
+        "-g",
+        "24",
+        "-c:a",
+        "aac",
+        file,
+      ])
+      for (const fps of [24, 30_000 / 1001]) {
+        const loaded = yield* Assets.load(
+          { fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Fractional", file)] },
+          { fps, width: 320 },
+        )
+        const clip = clipOf(loaded, file)
+        if (!clip) return expect.fail("missing footage")
+        expect(clip.frames).toBe(120)
+        const times = [1.7, (62 * 1001) / 120_000, (62 * 1001) / 120_000 - 1e-7, 0, 0.2002, 2.1]
+        const frames = yield* Effect.forEach(times, (t) => clip.frameAt(Duration.seconds(t)))
+        expect(frames.map((f) => f.index)).toEqual([119, 62, 61, 0, 24, 119])
+        for (const { index, rgba } of frames.slice(0, 3)) {
+          expect(meanDifference(rgba, yield* wholeFile(file, index))).toBeLessThan(1)
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  30_000,
 )

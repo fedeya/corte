@@ -63,7 +63,7 @@ export const open = Effect.fn("Rendered.open")(function* (file: string) {
   if (media.kind === "image") return yield* new Media.MediaError({ file, reason: "it's a picture, not a video" })
   const exact = media.exactRate ?? 30
   const fps = Moment.FrameRate.make(Rate.snap(exact) ?? Math.max(1, Math.round(exact)))
-  const { times, end } = yield* Media.times(file)
+  const { times, end } = yield* Media.times(media)
   if (times.length === 0) return yield* new Media.MediaError({ file, reason: "it has no frames" })
   const rendered: Rendered = {
     file,

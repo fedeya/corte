@@ -1112,7 +1112,9 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * A clip `Footage.play` placed, on the frame `now` is at, `h.reads.time`: its video and the
    * video's time then, from the one mapping its sound follows too, so a view does no trim or speed
    * math. It gives both `source` and `time`. Before its start, its first frame; past its end, its
-   * last, held, as over a transition.
+   * last, held, as over a transition. A recording holds the original picture on screen just
+   * before `clip.to`. A loop wraps to `clip.from` at that cut. A Lottie evaluates its keyframes
+   * at the requested time and holds on the last film-frame boundary before the cut.
    *
    * A clip of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
    * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
@@ -1121,10 +1123,9 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   clip(clip: Clip, now: Now): this {
     // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
     // `source` asked for is no longer what's drawn, so it's no longer what's checked.
-    return merge(this, { asset: clip.video, time: timeAt(clip, now), playback: clip.playback }).prop(
-      "corte/bindings",
-      undefined,
-    )
+    return merge(this, { asset: clip.video, time: timeAt(clip, now), playback: clip.playback })
+      .prop("corte/clip", { clip, now })
+      .prop("corte/bindings", undefined)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
