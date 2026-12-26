@@ -671,10 +671,10 @@ export type SpotLight = typeof SpotLight.Type
  * the square of the distance, and a shiny thing shows it as a highlight its shape and size, sharp
  * on a smooth one and spread on a rough one.
  *
- * - `intensity` is how bright it lights where it's aimed, 1 by default: a white matte card at its
- *   `target`, facing its middle, looks as bright as its `color`, whatever its size and distance. So
- *   making it bigger makes its light softer, not brighter there, and moving it keeps its target lit
- *   alike; what's nearer it than its target is brighter, what's farther darker.
+ * - `intensity` sets the brightness at `target` with a clear path from the whole panel. At the
+ *   default of 1, a white matte card there facing the panel's middle looks as bright as its
+ *   `color`, whatever its size and distance. A larger panel softens the light. An object between
+ *   the panel and the card can reduce the light that reaches it.
  * - It shines from its front only, casts shadows by default, and it isn't drawn: put a plane
  *   there, `unlit`, to see the panel itself. It shows in a fog that scatters, as lamps do.
  * - `up` turns it round its aim: its height runs as near to `up` as it can, `[0, 1, 0]` by default.
@@ -711,7 +711,7 @@ export const RectAreaLight = Schema.Struct({
   color: Color,
   /** Whether things can block this panel. Defaults to true. */
   shadow: Schema.optionalKey(Schema.Boolean),
-  /** How bright it lights its target: 1 by default, a white card there as bright as its color. */
+  /** Brightness at the target with the whole panel unobstructed. Defaults to 1. */
   intensity: Schema.optionalKey(NonNegative),
   ...scatter,
 }).check(

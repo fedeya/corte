@@ -2453,7 +2453,7 @@ A point light shines in every direction. Give it `shadow: true` to let a wall bl
 
 ### Rectangle lights
 
-A softbox, an LED panel, a window: light from a lit rectangle, as big as it is. `h.rectAreaLight` is one, its middle at `position`, its face toward `target`, `width` by `height` in world units. Its `intensity` says how bright it lights where it's aimed, so the size says how soft that light is: a big or near panel wraps a soft, wide gradient round a thing, a small or far one a harder, narrower one that falls off by the square of the distance, and a shiny thing shows it as a highlight its shape and size, crisp on a smooth surface and spread on a rough one.
+Use `h.rectAreaLight` for a softbox, an LED panel or a window. The rectangle measures `width` by `height` in world units, with its middle at `position` and its face toward `target`. Its `intensity` sets the brightness at the target with a clear path from the entire panel. A large or nearby panel wraps a soft, wide gradient around an object. A small or distant one gives a harder, narrower gradient. A shiny surface shows the panel's shape in the highlight, crisp on a smooth surface and spread out on a rough one.
 
 ```ts
 import { Animation, Space, Video } from "corte-video"
@@ -2483,8 +2483,8 @@ export const Bottle = Space.view({
 
 | Field | Says |
 |---|---|
-| `width`, `height` | Its size in world units: `height` runs as near to `up` as it can, `width` across it. Bigger is softer, not brighter where it's aimed |
-| `intensity` | How bright it lights where it's aimed, 1 by default: a white matte card at its `target`, facing it, looks as bright as its `color`, whatever its size and distance. What's nearer it than its target is brighter, what's farther darker |
+| `width`, `height` | Its size in world units. The height runs as near to `up` as it can, the width across it. A larger panel gives softer light |
+| `intensity` | At the default of 1, a white matte card at `target` facing the panel looks as bright as its `color` when nothing blocks the panel, regardless of its size and distance |
 | `.target(...)` | What its face points at: `{ local }`, a point of its group, or `{ world }` |
 | `.up(direction)` | Turns it round its aim, a direction in its group as its position is: `[0, 1, 0]` by default. A strip over a table running across it takes `.up([1, 0, 0])`. Aimed straight along `up`, as a top light aimed down is, its height runs along z, so give a top light an `up` |
 | `shadow` | Whether objects block the panel. Defaults to `true`. Set it to `false` for an unobstructed fill |
@@ -2499,7 +2499,9 @@ It shines from its front only, and is brightest straight ahead. In a group it's 
 - **It isn't drawn.** The camera doesn't see the panel, only what it lights and its highlight in shiny things. To show it in the picture, put a plane there, `unlit`, in its color. A group that reflects its `surroundings` then shows that plane as well as the panel's own highlight, twice as bright where they meet: keep the plane out of what such a group sees, or leave it out.
 - **It shows in a fog that scatters** in front of its face, as if all its light came from its middle, with visibility sampled along the path through the fog.
 
-For an unobstructed panel, Space integrates light over the rectangle using matte light by Lambert's formula, glossy light through linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016), fitted to Space's own GGX. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too; seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. `corte frame` lists each rectangle light with its size, the ways its face points and its height runs, its color and intensity, and whether shadows are on (`shadowed` in `corte frame --json`). A material's layers shape that light as they shape a lamp's: `anisotropy` stretches the highlight along the surface (the round lobe stretched as GGX's anisotropic one is), a thin film colors it, and `sheen` adds the fibres' glow, worked out from the panel's middle.
+`corte frame` lists each panel's size, face direction, height direction, color, intensity and shadow setting. In `corte frame --json`, `lights[].shadowed` tells you whether Space checks for blockers at the first shutter sample. It doesn't tell you whether a particular pixel is in shadow. For example, a panel with `shadowed: true` can light the entire floor when the card moves out of the way.
+
+For an unobstructed panel, Space integrates light over the rectangle using Lambert's formula for matte light and linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016) fitted to Space's own GGX for glossy light. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too. Seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. A material's layers shape that light as they shape a lamp's. `anisotropy` stretches the highlight along the surface, a thin film colors it, and `sheen` adds the fibres' glow, worked out from the panel's middle.
 
 ### Shadow controls
 

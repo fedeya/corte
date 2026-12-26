@@ -866,9 +866,9 @@ interface SpotFields extends Bulb, Aimed {
 }
 interface RectFields extends Bulb, Aimed {
   /**
-   * Its size, `width` by `height`, its `color`, and `intensity`, how bright it lights where it's
-   * aimed: 1 by default, a white card there as bright as its color, so its size says how soft its
-   * light is, not how bright. It casts shadows unless you set `shadow: false`. The panel itself isn't
+   * Its size (`width` by `height`), `color` and `intensity`. With a clear path from the whole panel,
+   * the default intensity of 1 lights a white matte card at the target as brightly as the panel's
+   * color. It casts shadows unless you set `shadow: false`. The panel itself isn't
    * drawn. Later calls change only what they say. See `Space.RectAreaLight`.
    */
   readonly style: Rect
@@ -1242,7 +1242,7 @@ export interface Tags {
   readonly spotLight: Light<SpotFields>
   /**
    * A lit rectangle, as a softbox or a panel: its middle at `position`, its face toward `target`,
-   * its size and how bright it lights where it's aimed in `style` (see `Space.RectAreaLight`).
+   * its size and unobstructed brightness at the target in `style` (see `Space.RectAreaLight`).
    * `.up(direction)`, in its group's axes as its position is, turns it round its aim: its height
    * runs as near to it as it can, `[0, 1, 0]` by default. In a group it's placed, turned and sized
    * with the group, and stays a rectangle.

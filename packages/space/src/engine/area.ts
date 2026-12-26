@@ -45,8 +45,8 @@ export const formFactor = ({ center, right, top }: Panel, point: V.Vec, normal: 
 }
 
 /**
- * How bright its face is, for its `intensity` to be how bright it lights where it's aimed: a white
- * matte card at its target, facing its middle, looks `intensity` times as bright as its color.
+ * A white matte card at the target facing the panel's middle sees `intensity` times its color
+ * when the whole panel is unobstructed. Scale the panel's radiance by the inverse form factor.
  */
 export const radianceOf = (lamp: RectAreaLight, panel: Panel = panelOf(lamp)): number => {
   const target = lamp.target ?? [0, 0, 0]
