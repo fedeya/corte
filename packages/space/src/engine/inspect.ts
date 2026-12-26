@@ -106,6 +106,25 @@ const hex = (linear: Space.Vec3) =>
     .join("")
     .toUpperCase()
 
+/** A volume with its defaults, and what the renderer makes of each of its parts. */
+const volumeOf = (volume: NonNullable<Space.Material["volume"]>): NonNullable<Optics["volume"]> => {
+  const { absorption, scattering } = volume
+  const coefficients = Layers.coefficientsOf(volume)
+  return {
+    ...(absorption === undefined ? {} : { absorption: { ...absorption, coefficients: coefficients.absorption } }),
+    ...(scattering === undefined
+      ? {}
+      : {
+          scattering: {
+            color: scattering.color ?? Layers.white,
+            distance: scattering.distance,
+            forward: scattering.forward ?? 0,
+            coefficients: coefficients.scattering,
+          },
+        }),
+  }
+}
+
 // Keep the same run and posed-owner boundaries as the renderer. A named
 // shader binds once, but different runs can inherit different materials.
 const inspectSurfaces = (
@@ -221,30 +240,28 @@ const inspectSurfaces = (
       })
     }
     if (!m || !optical(m)) continue
-    const { transmission: amount, variable, metalness, ior, thickness, roughness } = finish
+    const { transmission: amount, metallicMap, metalness, ior, thickness, roughness } = finish
+    const varies: ReadonlyArray<"transmissionMap" | "metalnessMap" | "shader"> =
+      amount > 0
+        ? [
+            ...((reads & LayerMaps.transmission) !== 0 ? (["transmissionMap"] as const) : []),
+            ...(metallicMap ? (["metalnessMap"] as const) : []),
+            ...(call ? (["shader"] as const) : []),
+          ]
+        : []
     optics.push({
       at,
       copies,
       ...(run?.name === undefined ? {} : { surface: run.name }),
       opacity: m.opacity ?? 1,
       transmission: m.transmission ?? (m.volume === undefined ? 0 : 1),
-      effectiveTransmission:
-        (variable || (reads & LayerMaps.transmission) !== 0) && amount > 0 ? "per pixel" : amount * (1 - metalness),
+      effectiveTransmission: varies.length > 0 ? "per pixel" : amount * (1 - metalness),
+      ...(varies.length === 0 ? {} : { transmissionVariesBy: varies }),
       ior,
       thickness,
       dispersion: resolved.dispersion,
       effectiveDispersion: amount > 0 && (thickness > 0 || m.volume !== undefined) ? resolved.dispersion : 0,
-      ...(m.volume === undefined
-        ? {}
-        : {
-            volume: {
-              color: m.volume.color ?? "#FFFFFF",
-              distance: m.volume.distance ?? 1,
-              ...(m.volume.scatter === undefined ? {} : { scatter: m.volume.scatter }),
-              forward: m.volume.forward ?? 0,
-            },
-            effectiveVolume: amount > 0,
-          }),
+      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume), effectiveVolume: amount > 0 }),
       roughness,
       metalness,
       matte: m.matte ?? false,

@@ -28,9 +28,17 @@ export const packedGrid = (a: Grid, b: Grid) => {
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
 }
 
+type Volume = NonNullable<Material["volume"]>
+const volumeOver = (outer: Volume, inner: Volume): Volume => ({
+  ...inner,
+  ...outer,
+  ...(outer.scattering && inner.scattering ? { scattering: { ...inner.scattering, ...outer.scattering } } : {}),
+})
+
 /**
  * What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, a coat's,
- * anisotropy's, iridescence's, sheen's and volume's too.
+ * anisotropy's, iridescence's, sheen's, volume's and its scattering's too. An absorption goes over
+ * whole: its color is what's left at its own distance.
  */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner
@@ -43,7 +51,7 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
     ...(anisotropy && inner.anisotropy ? { anisotropy: { ...inner.anisotropy, ...anisotropy } } : {}),
     ...(iridescence && inner.iridescence ? { iridescence: { ...inner.iridescence, ...iridescence } } : {}),
     ...(sheen && inner.sheen ? { sheen: { ...inner.sheen, ...sheen } } : {}),
-    ...(volume && inner.volume ? { volume: { ...inner.volume, ...volume } } : {}),
+    ...(volume && inner.volume ? { volume: volumeOver(volume, inner.volume) } : {}),
   }
 }
 

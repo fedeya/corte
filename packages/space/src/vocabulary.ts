@@ -51,7 +51,14 @@ type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
 // A layer's fields given as `undefined` take back what an earlier setter said, as a material's do.
-type Loose<T> = T extends object ? { readonly [F in keyof T]?: T[F] | undefined } : T
+type Loose<T> = T extends object
+  ? { readonly [F in keyof T]?: (F extends VolumePart ? Retractable<T[F]> : T[F]) | undefined }
+  : T
+// What a volume does to light is said in fields of its own: a distance always, as it means nothing
+// without, and those it may leave out can be taken back too.
+const volumeParts = ["absorption", "scattering"] as const
+type VolumePart = (typeof volumeParts)[number]
+type Retractable<T> = { readonly [F in keyof T]: Empty extends Pick<T, F> ? T[F] | undefined : T[F] }
 type Painting<R = unknown> = {
   readonly [K in keyof Space.Material]?:
     | (K extends Layer ? Loose<NonNullable<Space.Material[K]>> : Space.Material[K])
@@ -70,14 +77,24 @@ type Painting<R = unknown> = {
 // So is one its layers don't have: a coat's, an anisotropy's, a film's, a sheen's or a volume's.
 type Layer = "coat" | "anisotropy" | "iridescence" | "sheen" | "volume"
 type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
-type StrictLayers<P> = {
-  readonly [L in Extract<keyof P, Layer>]?: P[L] extends infer C
-    ? C extends object
-      ? { readonly [K in Exclude<keyof C, keyof NonNullable<Space.Material[L]>>]: never }
-      : unknown
-    : never
-}
-type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & StrictLayers<P>
+// A layer in a variable may be left out or undefined: that stays as given, so what else it may be is
+// still read. Where nothing is refused this is `unknown`: an empty object type there would turn off
+// TypeScript's own check that what's given has some key of the many it may have.
+type Refused<Keys extends PropertyKey> = [Keys] extends [never] ? unknown : { readonly [K in Keys]: never }
+type StrictFields<P, Shape> = P extends object ? Refused<Exclude<keyof P, keyof Shape>> : P
+type StrictLayers<P> = [Extract<keyof P, Layer>] extends [never]
+  ? unknown
+  : {
+      readonly [L in Extract<keyof P, Layer>]?: StrictFields<P[L], NonNullable<Space.Material[L]>> &
+        (L extends "volume" ? StrictParts<P[L]> : unknown)
+    }
+type Volume = NonNullable<Space.Material["volume"]>
+type StrictParts<P> = P extends object
+  ? [Extract<keyof P, VolumePart>] extends [never]
+    ? unknown
+    : { readonly [K in Extract<keyof P, VolumePart>]?: StrictFields<P[K], NonNullable<Volume[K]>> }
+  : P
+type Strict<P, Shape = Painting> = Refused<Exclude<keyof P, keyof Shape>> & StrictLayers<P>
 /**
  * What a material takes, as a helper names it: its drawings read `R` of the views above them,
  * by default what every frame gives, the moment and the fonts. Pass `undefined` for a material
@@ -1501,14 +1518,25 @@ const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), .
 const layerKeys = ["coat", "anisotropy", "iridescence", "sheen", "volume"] as const
 // A material's setters merge its layers field by field too, as a thing's material goes over a
 // model's: a field given as `undefined` takes back what came before, and the layer as `undefined`
-// takes the whole layer back.
+// takes the whole layer back. What a volume does to light merges as a layer in it does.
+const layerOver = (previous: unknown, next: unknown, key: string): Record<string, unknown> | undefined => {
+  const layer = Predicate.hasProperty(next, key) ? next[key] : undefined
+  if (layer === undefined) return undefined
+  const before = Predicate.hasProperty(previous, key) ? previous[key] : undefined
+  const merged: Record<string, unknown> = fields(before, layer)
+  if (key === "volume") {
+    for (const part of volumeParts) {
+      const over = layerOver(before, layer, part)
+      if (over !== undefined) merged[part] = over
+    }
+  }
+  return Record.filter(merged, Predicate.isNotUndefined)
+}
 const painted = (previous: unknown, next: unknown) => {
   const merged: Record<string, unknown> = fields(previous, next)
   for (const key of layerKeys) {
-    const layer = Predicate.hasProperty(next, key) ? next[key] : undefined
-    if (layer === undefined) continue
-    const before = Predicate.hasProperty(previous, key) ? previous[key] : undefined
-    merged[key] = Record.filter(fields(before, layer), Predicate.isNotUndefined)
+    const layer = layerOver(previous, next, key)
+    if (layer !== undefined) merged[key] = layer
   }
   return merged
 }

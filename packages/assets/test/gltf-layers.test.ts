@@ -168,7 +168,7 @@ it.effect("says what it doesn't draw of a glTF material, rather than leaving it 
     expect(glass?.material).toMatchObject({
       transmission: 1,
       thickness: 1,
-      volume: { color: "color(srgb-linear 0.5 0.25 1)", distance: 2 },
+      volume: { absorption: { color: "color(srgb-linear 0.5 0.25 1)", distance: 2 } },
     })
     expect(glass?.transmissionMap).toBeInstanceOf(Uint8Array)
     expect(glass?.unread).toBeUndefined()

@@ -1,4 +1,4 @@
-import { Attenuation, Color, Opaque } from "./scene/color.ts"
+import { Color, Opaque, Proportions, Unrounded } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
 import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import { type ClosedCurve, Curve, type OpenCurve } from "@corte/shapes/Spline"
@@ -185,8 +185,9 @@ export interface Surface {
   /**
    * How thick it is pixel by pixel, as a glTF material's volume `thicknessTexture` holds it: its
    * green, times its material's `thickness`, so the view through it bends more where it's
-   * thicker. With volume attenuation, zero selects a thin wall and a positive sample uses the measured path. A thing whose `material` or `materials` say a `thickness` sets it all over, and the
-   * picture's goes unread.
+   * thicker. With a `volume`, zero selects a thin wall and a positive sample
+   * uses the measured path. A thing whose `material` or `materials` say a `thickness` sets it all
+   * over, and the picture's goes unread.
    */
   readonly thicknessMap?: Uint8Array
   /**
@@ -508,7 +509,7 @@ export { type ClosedCurve, Curve, type OpenCurve }
  *   soapFilm: { iridescence: { thickness: 380, ior: 1.33 } }, // strongest on a dark base or metal
  *   velvet: { matte: true, sheen: { color: "#FFB0C8", roughness: 0.6 } },
  *   prism: { transmission: 1, thickness: 0.5, ior: 1.6, dispersion: 0.6 },
- *   water: { roughness: 0.02, ior: 1.33, volume: { color: "#2E8C8A", distance: 4, scatter: "#0E4F5C" } },
+ *   wine: { roughness: 0.02, ior: 1.34, volume: { absorption: { color: "#7A0A1E", distance: 0.05 } } },
  * } satisfies Record<string, Space.Material>
  * ```
  *
@@ -684,20 +685,13 @@ export const Material = Schema.Struct({
    */
   dispersion: Schema.optionalKey(NonNegative),
   /**
-   * What fills it, as water, wine, blood, honey or milk fill what holds them: light that goes
-   * through it is dimmed and colored the more of it the light crosses. After `distance` units of
-   * the world, 1 by default, white light has turned `color`, white by default: clear water turns
-   * pale blue-green after some metres, blood dark red after a couple of millimetres. So a pool is
-   * pale at its edge and deep at its middle, a drop bright where it's thin and dark where it's
-   * thick, without painting either. The distance is the world's, as glTF's `attenuationDistance`
-   * is: a thing scaled up holds more of it.
-   *
-   * `scatter` is the color it gives back where it's deep and lit, as the sea glows blue-green
-   * under the sun and blood shows red, not black, in its shade: `color` is what it lets through,
-   * `scatter` what it sends back. Without one it only absorbs. `forward` is how much more of that
-   * light goes on ahead than aside, as the fog's `scatter.forward`: from 0, every way alike, by
-   * default, to 0.9. The sun, points and spots light it where they reach, shadows of what's solid
-   * included, and the sky lights it from above.
+   * What fills it, as water, wine, blood, honey or milk fill what holds them. Two things happen to
+   * light in there, each said on its own, and each more the farther the light goes: `absorption`
+   * takes it away and colors what's left, `scattering` turns it aside. Wine and tinted glass
+   * only absorb, milk hardly absorbs and scatters a lot, and the sea does both. So a pool is pale at
+   * its edge and deep at its middle, a drop bright where it's thin and dark where it's thick,
+   * without painting either. Distances are the world's, as glTF's `attenuationDistance` is: a thing
+   * scaled up holds more of it. With neither, it's clear, and only bends the view.
    *
    * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
    * it itself. The view bends once at entry. Instead of reading `thickness`, corte measures
@@ -706,30 +700,72 @@ export const Material = Schema.Struct({
    * like a sea over its bed. With no exit, the search for a visible bed covers 1,000 world
    * units. A bed the bent view loses past the picture's edge or behind an object goes on as a plane,
    * and with nothing behind it the medium has no end. Seen from inside, as under
-   * the sea, it doesn't fill the view: give the world a fog there. Like a layer, it's merged field
-   * by field over the volume before it. `corte frame --json` lists it under `optics`, with
-   * `effectiveVolume` false where nothing lets light through to it.
+   * the sea, it doesn't fill the view: give the world a fog there.
+   *
+   * Like a layer, it's merged over the volume before it: one that says only its `scattering` keeps
+   * the `absorption` under it, and a `scattering` that leaves out its `color` or `forward` keeps
+   * those. `corte frame --json` lists it under `optics`, with how much it takes and scatters of
+   * each color a unit, and `effectiveVolume` false where nothing lets light through to it.
    *
    * ```ts
    * import { Space } from "corte-video"
    *
    * // A drop of blood 8 mm across, bright red at its rim and dark at its middle.
    * export const drop = Space.tags.sphere.geometry({ radius: 0.004 }).material({
-   *   roughness: 0.06, ior: 1.35, volume: { color: "#5A0008", distance: 0.002, scatter: "#4A0006" },
+   *   roughness: 0.06, ior: 1.35,
+   *   volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, color: "#FF004B" } },
+   * })
+   * // Milk: light goes a millimetre in it before it's turned aside, and none is taken.
+   * export const milk = Space.tags.sphere.material({
+   *   roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, color: "#FFF8E8" } },
    * })
    * // A sea, its depth measured to the bed under it.
    * export const sea = Space.tags.plane.material({
    *   roughness: 0.03, ior: 1.33,
-   *   volume: { color: "#2E8C8A", distance: 4, scatter: "#0E4F5C", forward: 0.6 },
+   *   volume: {
+   *     absorption: { color: "#2E8C8A", distance: 4 },
+   *     scattering: { distance: 8, color: "#88DDFF", forward: 0.6 },
+   *   },
    * })
    * ```
+   *
+   * @also liquid, participating medium
    */
   volume: Schema.optionalKey(
     Schema.Struct({
-      color: Schema.optionalKey(Attenuation),
-      distance: Schema.optionalKey(Positive),
-      scatter: Schema.optionalKey(Opaque),
-      forward: Schema.optionalKey(Forward),
+      /**
+       * The light it takes: after `distance` units of the world in it, white light has turned
+       * `color`, and after twice as far, `color` times itself. Clear water turns pale blue-green
+       * after some metres, blood dark red after a couple of millimetres. White takes nothing. A
+       * color written as linear light, `color(srgb-linear 0.996 1 1)`, isn't rounded.
+       *
+       * @also attenuation, Beer-Lambert, tinted glass
+       */
+      absorption: Schema.optionalKey(Schema.Struct({ color: Unrounded, distance: Positive })),
+      /**
+       * The light it turns aside: `distance` is how far light goes in it, in units of the world,
+       * before it's scattered once, on average, whatever it absorbs. Shorter is cloudier: a
+       * millimetre in milk, metres in the sea. What's behind it fades by that much, and where the
+       * sun, points and spots reach, shadows of what's solid included, and the sky from above, it
+       * glows with what it sends to the eye.
+       *
+       * `color`, white by default, says how much of each color it scatters beside the others: its
+       * strongest channel at `distance` and the rest less often, so a dark color scatters as much as
+       * a bright one of its hue, and black is refused. It tints it where it's thin. Where it's
+       * deep and nothing is absorbed, all the light comes back out whatever this says, and
+       * it's white: `absorption` colors it there. `forward` is how much more of the light goes on
+       * ahead than aside, as the fog's `scatter.forward`: from 0, every way alike, by default,
+       * to 0.9.
+       *
+       * @also subsurface scattering, translucency, cloudy, milky
+       */
+      scattering: Schema.optionalKey(
+        Schema.Struct({
+          color: Schema.optionalKey(Proportions),
+          distance: Positive,
+          forward: Schema.optionalKey(Forward),
+        }),
+      ),
     }),
   ),
   /**

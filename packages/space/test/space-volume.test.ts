@@ -1,7 +1,8 @@
+import { volumeRow } from "../src/engine/layers.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { KHRMaterialsTransmission, KHRMaterialsVolume } from "@gltf-transform/extensions"
-import { Effect } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { lights, model } from "../../../tests/fixtures/gltf-surfaces.ts"
@@ -74,11 +75,11 @@ it.effect.skipIf(!spaceReady)("turns white light its color after its distance, a
     const color = "#3C78B4"
     const expected = hex(color)
     // The slab is half a unit deep: as deep as the distance, it's the color itself.
-    const once = (yield* drawn(through("slab", { volume: { color, distance: 0.5 } }))).at(32, 32)
+    const once = (yield* drawn(through("slab", { volume: { absorption: { color, distance: 0.5 } } }))).at(32, 32)
     // Twice as deep, twice through.
-    const twice = (yield* drawn(through("slab", { volume: { color, distance: 0.25 } }))).at(32, 32)
+    const twice = (yield* drawn(through("slab", { volume: { absorption: { color, distance: 0.25 } } }))).at(32, 32)
     // Two slabs in one mesh, each half a unit deep: as much as the one at a quarter.
-    const pair = (yield* drawn(through("pair", { volume: { color, distance: 0.5 } }))).at(32, 32)
+    const pair = (yield* drawn(through("pair", { volume: { absorption: { color, distance: 0.5 } } }))).at(32, 32)
     for (const channel of [0, 1, 2]) {
       const want = expected[channel]!
       expect(Math.abs(linear(once[channel]!) - want)).toBeLessThan(0.01)
@@ -92,7 +93,7 @@ it.effect.skipIf(!spaceReady)("fills an open surface down to what's solid behind
   Effect.gen(function* () {
     const color = "#808080"
     const want = hex(color)[0]!
-    const material = { volume: { color, distance: 1 } }
+    const material = { volume: { absorption: { color, distance: 1 } } }
     // A sheet with the wall one unit behind: one distance through.
     const near = (yield* drawn(through("sheet", material, 1))).at(32, 32)
     // Two units behind: twice through.
@@ -109,9 +110,12 @@ it.effect.skipIf(!spaceReady)("fills an open surface down to what's solid behind
 
 it.effect.skipIf(!spaceReady)("colors what's seen through it itself, not by the thing's color", () =>
   Effect.gen(function* () {
-    const plain = (yield* drawn(through("slab", { volume: { color: "#FFFFFF" } }))).at(32, 32)
+    const plain = (yield* drawn(through("slab", { volume: { absorption: { color: "#FFFFFF", distance: 1 } } }))).at(
+      32,
+      32,
+    )
     const tinted = (yield* drawn({
-      ...through("slab", { volume: { color: "#FFFFFF" } }),
+      ...through("slab", { volume: { absorption: { color: "#FFFFFF", distance: 1 } } }),
       things: [through("slab", {}).things[0]!, { mesh: "slab", color: "#FF0000", material: { ior: 1, volume: {} } }],
     })).at(32, 32)
     expect(plain.slice(0, 3)).toEqual([255, 255, 255])
@@ -132,16 +136,19 @@ it.effect.skipIf(!spaceReady)("glows in its scatter where it's lit, deepest wher
           material: {
             ior: 1.33,
             roughness: 1,
-            volume: { color: "#2E8C8A", distance: 1, ...(scatter === undefined ? {} : { scatter }) },
+            volume: {
+              absorption: { color: "#2E8C8A", distance: 1 },
+              ...(scatter === undefined ? {} : { scattering: { color: scatter, distance: 7 } }),
+            },
           },
         },
       ],
     })
     const bright = (pixel: ReadonlyArray<number>) => linear(pixel[0]!) + linear(pixel[1]!) + linear(pixel[2]!)
     const unlit = (yield* drawn(sea(undefined, 4))).at(32, 32)
-    const shallow = (yield* drawn(sea("#0E4F5C", 0.1))).at(32, 32)
-    const deep = (yield* drawn(sea("#0E4F5C", 4))).at(32, 32)
-    const fogged = yield* drawn({ ...sea("#0E4F5C", 4), fog: { color: "#334455", near: 1, far: 3 } })
+    const shallow = (yield* drawn(sea("#5CDBFF", 0.1))).at(32, 32)
+    const deep = (yield* drawn(sea("#5CDBFF", 4))).at(32, 32)
+    const fogged = yield* drawn({ ...sea("#5CDBFF", 4), fog: { color: "#334455", near: 1, far: 3 } })
     expect(fogged.at(32, 32)).toEqual([51, 68, 85, 255])
     // Black behind and absorbing only: nothing to see but its glint.
     expect(bright(deep)).toBeGreaterThan(bright(unlit) + 0.02)
@@ -155,7 +162,7 @@ it.effect.skipIf(!spaceReady)("glows in its scatter where it's lit, deepest wher
 it.effect.skipIf(!spaceReady)("is darker where a ball is thick than at its rim", () =>
   Effect.gen(function* () {
     const ball = (yield* drawn(
-      through("ball", { ior: 1.35, roughness: 0.1, volume: { color: "#8A0010", distance: 0.5 } }, 3),
+      through("ball", { ior: 1.35, roughness: 0.1, volume: { absorption: { color: "#8A0010", distance: 0.5 } } }, 3),
     )).at
     // Its middle sees through two units of it, its rim through little.
     expect(linear(ball(32, 32)[0]!)).toBeLessThan(linear(ball(32, 6)[0]!))
@@ -166,7 +173,8 @@ it.effect.skipIf(!spaceReady)("is darker where a ball is thick than at its rim",
 // Absorption in red with blue left clear. Dividing cancels Fresnel losses.
 // The odd image size places the center sample exactly on the optical axis.
 const ior = 1.35
-const dye = { color: "#AAAAFF", distance: 1 }
+const dyed = (distance: number) => ({ absorption: { color: "#AAAAFF", distance } })
+const dye = dyed(1)
 const square = (height: number) => ({ kind: "orthographic", height }) as const
 const lenses = [square(2.4), square(1), { kind: "perspective", fov: 30 }, { kind: "perspective", fov: 12 }] as const
 const absorbed = ([red = 0, , blue = 0]: ReadonlyArray<number>) =>
@@ -238,7 +246,7 @@ it.effect.skipIf(!spaceReady)("intersects parallel and sloped far faces and stop
 
 it.effect.skipIf(!spaceReady)("keeps the entry on double-sided shells in either triangle order", () =>
   Effect.gen(function* () {
-    const material = { volume: { ...dye, distance: 0.5 }, doubleSided: true }
+    const material = { volume: dyed(0.5), doubleSided: true }
     for (const antialias of [false, true]) {
       const reference = yield* drawn({ ...through("slab", { volume: material.volume }), antialias })
       for (const mesh of ["slab", "reordered"]) {
@@ -332,7 +340,7 @@ it.effect.skipIf(!spaceReady)(
         const [red = 0] = at(18, 32)
         expect(linear(red)).toBeCloseTo(0.996 ** 250, 2)
         expect(at(46, 32)).toEqual([255, 255, 255, 255])
-        const white = yield* drawn(through(mesh, { volume: { color: "#FFFFFF" } }), source)
+        const white = yield* drawn(through(mesh, { volume: { absorption: { color: "#FFFFFF", distance: 1 } } }), source)
         expect(white.at(18, 32)).toEqual([255, 255, 255, 255])
       }
     }).pipe(Effect.provide(services)),
@@ -373,7 +381,7 @@ it.effect.skipIf(!spaceReady)("fills what's in view whatever the near plane leav
       const pair = Space.combine([{ mesh: slab }, { mesh: slab, position: [0, 0, z] }])
       const source = spaceSource("Near plane", { meshes: { ...meshes, pair } })
       for (const lens of lenses) {
-        const shot = through("pair", { volume: { ...dye, distance: 0.5 } })
+        const shot = through("pair", { volume: dyed(0.5) })
         const seen = (near: number) =>
           Effect.map(drawn({ ...shot, camera: { ...front, projection: { ...lens, near } } }, source), ({ at }) =>
             at(32, 32),
@@ -484,7 +492,7 @@ it.effect.skipIf(!spaceReady)("meets a stripe a pixel wide however far across th
 
 it.effect.skipIf(!spaceReady)("shows an open sea the same with nothing solid as with something out of its way", () =>
   Effect.gen(function* () {
-    const material = { ior, roughness: 0, volume: { ...dye, scatter: "#808080" } }
+    const material = { ior, roughness: 0, volume: { ...dye, scattering: { distance: 4 } } }
     // A card nearer than the water, in a corner: the search runs, and passes over all it finds.
     const card: Space.Thing = { mesh: "blocker", position: [-0.9, 0.7, 2], scale: [1, 0.2, 1], color: "#FF0000" }
     for (const projection of [square(2.4), { kind: "perspective", fov: 27 } as const]) {
@@ -664,7 +672,11 @@ it.effect.skipIf(!spaceReady)("resolves both short and long scattering distances
   Effect.gen(function* () {
     const sea = through(
       "sheet",
-      { ior: 1.33, roughness: 1, volume: { color: "#0000FE", scatter: "#808080" } },
+      {
+        ior: 1.33,
+        roughness: 1,
+        volume: { absorption: { color: "#5050FE", distance: 1 }, scattering: { distance: 0.25 } },
+      },
       "nothing",
     )
     const { at } = yield* drawn({ ...sea, light: { direction: [0, 0, 1], color: "#FFFFFF", ambient: 0 } })
@@ -718,30 +730,294 @@ it.effect.skipIf(!spaceReady)("traces the vertices displaced by a film shader", 
 
 it.effect("inspects a volume as its setters merge it, and whether light reaches it", () =>
   Effect.gen(function* () {
-    const blood = h.sphere.material({ volume: { color: "#5A0008", distance: 0.002 } })
+    const blood = h.sphere.material({ volume: { absorption: { color: "#5A0008", distance: 0.002 } } })
+    const cloudy = blood.material({ volume: { scattering: { distance: 0.5, color: "#FF0000", forward: 0.3 } } })
     const film = yield* prepare(
-      h.world
-        .camera(front)
-        .children(
-          blood.material({ volume: { scatter: "#4A0006" } }),
-          h.box.material({ transmission: 0, volume: { color: "#336699" } }),
-        ),
+      h.world.camera(front).children(
+        // Each part over the one before: its scattering, and then only how often it scatters.
+        cloudy.material({ volume: { scattering: { distance: 0.25 } } }),
+        // A field given as undefined takes back what came before, and so does a whole part.
+        cloudy.material({
+          volume: { absorption: undefined, scattering: { distance: 2, color: undefined, forward: undefined } },
+        }),
+        h.sphere.material({ volume: { absorption: { color: "white", distance: 3 } } }),
+        h.sphere.material({ volume: {} }),
+        h.box.material({ transmission: 0, volume: { absorption: { color: "#336699", distance: 1 } } }),
+      ),
     )
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
-    expect(layout.flatMap((n) => n.optics ?? [])).toMatchObject([
+    const optics = layout.flatMap((n) => n.optics ?? [])
+    const taken = (color: string, distance: number) => hex(color).map((c) => -Math.log(c === 0 ? 1e-4 : c) / distance)
+    expect(optics.map(({ transmission, effectiveVolume }) => [transmission, effectiveVolume])).toEqual([
+      [1, true],
+      [1, true],
+      [1, true],
+      [1, true],
+      [0, false],
+    ])
+    expect(optics.map(({ volume }) => volume)).toEqual([
       {
-        transmission: 1,
-        volume: { color: "#5A0008", distance: 0.002, scatter: "#4A0006", forward: 0 },
-        effectiveVolume: true,
+        absorption: { color: "#5A0008", distance: 0.002, coefficients: taken("#5A0008", 0.002) },
+        scattering: { color: "#FF0000", distance: 0.25, forward: 0.3, coefficients: [4, 0, 0] },
       },
-      { transmission: 0, volume: { color: "#336699", distance: 1, forward: 0 }, effectiveVolume: false },
+      { scattering: { color: "#FFFFFF", distance: 2, forward: 0, coefficients: [0.5, 0.5, 0.5] } },
+      { absorption: { color: "#FFFFFF", distance: 3, coefficients: [0, 0, 0] } },
+      {},
+      { absorption: { color: "#336699", distance: 1, coefficients: taken("#336699", 1) } },
     ])
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("goes over a model's volume: what's left out stays, undefined restores it, and white takes nothing", () =>
+  Effect.gen(function* () {
+    const own = {
+      absorption: { color: "#336699", distance: 2 },
+      scattering: { color: "#FF0000", distance: 4, forward: 0.5 },
+    }
+    const model = h.mesh({
+      ...slab,
+      surfaces: [{ name: "Glass", triangles: slab.triangles.length / 3, material: { volume: own } }],
+    })
+    const absorption = { color: "#FFFFFF", distance: 1 }
+    const over = { volume: { absorption, scattering: { color: "#00FF00", distance: 1 } } } as const
+    const back = { volume: { absorption: undefined, scattering: undefined } }
+    // Each by the thing's material and by the surface's name, then what it comes to.
+    const cases = [
+      [model.material({}), model.materials({ Glass: {} }), own],
+      [
+        model.material({ volume: { scattering: { distance: 2 } } }),
+        model.materials({ Glass: { volume: { scattering: { distance: 2 } } } }),
+        { ...own, scattering: { ...own.scattering, distance: 2 } },
+      ],
+      [
+        model.material({ volume: { absorption } }),
+        model.materials({ Glass: { volume: { absorption } } }),
+        { ...own, absorption },
+      ],
+      // Taking back part of an edit, or all of it, gives the model's again.
+      [model.material(over).material(back), model.materials({ Glass: over }).materials({ Glass: back }), own],
+      [
+        model.material(over).material({ volume: undefined }),
+        model.materials({ Glass: over }).materials({ Glass: { volume: undefined } }),
+        own,
+      ],
+    ] as const
+    const film = yield* prepare(h.world.camera(front).children(...cases.flatMap(([all, named]) => [all, named])))
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const optics = layout.flatMap((n) => n.optics ?? [])
+    expect(optics).toHaveLength(cases.length * 2)
+    for (const [i, [, , wanted]] of cases.entries()) {
+      for (const { volume } of optics.slice(i * 2, i * 2 + 2)) expect(volume).toMatchObject(wanted)
+    }
+    expect(optics[4]?.volume?.absorption?.coefficients).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("tells a transmission a picture varies from the number its material says", () =>
+  Effect.gen(function* () {
+    const surfaces = [
+      { triangles: slab.triangles.length / 3, material: { transmission: 0.4, volume: dye }, transmissionMap: lights },
+    ]
+    const model = h.mesh({ ...slab, surfaces })
+    const film = yield* prepare(h.world.camera(front).children(model, model.material({ transmission: 0.4 })))
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const [mapped, said] = layout.flatMap((n) => n.optics ?? [])
+    expect(mapped).toMatchObject({
+      transmission: 0.4,
+      effectiveTransmission: "per pixel",
+      transmissionVariesBy: ["transmissionMap"],
+      effectiveVolume: true,
+    })
+    // The thing's own number is that all over: the picture goes unread.
+    expect(said).toMatchObject({ transmission: 0.4, effectiveTransmission: 0.4 })
+    expect(said).not.toHaveProperty("transmissionVariesBy")
+  }).pipe(Effect.provide(services)),
+)
+
+// A thing lit square on through an index of one, with nothing else in the world: what the renderer
+// draws of its scattering, worked out by integrating its three orders over the depth `span`, each
+// half as strong and half as dimmed on the way in as the one before.
+const lamp = 0.5
+const glow = (absorbed: number, scattered: number, span: number) =>
+  [1, 0.5, 0.25].reduce((sum, order) => {
+    const rate = (absorbed + scattered) * (1 + order)
+    return sum + (order * scattered * (rate === 0 ? span : 1 - Math.exp(-rate * span))) / (rate === 0 ? 1 : rate)
+  }, 0) * lamp
+const lit = (mesh: string, volume: Space.Material["volume"], wall: "black" | "white" = "black"): Space.World => {
+  const shot = through(mesh, { roughness: 1, ...(volume === undefined ? {} : { volume }) })
+  const [behind, thing] = shot.things
+  return {
+    ...shot,
+    light: { direction: [0, 0, 1], color: `color(srgb-linear ${lamp} ${lamp} ${lamp})`, ambient: 0, shadow: false },
+    things: [{ ...behind!, color: wall }, thing!],
+  }
+}
+/** The color of its middle in linear light. */
+const middle = (shot: Space.World) =>
+  Effect.map(drawn(shot), ({ at }) => {
+    const pixel = at(32, 32)
+    expect(pixel[3]).toBe(255)
+    return pixel.slice(0, 3).map(linear)
+  })
+const close = (seen: ReadonlyArray<number>, wanted: ReadonlyArray<number>, within = 0.012) => {
+  for (const [channel, want] of wanted.entries()) expect(Math.abs((seen[channel] ?? -1) - want)).toBeLessThan(within)
+}
+
+it.effect.skipIf(!spaceReady)("scatters what's behind it away by its own distance, absorbing or not", () =>
+  Effect.gen(function* () {
+    const color = "#3C78B4"
+    // In the dark nothing glows: what's left of the white wall is what no part has dimmed.
+    for (const distance of [0.25, 0.5, 2]) {
+      const left = Math.exp(-0.5 / distance)
+      close(yield* middle(through("slab", { volume: { scattering: { distance } } })), [left, left, left])
+      // Both at once dim as one after the other, in either order.
+      const both = { absorption: { color, distance: 0.5 }, scattering: { distance } }
+      close(
+        yield* middle(through("slab", { volume: both })),
+        hex(color).map((c) => c * left),
+      )
+    }
+    // The strongest channel goes `distance`, and the rest farther, whatever the color's brightness.
+    const orange = [1, 0.25, 0]
+    for (const share of [1, 0.1]) {
+      const volume = {
+        scattering: { distance: 0.5, color: `color(srgb-linear ${orange.map((c) => c * share).join(" ")})` },
+      }
+      close(
+        yield* middle(through("slab", { volume })),
+        orange.map((c) => Math.exp(-c)),
+      )
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("glows as its scattering says with nothing absorbed, and less by what is", () =>
+  Effect.gen(function* () {
+    // From nearly clear to as cloudy as milk, each over half a unit.
+    for (const distance of [0.001, 0.05, 0.5, 5, 50]) {
+      const want = glow(0, 1 / distance, 0.5)
+      close(yield* middle(lit("slab", { scattering: { distance } })), [want, want, want])
+    }
+    // Absorbing red alone leaves the light of the other two as it was.
+    const absorption = { color: "color(srgb-linear 0.2 1 1)", distance: 0.5 }
+    const clear = glow(0, 4, 0.5)
+    const pink = yield* middle(lit("slab", { absorption, scattering: { distance: 0.25 } }))
+    close(pink, [glow(-Math.log(0.2) / 0.5, 4, 0.5), clear, clear])
+    // Absorbing alone never glows, and a clear one shows what's behind as it is.
+    close(yield* middle(lit("slab", { absorption })), [0, 0, 0], 1e-6)
+    close(yield* middle(lit("slab", {}, "white")), [1, 1, 1], 1e-6)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "draws milk white, in the deep whatever color it scatters, and tinted where it's thin",
+  () =>
+    Effect.gen(function* () {
+      const color = "#FF9090"
+      const deep = yield* middle(lit("slab", { scattering: { distance: 0.001, color } }))
+      expect(Math.max(...deep) - Math.min(...deep)).toBeLessThan(0.01)
+      const thin = yield* middle(lit("slab", { scattering: { distance: 2, color } }))
+      expect(thin[0]).toBeGreaterThan(1.5 * thin[1]!)
+      // What it absorbs is what colors it there.
+      const absorption = { color: "color(srgb-linear 1 0.5 0.5)", distance: 0.001 }
+      const strawberry = yield* middle(lit("slab", { absorption, scattering: { distance: 0.001 } }))
+      expect(strawberry[0]).toBeGreaterThan(1.3 * strawberry[1]!)
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("stays in range at any distance, whole or open, lit or dark", () =>
+  Effect.gen(function* () {
+    const shortest = 1e-300
+    const longest = 1e300
+    const white = [1, 1, 1]
+    const black = [0, 0, 0]
+    // As far as light goes at all, it's clear, and as near as it goes, nothing comes through.
+    for (const mesh of ["slab", "ball", "sheet"]) {
+      const gray = { color: "#808080" }
+      close(yield* middle(through(mesh, { volume: { scattering: { distance: longest } } })), white)
+      close(yield* middle(through(mesh, { volume: { absorption: { ...gray, distance: longest } } })), white)
+      close(yield* middle(through(mesh, { volume: { scattering: { distance: shortest } } })), black)
+      close(yield* middle(through(mesh, { volume: { absorption: { ...gray, distance: shortest } } })), black)
+      const cloud = glow(0, 1e6, 1)
+      close(yield* middle(lit(mesh, { scattering: { distance: shortest } })), [cloud, cloud, cloud])
+      close(yield* middle(lit(mesh, { scattering: { distance: longest } })), black)
+      // Two channels it neither absorbs nor scatters.
+      const red = { color: "#FF0000", distance: 0.001 }
+      close(yield* middle(lit(mesh, { scattering: red })), [cloud, 0, 0])
+      close(yield* middle(lit(mesh, { scattering: red }, "white")), [cloud, 1, 1])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it("gives the renderer what dims, how far ahead it scatters and what it scatters, and zeros after", () => {
+  const rest = Array.from({ length: 9 }, () => 0)
+  const linear = "color(srgb-linear 0.5 1 0)"
+  const absorption = { color: linear, distance: 2 }
+  const scattering = { color: "color(srgb-linear 0.25 0.5 0)", distance: 4, forward: 0.6 }
+  // A channel of 0 is taken as a ten thousandth, which keeps it finite.
+  const [half, black] = [Math.LN2 / 2, -Math.log(1e-4) / 2]
+  expect(volumeRow({})).toEqual([0, 0, 0, 0, 0, 0, 0, ...rest])
+  expect(volumeRow({ absorption })).toEqual([half, 0, black, 0, 0, 0, 0, ...rest])
+  expect(volumeRow({ scattering })).toEqual([0.125, 0.25, 0, 0.6, 0.125, 0.25, 0, ...rest])
+  expect(volumeRow({ absorption, scattering })).toEqual([half + 0.125, 0.25, black, 0.6, 0.125, 0.25, 0, ...rest])
+})
+
+it("refuses a scattering that scatters no color, and distances that aren't", () => {
+  const read = Schema.decodeUnknownResult(Space.Material)
+  const wrong = (volume: unknown) => {
+    const result = read({ volume })
+    return Result.isFailure(result) ? result.failure.message : ""
+  }
+  for (const color of ["black", "#000000", "color(srgb-linear 0 0 0)"]) {
+    expect(wrong({ scattering: { color, distance: 1 } })).toContain("To scatter less, make its distance longer")
+  }
+  for (const distance of [0, -1, Infinity, Number.NaN]) {
+    expect(wrong({ scattering: { distance } })).toContain("distance")
+    expect(wrong({ absorption: { color: "white", distance } })).toContain("distance")
+  }
+  expect(wrong({ absorption: { color: "white" } })).toContain("distance")
+  expect(wrong({ scattering: { distance: 1, forward: 1 } })).toContain("forward")
+  // A clear one, and one that clears as its color or its distance is animated, are volumes too.
+  for (const volume of [
+    {},
+    { absorption: { color: "white", distance: 1 } },
+    { absorption: { color: "black", distance: 1 } },
+    { scattering: { color: "#000001", distance: 1e9 } },
+  ]) {
+    expect(wrong(volume)).toBe("")
+  }
+})
+
+interface Perhaps {
+  readonly volume?: { readonly scattering?: { readonly distance: number; readonly fwd: number } }
+}
 it("refuses keys a volume doesn't have", () => {
-  // @ts-expect-error a volume has no density
-  h.sphere.material({ volume: { color: "#336699", density: 3 } })
+  // @ts-expect-error a volume has no color of its own: what it absorbs and scatters have
+  h.sphere.material({ volume: { color: "#336699" } })
+  // @ts-expect-error how far light goes before it's `color` is part of what it says
+  h.sphere.material({ volume: { absorption: { color: "#336699" } } })
+  // @ts-expect-error nor does an absorption scatter
+  h.sphere.material({ volume: { absorption: { color: "#336699", distance: 1, forward: 0.5 } } })
   // @ts-expect-error its forwardness is `forward`
-  h.sphere.material({ volume: { scatter: "#336699", anisotropy: 0.5 } })
+  h.sphere.material({ volume: { scattering: { distance: 1, anisotropy: 0.5 } } })
+
+  // In a variable, where nothing but the setter reads its keys, and by a part's name too.
+  const misspelled = { volume: { absorption: { color: "#336699", distance: 1, colour: "#336699" } } }
+  const perhaps: Perhaps = {}
+  const flat = { volume: { distance: 1 } }
+  const right = { volume: { absorption: { color: "#336699", distance: 1 }, scattering: { distance: 1 } } }
+  const cup = h.mesh(slab)
+  // @ts-expect-error `colour` in an absorption
+  cup.material(misspelled)
+  // @ts-expect-error `fwd` in a scattering that may be there
+  cup.material(perhaps)
+  // @ts-expect-error a distance of the volume's
+  cup.material(flat)
+  // @ts-expect-error `colour` in an absorption
+  cup.materials({ Glass: misspelled })
+  // @ts-expect-error `fwd` in a scattering that may be there
+  cup.materials({ Glass: perhaps })
+  // @ts-expect-error a distance of the volume's
+  cup.materials({ Glass: flat })
+  cup.material(right).materials({ Glass: right })
 })

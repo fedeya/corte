@@ -1,10 +1,12 @@
 // A volume: what fills a clear thing, as water, wine or blood fill what holds them. The light
-// through it is dimmed and colored the more of it the light crosses, and with scattering it sends
-// on some of the light it meets, the sun's, the lamps' and the sky's, toward the eye.
+// through it is dimmed the more of it the light crosses, by what it absorbs and by what it scatters
+// aside, and of the light it meets, the sun's, the lamps' and the sky's, it scatters some toward
+// the eye.
 //
 // A thing's volume, from the row after its optics block (engine/layers.ts `volumeRow`): how much
-// of the light it takes from each color for each unit of length the light crosses, how much of
-// that it scatters rather than absorbs, and how much more ahead than aside.
+// each color is dimmed for each unit of length the light crosses, absorbed and scattered together,
+// how much of that is scattered, and how much more ahead than aside. A color may be scattered and
+// not absorbed, or neither.
 struct Volume {
   extinction: vec3f,
   scattering: vec3f,

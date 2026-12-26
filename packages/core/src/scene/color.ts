@@ -148,7 +148,7 @@ export const Opaque = Color.check(
   Schema.makeFilter((input) => parseOpaque(input) !== undefined || "Expected an opaque CSS color for RGB input"),
 )
 
-// A linear attenuation factor close to one accumulates over the entire path.
+// What a medium does to light accumulates over the entire path, so a share close to one counts.
 // Rounding it to an eight-bit display color can lose all absorption.
 export const linearChannels = (input: string): readonly [number, number, number] | undefined => {
   const value = parseCss(input.toLowerCase())
@@ -157,10 +157,20 @@ export const linearChannels = (input: string): readonly [number, number, number]
   return [r, g, b].every((c) => c >= 0 && c <= 1) ? [r, g, b] : undefined
 }
 
-export const Attenuation = Schema.Union([
+/** An opaque color, kept as written where it says linear light, `color(srgb-linear …)`. */
+export const Unrounded = Schema.Union([
   Schema.String.check(Schema.makeFilter((input) => linearChannels(input) !== undefined)),
   Opaque,
 ])
+
+// How light divides between its channels, whatever its brightness: black divides nothing.
+export const Proportions = Unrounded.check(
+  Schema.makeFilter(
+    (input) =>
+      (linearChannels(input) ?? channels(input)).some((channel) => channel > 0) ||
+      `Expected a color with some red, green or blue in it, got ${JSON.stringify(input)}: a scattering's color says how much of each it scatters beside the others. To scatter less, make its distance longer; for none, leave the scattering out`,
+  ),
+)
 
 /** A color's red, green and blue, from 0 to 1. */
 export const channels = (color: string): readonly [number, number, number] => {

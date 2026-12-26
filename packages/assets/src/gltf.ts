@@ -596,8 +596,8 @@ const degrees = (radians: number) => (radians * 180) / Math.PI
  * is its coat, and the coat's textures its coat maps; a coat's texture that can't be laid leaves it
  * uncoated, and a coat roughness's leaves Space's default; its transmission's and thickness's
  * textures are their maps, and one that can't be laid leaves its factor unread. Its volume's
- * attenuation is its volume, where its thickness factor is over 0, and one no light passes into, by
- * a transmission it doesn't have or that can't be laid, says a transmission of 0. Its anisotropy,
+ * attenuation is its volume's absorption, where its thickness factor is over 0, and one no light
+ * passes into, by a transmission it doesn't have or that can't be laid, says a transmission of 0. Its anisotropy,
  * iridescence and sheen are their namesakes, the anisotropy's rotation in degrees, and their
  * textures their maps, by the same rules: a strength's or a color's texture that can't be laid
  * leaves it without, a roughness's leaves Space's default, and a thickness's leaves the film its
@@ -748,7 +748,11 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
       ? { thickness: Math.max(0, volume.getThicknessFactor()) }
       : {}),
     ...(filled
-      ? { volume: { color: `color(srgb-linear ${attenuationColor.join(" ")})`, distance: attenuationDistance } }
+      ? {
+          volume: {
+            absorption: { color: `color(srgb-linear ${attenuationColor.join(" ")})`, distance: attenuationDistance },
+          },
+        }
       : {}),
     ...(normalMap !== undefined && scale !== 1 ? { normalScale: scale } : {}),
     ...(material.getMetallicRoughnessTexture() === null || finish !== undefined

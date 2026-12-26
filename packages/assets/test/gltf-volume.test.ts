@@ -54,7 +54,7 @@ const passing = ({ surfaces: [surface] = [] }: Space.Mesh, material?: Space.Mate
     false,
   ).transmission
 
-const fill = { color: "color(srgb-linear 0.5 0.25 1)", distance: 2 }
+const fill = { absorption: { color: "color(srgb-linear 0.5 0.25 1)", distance: 2 } }
 const thick = { factor: 0.5 }
 
 it.effect.each<readonly [string, Glass, Space.Material["volume"]]>([
@@ -113,9 +113,17 @@ it.effect("says a transmission texture it can't lay, and keeps its surface opaqu
     expect(surface?.unread).toEqual([
       "Its transmission texture isn't drawn: it's laid by texture coordinates 1, and Space lays pictures by the first",
     ])
-    // A film's volume goes over the file's field by field, and light passes as the film says.
-    const volume = { color: "#3C78B4" }
+    // A film's volume goes over the file's part by part, and light passes as the film says.
+    const volume = { scattering: { color: "#3C78B4", distance: 1 } }
     expect(materialOver({ volume }, surface?.material)?.volume).toEqual({ ...fill, ...volume })
+    // And over what an earlier one scatters, field by field. What it absorbs is said whole.
+    const clouded = materialOver({ volume }, surface?.material)
+    expect(materialOver({ volume: { scattering: { distance: 3 } } }, clouded)?.volume).toEqual({
+      ...fill,
+      scattering: { color: "#3C78B4", distance: 3 },
+    })
+    const absorption = { color: "#FFFFFF", distance: 1 }
+    expect(materialOver({ volume: { absorption } }, clouded)?.volume).toEqual({ ...volume, absorption })
     expect(passing(mesh, { volume })).toBe(0)
     expect(passing(mesh, { volume, transmission: 0.4 })).toBe(0.4)
   }),
@@ -129,6 +137,6 @@ it.effect("leaves common glass, and a mapped transmission with no volume, withou
     // With nothing to fill it, an unread transmission stays unsaid, and a film's volume lets light in.
     const unread = yield* read({ transmission: { factor: 1, picture: "unlaid" }, thickness: { factor: 0 } })
     expect(unread.surfaces?.[0]?.material).not.toHaveProperty("transmission")
-    expect(passing(unread, { volume: { color: "#3C78B4" } })).toBe(1)
+    expect(passing(unread, { volume: { scattering: { distance: 1 } } })).toBe(1)
   }),
 )

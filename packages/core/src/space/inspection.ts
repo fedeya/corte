@@ -274,7 +274,16 @@ export interface SpatialContents {
     readonly copies: number
     readonly opacity: number
     readonly transmission: number
+    /**
+     * `transmission` once a uniform metal has blocked its share, or `"per pixel"` where a picture or
+     * a shader changes it across the surface. Worked out from the material: no pixel is measured.
+     */
     readonly effectiveTransmission: number | "per pixel"
+    /**
+     * What changes its `transmission` across the surface, where it's `"per pixel"`: the pictures
+     * that scale it and a shader that may. `transmission` is still the number the material says.
+     */
+    readonly transmissionVariesBy?: ReadonlyArray<"transmissionMap" | "metalnessMap" | "shader">
     readonly ior: number
     readonly thickness: number
     /** 20 over its Abbe number, as its material says it. */
@@ -284,14 +293,29 @@ export interface SpatialContents {
      * bend through.
      */
     readonly effectiveDispersion: number
-    /** What fills it, as its material says it, each field resolved to what's drawn. */
+    /**
+     * What fills it, as its material says it, each field resolved to what's drawn, and as
+     * `coefficients`: how much red, green and blue linear light it takes, or turns aside, a unit
+     * of the world, of what's there. All 0 where it does nothing, as an absorption of white.
+     * Neither is there in a clear one.
+     */
     readonly volume?: {
-      readonly color: string
-      readonly distance: number
-      readonly scatter?: string
-      readonly forward: number
+      readonly absorption?: {
+        readonly color: string
+        readonly distance: number
+        readonly coefficients: readonly [number, number, number]
+      }
+      readonly scattering?: {
+        readonly color: string
+        readonly distance: number
+        readonly forward: number
+        readonly coefficients: readonly [number, number, number]
+      }
     }
-    /** Whether any light passes through to its volume: none without transmission. */
+    /**
+     * Whether its material lets light through to its volume: none without transmission. Where that's
+     * `"per pixel"`, true though a picture may let none through in places.
+     */
     readonly effectiveVolume?: boolean
     readonly roughness: number
     readonly metalness: number

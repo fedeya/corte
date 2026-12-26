@@ -177,26 +177,53 @@ export const opticsBlock = (options: {
 /** Keep the extinction finite for an exactly black channel. */
 const leastThrough = 1e-4
 
+type Volume = NonNullable<Material["volume"]>
+
+const channelsOf = (color: string): V.Vec => linearChannels(color) ?? M.linear(color)
+const none: V.Vec = [0, 0, 0]
+// A distance too short for the GPU's numbers is as good as this many times a unit.
+const most = 1e30
+const each = (color: V.Vec, one: (channel: number) => number): V.Vec => [one(color[0]), one(color[1]), one(color[2])]
+
+/**
+ * How much of each color a volume takes and scatters a unit of the world's length, of what's there:
+ * white light is its absorption's `color` after its `distance`, as glTF's attenuation says it, and
+ * the color it scatters most, scattered once each `distance` on average.
+ */
+export const coefficientsOf = ({ absorption, scattering }: Volume) => {
+  const strongest = (color: V.Vec) => each(color, (channel) => channel / Math.max(...color))
+  return {
+    absorption:
+      absorption === undefined
+        ? none
+        : each(channelsOf(absorption.color), (through) =>
+            through === 1 ? 0 : Math.min(-Math.log(through === 0 ? leastThrough : through) / absorption.distance, most),
+          ),
+    scattering:
+      scattering === undefined
+        ? none
+        : each(strongest(channelsOf(scattering.color ?? white)), (share) =>
+            Math.min(share / scattering.distance, most),
+          ),
+  }
+}
+
+/** A scattering's color where it says none. */
+export const white = "#FFFFFF"
+
 /**
  * The palette row after an optics block that volume.wgsl reads a volume from, sixteen floats: how
- * much of each color it takes a unit of the world's length, from what's left of white light after
- * its `distance`, as glTF's attenuation says it; how much more ahead than aside it scatters; and how
- * much of each color it scatters a unit, its `scatter` of what it takes.
+ * much of each color a unit of the world's length dims, by taking it or scattering it; how much
+ * more ahead than aside it scatters; and how much of each color it scatters a unit.
  */
-export const volumeRow = (volume: NonNullable<Material["volume"]>): ReadonlyArray<number> => {
-  const through = volume.color === undefined ? [1, 1, 1] : (linearChannels(volume.color) ?? M.linear(volume.color))
-  const distance = volume.distance ?? 1
-  const extinction = [0, 1, 2].map((c) => -Math.log(through[c] === 0 ? leastThrough : (through[c] ?? 1)) / distance)
-  const albedo = volume.scatter === undefined ? [0, 0, 0] : M.linear(volume.scatter)
-  const at = (c: number) => extinction[c] ?? 0
+export const volumeRow = (volume: Volume): ReadonlyArray<number> => {
+  const { absorption, scattering } = coefficientsOf(volume)
   return [
-    at(0),
-    at(1),
-    at(2),
-    volume.forward ?? 0,
-    at(0) * (albedo[0] ?? 0),
-    at(1) * (albedo[1] ?? 0),
-    at(2) * (albedo[2] ?? 0),
+    absorption[0] + scattering[0],
+    absorption[1] + scattering[1],
+    absorption[2] + scattering[2],
+    volume.scattering?.forward ?? 0,
+    ...scattering,
     0,
     0,
     0,
