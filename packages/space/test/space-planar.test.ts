@@ -26,6 +26,7 @@ const prepare = (
   position: Space.Vec3 = [0, 3, 8],
   sky = gray,
   fog = false,
+  aim: Space.Vec3 = [0, -1, 0],
 ) =>
   Film.prepare(
     Film.make({
@@ -38,7 +39,7 @@ const prepare = (
             view: (v) =>
               v.space(
                 h.world
-                  .camera({ position, target: [0, -1, 0], projection: { kind: "perspective", fov: 30 } })
+                  .camera({ position, target: aim, projection: { kind: "perspective", fov: 30 } })
                   .environment({
                     ...(fog ? { fog: { color: "#000000", near: 0, far: 18 } } : {}),
                     light: { direction: [0, 1, 0], color: "#000000", ambient: 0, sky, ground: sky, shadow: false },
@@ -184,6 +185,15 @@ it.effect.skipIf(!spaceReady)("fogs the path to the floor only once", () =>
 
 it.effect.skipIf(!spaceReady)("can cross the rest plane away from the displaced sheet", () =>
   Effect.gen(function* () {
+    const pool = floor.geometry({ width: 4, height: 4 }).material(water.with({ rise: 0.1 }))
+    for (const y of [0.13, 0.11, 0.101, 0, -0.101, -0.11, -0.13]) {
+      for (const tilt of [0, 5]) {
+        const aim: Space.Vec3 = [0, y + 30 * Math.tan((tilt * Math.PI) / 180), 0]
+        const shot = yield* look(pool, card.position(aim).scale(3), [0, y, 30], gray, false, aim)
+        expect(shot.passes).toHaveLength(1)
+        expect(shot.image.at(96, 54)[0]).toBeGreaterThan(0)
+      }
+    }
     const far = floor.position([90, 3, 0])
     for (const surface of [far, far.material(water.with({ rise: 0.1 }))]) {
       const shot = yield* look(surface, card)

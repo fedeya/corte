@@ -34,7 +34,7 @@ interface Channel {
   readonly layer: number
 }
 interface Node {
-  displacement?: number
+  displacement?: Envelope
   readonly automatic: boolean
   readonly pass: Description
   readonly outputs: Map<string, Channel>
@@ -82,43 +82,51 @@ const equation = ({ point, normal }: Plane) => {
 // Shader parameter names supplied by a film must start with a letter.
 export const planar = (call: Call | null | undefined) => call?.params["_reflectionPlane"] !== undefined
 
-// The deformation has already moved the vertices in the plane's local space.
-// A triangle reaches its greatest distance from the rest plane at a vertex.
-const height = (positions?: Float32Array) => {
-  let bound = 0
-  if (positions) for (let i = 2; i < positions.length; i += 3) bound = Math.max(bound, Math.abs(positions[i] ?? 0))
-  return bound
-}
-
-// Crossing the extension of a finite sheet is harmless. Near the sheet,
-// test the eye in the same local space as its deformed vertices.
-const overSheet = (eye: Vec3, matrix: M.Affine, thing: Thing, vertices: Float32Array | undefined, margin: number) => {
-  const [x, y] = M.point(M.inverse(matrix), eye)
-  if (!vertices) {
-    const shape = thing.mesh
-    return (
-      typeof shape !== "string" &&
-      shape.kind === "plane" &&
-      Math.abs(x) <= (shape.width ?? 1) / 2 + margin &&
-      Math.abs(y) <= (shape.height ?? 1) / 2 + margin
-    )
-  }
+// Compute the sheet's local bounds once, even among many placements.
+const sheetBounds = (thing: Thing, vertices: Float32Array | undefined, margin: number) => {
   let left = Infinity,
     right = -Infinity,
     top = -Infinity,
-    bottom = Infinity
-  for (let i = 0; i < vertices.length; i += 3) {
-    const u = vertices[i] ?? 0,
-      v = vertices[i + 1] ?? 0
-    left = Math.min(left, u)
-    right = Math.max(right, u)
-    bottom = Math.min(bottom, v)
-    top = Math.max(top, v)
+    bottom = Infinity,
+    height = 0
+  if (vertices) {
+    for (let i = 0; i < vertices.length; i += 3) {
+      const x = vertices[i] ?? 0,
+        y = vertices[i + 1] ?? 0
+      left = Math.min(left, x)
+      right = Math.max(right, x)
+      bottom = Math.min(bottom, y)
+      top = Math.max(top, y)
+      height = Math.max(height, Math.abs(vertices[i + 2] ?? 0))
+    }
+  } else if (typeof thing.mesh !== "string" && thing.mesh.kind === "plane") {
+    right = (thing.mesh.width ?? 1) / 2
+    left = -right
+    top = (thing.mesh.height ?? 1) / 2
+    bottom = -top
   }
-  return x >= left - margin && x <= right + margin && y >= bottom - margin && y <= top + margin
+  return {
+    height: height + margin,
+    // Each row of the inverse transform is a face normal. Distance to
+    // any separating face bounds distance to the sheet from below.
+    gap(eye: Vec3, matrix: M.Affine) {
+      const inverse = M.inverse(matrix)
+      const [x, y] = M.point(inverse, eye)
+      const dx = Math.max(left - x, x - right) - margin
+      const dy = Math.max(bottom - y, y - top) - margin
+      return Math.max(0, dx / Math.hypot(...inverse.slice(0, 3)), dy / Math.hypot(...inverse.slice(4, 7)))
+    },
+  }
 }
 
-type Receiver = Plane & { displacement?: number }
+interface Envelope {
+  readonly height: number
+  readonly slope: number
+}
+const combine = (a: Envelope | undefined, b: Envelope) =>
+  a ? { height: Math.max(a.height, b.height), slope: Math.max(a.slope, b.slope) } : b
+
+type Receiver = Plane & { displacement?: Envelope }
 
 export const forReader = (
   call: Call,
@@ -155,7 +163,7 @@ export const forReader = (
         "A surface mirror needs a flat XY plane. Use h.plane without deformation or supply an explicit mirror plane to Space.pass.",
     })
   }
-  const bound = planar(call) ? call.maxDisplacement + height(moved) : undefined
+  const sheet = planar(call) ? sheetBounds(thing, moved ?? mesh?.positions, call.maxDisplacement) : undefined
   const planes = new Map<string, Receiver>()
   const order: Array<Receiver> = []
   path((parent) => {
@@ -164,14 +172,18 @@ export const forReader = (
     if (Math.hypot(...surface.normal) === 0) throw problem(call.name, "Give the mirror nonzero width and height")
     const key = JSON.stringify(equation(surface))
     const plane: Receiver = planes.get(key) ?? surface
-    if (bound !== undefined) {
+    if (sheet) {
       // Tangent motion stays in the plane, even under shear. Only the
       // component of local z along the transformed normal changes its height.
       const z: Vec3 = [matrix[2] ?? 0, matrix[6] ?? 0, matrix[10] ?? 0]
-      const reach = bound * Math.abs(V.dot(surface.normal, z))
-      const crossing = eye && reach > 0 && Math.abs(V.dot(surface.normal, V.subtract(eye, surface.point))) <= reach
-      const outside = crossing && !overSheet(eye, matrix, thing, moved ?? mesh?.positions, call.maxDisplacement)
-      plane.displacement = Math.max(plane.displacement ?? 0, outside ? 0 : reach)
+      const reach = sheet.height * Math.abs(V.dot(surface.normal, z))
+      const gap = reach > 0 && eye ? sheet.gap(eye, matrix) : 0
+      // Use the tighter separation. Near a distant pool's horizon the
+      // infinite slab can touch the eye even when every vertex is far away.
+      const distance = eye ? Math.abs(V.dot(surface.normal, V.subtract(eye, surface.point))) : 0
+      const envelope =
+        gap > Math.max(0, distance - reach) ? { height: 0, slope: reach / gap } : { height: reach, slope: 0 }
+      plane.displacement = combine(plane.displacement, envelope)
     }
     planes.set(key, plane)
     order.push(plane)
@@ -246,7 +258,7 @@ export class Graph {
         surface?.displacement !== undefined &&
         (key === "_reflectionColor" || key === "_reflectionDepth")
       ) {
-        node.displacement = Math.max(node.displacement ?? 0, surface.displacement)
+        node.displacement = combine(node.displacement, surface.displacement)
       }
       this.nodes.set(pass.name, node)
       if (!reader.names.has(pass.name)) node.readers.push(reader)
@@ -302,18 +314,38 @@ const scaled = (normal: Vec3, k: number): Vec3 => [normal[0] * k, normal[1] * k,
 // Project both slab faces back through the rest mirror. Each face is a
 // homography. With positive depth its extrema are at the corners or where
 // the ray becomes parallel (zero shift). Coordinates in picture heights.
-const padding = (name: string, view: M.View, aspect: number, n: Vec3, distance: number, bound: number) => {
+const padding = (
+  name: string,
+  view: M.View,
+  aspect: number,
+  n: Vec3,
+  distance: number,
+  { height: bound, slope }: Envelope,
+) => {
   if (!view.perspective) throw problem(name, "Planar material reflections need a perspective camera")
   if (bound > 0 && !(distance > bound)) {
     throw problem(name, "Place the camera outside the plane's displacement envelope or reduce maxDisplacement")
   }
   let horizontal = 0,
     vertical = 0
-  if (bound > 0) {
+  if (bound > 0 || slope > 0) {
     const nx = V.dot(n, view.right),
       ny = V.dot(n, view.up),
       nz = V.dot(n, view.forward)
     const f = view.scale
+    // For an exterior sheet convert height / distance to height / depth
+    // using the longest visible ray. Project both extremes about each axis.
+    if (slope > 0) {
+      const ratio = 2 * slope * Math.hypot(1, aspect / (2 * f), 0.5 / f)
+      const z = 1 - ratio * Math.abs(nz)
+      if (z > 0) {
+        horizontal = (ratio * (f * Math.abs(nx) + (aspect / 2) * Math.abs(nz))) / z
+        vertical = (ratio * (f * Math.abs(ny) + 0.5 * Math.abs(nz))) / z
+      }
+      // An exterior sheet can straddle the reflected eye. In that case
+      // use the ordinary field of view and leave uncovered directions sky.
+    }
+    if (bound === 0) return { horizontal, vertical }
     for (const x of [-aspect / 2, aspect / 2]) {
       for (const y of [-0.5, 0.5]) {
         const toward = -nz - (nx * x + ny * y) / f
@@ -336,7 +368,7 @@ const padding = (name: string, view: M.View, aspect: number, n: Vec3, distance: 
   return { horizontal, vertical }
 }
 
-export const viewpoint = (pass: Description, camera: Camera, aspect: number, displacement?: number) => {
+export const viewpoint = (pass: Description, camera: Camera, aspect: number, displacement?: Envelope) => {
   const view = M.viewOf(camera, aspect)
   const surface = pass.mirror ?? pass.clip
   const normal = surface ? V.unit(surface.normal) : ([0, 0, 0] satisfies Vec3)
