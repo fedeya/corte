@@ -1,7 +1,10 @@
 import * as ReaderInstall from "../src/reading/reader-install.ts"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Schema, Stream } from "effect"
+import { Assets, Film, Footage, Video } from "corte-video"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
+import * as Span from "@corte/runtime/Span"
+import { Duration, Effect, FileSystem, Option, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Find from "../src/reading/find.ts"
 import * as Media from "../src/reading/media.ts"
@@ -376,6 +379,110 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         expect(seen.answer).toHaveProperty("changes.length", 1)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
+  )
+
+  it.live(
+    "copies find times from text and JSON into an exact trim, including adjacent pictures and variable rates",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const region = { left: 0, top: 0, right: 64, bottom: 36 }
+        const Screen = Video.view({
+          name: "Replay",
+          props: Schema.Struct({ clip: Footage.Clip }),
+          reads: { time: Video.Time },
+          view: (h) => h.video.clip(h.props.clip, h.reads.time),
+        })
+        const copy = Schema.decodeUnknownSync(Schema.TemplateLiteral([Schema.Finite, " seconds"]))
+        const spans = (description: string) => {
+          const words = description.match(/[\d.]+ seconds/g)
+          const from = copy(words?.[0])
+          const to = copy(words?.[1])
+          expect(Option.isSome(Span.parse(from)) && Option.isSome(Span.parse(to))).toBe(true)
+          return { from, to }
+        }
+        expect(Find.seconds(1e-9)).toBe("0.000000001 seconds")
+        expect(Find.seconds(1.23)).toBe("1.230 seconds")
+        for (const variable of [false, true]) {
+          const name = variable ? "uneven.mp4" : "sixty.mp4"
+          // Three successive changes. Picture 133 is the last change and the first
+          // picture without the words. No still frame to absorb a rounding error.
+          const shifts = variable ? "+gte(N,131)+40*gte(N,132)+7*gte(N,133)" : ""
+          yield* ffmpeg(folder, [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=64x36:r=60:d=2.5,drawbox=x=10:y=10:w=35:h=20:color=black:t=fill:enable='eq(n,131)',drawbox=x=10:y=10:w=35:h=20:color=gray:t=fill:enable='eq(n,132)'",
+            "-vf",
+            `settb=1/12000,setpts='200*N${shifts}'`,
+            "-enc_time_base:v",
+            "1/12000",
+            "-fps_mode",
+            "passthrough",
+            "-c:v",
+            "libx264",
+            name,
+          ])
+          const path = `${folder}/${name}`
+          const { times, end } = yield* Media.scan(yield* Media.probe(path), region)
+          // Supply the recognition result so this runs without an installed OCR model.
+          const reads = [{ first: 131, last: 132, lines: [{ text: "Replay", box: region, confidence: 1 }] }]
+          const [found] = Find.occurrencesOf(reads, "Replay", times, end)
+          if (!found) return expect.fail("missing text")
+          const occurrence = Schema.decodeSync(Schema.fromJsonString(Find.Occurrence))(JSON.stringify(found))
+          const answer = yield* corte(folder, ["find", name, "--changes"])
+          const { changes } = Schema.decodeUnknownSync(Schema.Struct({ changes: Schema.Array(Find.Change) }))(
+            answer.answer,
+          )
+          const [change] = changes
+          if (!change || occurrence.start === undefined || occurrence.end === undefined) {
+            return expect.fail("missing times")
+          }
+          expect(change.frames).toEqual([131, 133])
+          expect(occurrence.frames).toEqual([131, 132])
+          expect([change.start, change.end]).toEqual([occurrence.start, occurrence.end])
+          if (!variable) expect([change.start, change.end]).toEqual([2.183333333, 2.216666667])
+          const text = spans(Find.describeOccurrence(found))
+          expect(spans(Find.describeChange(change))).toEqual(text)
+          const file = Assets.video("Replay", path)
+          for (const trim of [
+            text,
+            { from: Duration.seconds(occurrence.start), to: Duration.seconds(occurrence.end) },
+          ]) {
+            const prepared = yield* Film.prepare(
+              Film.make({
+                video: { width: 64, height: 36, fps: 60 },
+                defaultFont,
+                timeline: () =>
+                  Film.shot(
+                    Screen,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(file, trim)
+                      yield* Effect.sleep("100 millis")
+                      return { clip }
+                    }),
+                  ),
+              }),
+              undefined,
+            )
+            const [source] = prepared.assets.videos.values()
+            if (source?.kind !== "raster") return expect.fail("no source")
+            const shown = yield* Effect.forEach([0, 4], (i) =>
+              Effect.gen(function* () {
+                const scene = yield* prepared.sceneAt(Film.FrameIndex.make(i))
+                const node = scene.root.children.find((item) => item._tag === "Video")
+                if (!node) return expect.fail("missing screen")
+                return (yield* source.frameAt(Duration.seconds(node.time))).index
+              }),
+            )
+            expect(shown).toEqual([131, 132])
+            expect((yield* source.frameAt(trim.to)).index).toBe(133)
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
   )
 
   it.live(

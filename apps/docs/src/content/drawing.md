@@ -877,17 +877,54 @@ export const timeline = Effect.gen(function* () {
 
 Raster footage holds each original picture from its presentation time until the next one starts. A clip held past its end shows the picture just before `to`. In a 30 fps film, `yield* Footage.play(Demo, { rate: 0.25 })` shows all 120 pictures of a second recorded at 120 fps. Change the rate to 1 and it samples pictures 0, 4, 8 and so on. A brief flash can fall between samples even when its sound is heard. A loop starts again at `from` when it reaches `to`. A nest samples its own timeline and holds its last frame before the cut.
 
-Use the original presentation time to start an edit on a particular picture. It is measured from the file start, so a delayed picture stream keeps its offset from sound.
+Copy a time from `corte find`. The text gives source times in a form you can paste into a clip, with up to nine decimal places. At 60 fps, `from: "2.183333333 seconds"` starts on picture 131. Rounding to `"2.183 seconds"` starts one picture earlier. In JSON the same times are numbers in seconds. Convert them with `Duration.seconds` before passing them to the film.
+
+A text occurrence runs from `start` up to but excluding `end`, so use those values as `from` and `to`. For `--changes`, `end` is the **start of the last changed picture**. Using it as `to` leaves that picture out. Both kinds of times follow the file's presentation timestamps, even at a variable rate.
+
+For example, in the 120 fps dial from `benchmarks/footage`, the corner lights up on picture 62 and goes dark again on 63. Run `corte find benchmarks/footage/regular.mp4 --changes --region 30x30+0+0` after generating the recording. The two changes are consecutive. Use the start of the return to dark as the exclusive cut to isolate the flash for one frame at 30 fps.
 
 ```ts
 import { Assets, Footage } from "corte-video"
-import { Effect } from "effect"
 
-export const replay = (file: Assets.VideoFile, video: Assets.RasterVideo) =>
+export const flash = (dial: Assets.VideoFile) =>
+  Footage.play(dial, { from: "0.516666667 seconds", to: "0.525 seconds", rate: 0.25 })
+```
+
+### Reading the start of a picture in code
+
+Use the original presentation time to start an edit on a particular picture. It is measured from the file start, so a delayed picture stream keeps its offset from sound. A request before the first picture returns that picture early. Its `start` still tells you when it first appears in the file. Read the picture before preparing the film. Reading a picture with `frameAt` can require file I/O, which the timeline cannot wait for in film time. The example uses the same file for both steps and releases the decoder once it has the time.
+
+```ts
+import { Assets, Film, Footage, Scene, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+
+const Screen = Video.view({
+  name: "Screen",
+  props: Schema.Struct({ clip: Footage.Clip }),
+  reads: { time: Video.Time },
+  view: (h) => h.video.clip(h.props.clip, h.reads.time),
+})
+
+export const replay = (file: Assets.VideoFile) =>
   Effect.gen(function* () {
-    const picture = yield* video.frameAt("2 seconds")
-    return yield* Footage.play(file, { from: picture.start, rate: 0.25 })
-  })
+    const format = { width: 1280, height: 720, fps: 30 }
+    const { videos } = yield* Assets.load({ videos: [file] }, format)
+    const video = videos.get(Scene.AssetId.make(file.name))
+    if (video?.kind !== "raster") return yield* Effect.fail(new Error("Replay needs raster footage"))
+    const { start } = yield* video.frameAt("2 seconds")
+    return Film.make({
+      video: format,
+      timeline: () =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.play(file, { from: start, rate: 0.25 })
+            yield* Film.until(clip.end)
+            return { clip }
+          }),
+        ),
+    })
+  }).pipe(Effect.scoped)
 ```
 
 WebM and Matroska often record presentation times in milliseconds. A 30 fps file can start at 0, 33, 67 and 100 ms. At 2/30 s or one nanosecond before 67 ms the second picture still shows. The third starts at 67 ms. Playing at the nominal rate can therefore repeat or skip pictures.

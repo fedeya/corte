@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Assets, Film, Footage, Mix, Moment, Movie, type Scene, Skia, Sound, Video } from "corte-video"
+import { Assets, Film, Footage, Mix, Moment, Movie, Scene, Skia, Sound, Video } from "corte-video"
 import { soundtrack } from "../src/audio/placements.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
@@ -319,6 +319,12 @@ describe("Footage", () => {
         ])
         const Offset = Assets.video("Offset", file)
         const prepared = yield* prepare(() => shotOf(Footage.play(Offset, { to: "4 seconds" }), "offset"))
+        const source = prepared.assets.videos.get(Scene.AssetId.make(Offset.name))
+        if (source?.kind !== "raster") return expect.fail("missing video")
+        const first = yield* source.frameAt(Duration.zero)
+        expect(first.index).toBe(0)
+        expect(Duration.toNanosUnsafe(first.start)).toBe(200_000_000n)
+        expect((yield* source.frameAt(first.start)).index).toBe(first.index)
         // Each flash at 1.2 s and 3.2 s of the file, seen and heard on the same frame.
         expect(yield* seenAndHeard(prepared, directory)).toEqual({ seen: [36, 96], heard: [36, 96] })
       }).pipe(Effect.scoped, Effect.provide(services)),

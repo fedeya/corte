@@ -355,6 +355,8 @@ export interface RasterVideo {
   /**
    * Decoded straight-RGBA pixels for the frame showing `at` into the video. Each picture holds from its
    * presentation timestamp up to, but excluding, the next, even at a variable rate.
+   * Before a delayed first picture, this returns the first picture with its actual
+   * positive `start`. After the last starts, this keeps returning it through any audio tail.
    * Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
    * bare number does not compile because Effect reads numbers as milliseconds. Values outside
    * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that

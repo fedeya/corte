@@ -180,7 +180,7 @@ export const find = Command.make(
         const rate = media.kind === "image" ? undefined : Find.rateOf(found.scanned.times, media.headerRate)
         const warnings = Find.rateWarnings(rate)
         const facts = `${shownFile} · ${media.kind}, ${media.width}×${media.height}${
-          media.seconds === undefined ? "" : `, ${media.seconds.toFixed(3)} s`
+          media.seconds === undefined ? "" : `, ${Find.seconds(media.seconds)}`
         }${media.kind === "image" ? "" : `, ${found.scanned.times.length} frames`}${
           rate === undefined ? "" : ` at ${rate.frames} fps${rate.steady ? "" : ", unevenly"}`
         }`

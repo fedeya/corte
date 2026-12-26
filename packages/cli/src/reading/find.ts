@@ -1,3 +1,4 @@
+import { presentationNanos } from "@corte/assets/internal/media"
 import * as Schema from "effect/Schema"
 import { pictureFit } from "@corte/core/internal/picture-fit"
 
@@ -16,6 +17,7 @@ export const Box = Schema.Struct({
 export type Box = typeof Box.Type
 
 const tenth = (value: number) => Math.round(value * 10) / 10
+const sourceSeconds = (time: number) => presentationNanos(time) / 1e9
 const thousandth = (value: number) => Math.round(value * 1000) / 1000
 
 /** A box at a tenth of a pixel. */
@@ -132,8 +134,8 @@ export const changesOf = (
   const close = () => {
     if (open === undefined) return
     changes.push({
-      start: thousandth(times[open.first] ?? 0),
-      end: thousandth(times[open.last] ?? 0),
+      start: sourceSeconds(times[open.first] ?? 0),
+      end: sourceSeconds(times[open.last] ?? 0),
       frames: [open.first, open.last],
       share: Math.round(open.share * 10_000) / 10_000,
       box: unscaled(open.box, scan),
@@ -276,11 +278,11 @@ export const occurrencesOf = (
     const after = times?.[entry.last + 1] ?? end
     done.push({
       line: entry.line,
-      ...(times === undefined ? {} : { start: thousandth(times[entry.first] ?? 0) }),
-      ...(times === undefined || after === undefined ? {} : { end: thousandth(after) }),
+      ...(times === undefined ? {} : { start: sourceSeconds(times[entry.first] ?? 0) }),
+      ...(times === undefined || after === undefined ? {} : { end: sourceSeconds(after) }),
       frames: [entry.first, entry.last],
       box: rounded(entry.box),
-      confidence: Math.round(entry.confidence * 1000) / 1000,
+      confidence: thousandth(entry.confidence),
     })
   }
   for (const read of reads) {
@@ -609,7 +611,10 @@ export const rateWarnings = (rate: Rate | undefined): ReadonlyArray<string> => {
   return warnings
 }
 
-const seconds = (time: number | undefined) => (time === undefined ? "" : `${time.toFixed(3)} s`)
+// Use the full Duration unit, keep exact millisecond times short, and
+// avoid scientific notation for a span as small as one nanosecond.
+export const seconds = (time: number | undefined) =>
+  time === undefined ? "" : `${time.toFixed(9).replace(/0{1,6}$/, "")} seconds`
 const boxText = ({ left, top, right, bottom }: Box) => `[${left}, ${top}, ${right}, ${bottom}]`
 
 /** A change, said: when, how much, where, and whether the region darkened or lightened. */

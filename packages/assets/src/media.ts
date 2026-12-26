@@ -62,15 +62,19 @@ export const reportedPts = (line: string) => {
   return tick === undefined ? undefined : Number(tick)
 }
 
+// Shared with the source times printed by corte find. A timestamp copied
+// into a Duration must land on the same side of the presentation boundary.
+export const presentationNanos = (seconds: number) => Math.round(seconds * 1e9)
+
 /** Last picture already presented at a source time. Compare both sides at
  * Duration precision, without rounding to a container tick or a film frame. */
 export const indexAt = (times: ReadonlyArray<number>, seconds: number) => {
-  const ns = Math.round(seconds * 1e9)
+  const ns = presentationNanos(seconds)
   let lo = 0,
     hi = times.length
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2)
-    if (Math.round((times[mid] ?? Infinity) * 1e9) <= ns) lo = mid + 1
+    if (presentationNanos(times[mid] ?? Infinity) <= ns) lo = mid + 1
     else hi = mid
   }
   return Math.max(0, lo - 1)
