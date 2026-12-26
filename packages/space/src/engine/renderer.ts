@@ -1,7 +1,7 @@
 import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
-import { bindingOf, pieceOf, appliedOver, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
+import { densityOf, bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -173,11 +173,10 @@ interface Piece {
   readonly baseColor: V.Vec
   readonly texture: number
   readonly thicknessTransform?: M.Affine
-  readonly densityTransform?: M.Affine
   readonly pictured: number
   /** Which of its layer maps it has (`LayerMaps`), and what its own colors and ranges say. */
   readonly layerMaps: number
-  readonly own: Layers.Own
+  readonly own: Run
   readonly normalMap: number
   readonly blend: boolean
   readonly glows: boolean
@@ -873,7 +872,7 @@ const prepare = (
           )
         }
       }
-      const outer = appliedOver(override, thing.material)
+      const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
       const surroundings = source !== "sky"
@@ -917,7 +916,7 @@ const prepare = (
         { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
         !!call,
       )
-      const grid = material?.volume?.grid
+      const density = densityOf(override, thing.material, piece.own)
       let column: number | undefined
       const participation = Shadows.participation(thing, { unlit: !!material?.unlit, blends: !!blends, transmission })
       const mode = 4 * frame.graph.layer(layer) + (participation.receive ? 0 : 2) + (material?.unlit === true ? 1 : 0)
@@ -1013,14 +1012,14 @@ const prepare = (
           )
           if (material?.volume !== undefined) {
             frame.palette.push(...Layers.volumeRow(material.volume))
-            if (grid) {
+            if (density) {
+              const { grid, local } = density
               const problem = (message: string) => invalid(here, "materials", "volume.density", message)
               if (column === undefined) {
                 const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
                 column = Computes.scalarColumn(frame, grid.cells, grid.values, sources, "volume.density")
                 frame.densities.add(column)
               }
-              const local = outer?.volume?.grid === undefined ? piece.densityTransform : undefined
               const inverse = M.inverse(local ? M.compose(matrix, local) : matrix)
               if (!inverse.every((n) => Number.isFinite(Math.fround(n)))) {
                 throw problem("volume.density needs an invertible placement. Give every axis a nonzero scale")
@@ -2110,7 +2109,6 @@ export const stage = Effect.fnUntraced(function* (
         pictured,
         layerMaps: layers < 0 ? 0 : Layers.mapsOf(run),
         own: run,
-        ...(run.densityTransform === undefined ? {} : { densityTransform: run.densityTransform }),
         ...(run.thicknessTransform === undefined ? {} : { thicknessTransform: run.thicknessTransform }),
         normalMap,
         blend: alpha === "blend",

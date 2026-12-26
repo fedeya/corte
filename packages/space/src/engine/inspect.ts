@@ -1,7 +1,7 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { bindingOf, runsOf, appliedOver, materialOver, finishOf, plainScattering } from "./surfaces.ts"
+import { densityOf, bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
@@ -167,7 +167,7 @@ const inspectSurfaces = (
     if (part !== undefined && nodes?.[part.node]?.visible === false) continue
     const key = named ? run?.name : undefined
     const { call, override } = bindingOf(thing, run?.name, inherited, at)
-    const outer = appliedOver(override, thing.material)
+    const outer = materialOver(override, thing.material)
     const m = materialOver(outer, run?.material)
     const finish = finishOf(
       outer,
@@ -256,7 +256,7 @@ const inspectSurfaces = (
             ...(call ? (["shader"] as const) : []),
           ]
         : []
-    const grid = m.volume?.grid
+    const grid = densityOf(override, thing.material, run)?.grid
     if (grid && typeof grid.values !== "string") computed.add(grid.values)
     optics.push({
       at,

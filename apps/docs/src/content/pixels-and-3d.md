@@ -2221,7 +2221,12 @@ import { Space } from "corte-video"
 
 const points = Space.list([-0.1, -0.2, 0, 0, 0.1, 0, 0.1, 0.3, 0], { size: 3 })
 const density = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
-export const smoke = Space.tags.box.geometry({ width: 2, height: 2, depth: 2 }).material({
+const { low, high } = density
+const container = Space.combine([{
+  mesh: Space.box({ width: high[0] - low[0], height: high[1] - low[1], depth: high[2] - low[2] }),
+  position: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2],
+}])
+export const smoke = Space.tags.mesh(container).material({
   ior: 1, roughness: 0,
   volume: {
     absorption: { color: "#444444", distance: 1 },
@@ -2231,10 +2236,35 @@ export const smoke = Space.tags.box.geometry({ width: 2, height: 2, depth: 2 }).
 })
 ```
 
-The grid's `low` and `high` are in the object's own coordinates. Its samples must be finite
-and non-negative. Density varies trilinearly between corners and is zero outside the box.
-Omit the grid for density 1 throughout. A density of 2 doubles both absorption and scattering
-per world unit. Scaling the object also scales the distance through it. Neither changes `ior`.
+Only the overlap of the grid and the mesh contributes. The example places a box around
+the actual grid, including its offset from the origin. Moving the whole object moves the
+grid with it. Making the mesh smaller clips the field. Scaling the object scales the
+world distance through it.
+
+- On a `Space.combine` part, give the grid in the part's coordinates before placement.
+  An edit by that name, `.materials({ ink: { volume: { density } } })`, uses the same
+  coordinates. In a nested combination the part that supplied the name sets its frame.
+  A grid inherited from a part keeps the frame where it was given.
+- On the combined mesh, `.material({ volume: { density } })` puts one grid across all
+  its parts, in the combination's coordinates. That is why the example places the box
+  first and paints the combination.
+- On an unskinned glTF drawn directly, each rigid node uses its own local coordinates,
+  including when several nodes share a material. A grid follows rigid placement.
+  It does not deform with individual joints.
+
+Keep `Space.Material` props as JSON and attach the grid in the view with `Space.Paint`
+or on a `Space.Part`. A later `density: undefined` withdraws that setter's edit and
+restores the underlying grid. With no grid the multiplier is 1 throughout the mesh.
+A sample of 2 doubles both absorption and scattering per world unit. Neither changes `ior`.
+
+Each corner must hold a finite non-negative number. A field with negative strengths
+can cut an isosurface, but its final samples must stay non-negative here. Density varies
+trilinearly between corners and is zero outside the grid. For a raw `Space.Grid<3, 1>`,
+use `Space.field.toGrid(raw, { cellSize, low, high })` even if the input uses corners.
+A centered grid interpolates between centers and holds the nearest center up to each
+edge. A corner grid includes both endpoints. Choose a whole number of intervals on
+each axis. Without explicit bounds the sampler adds a margin and aligns to the lattice.
+Resampling can change the field between the original samples.
 
 The GPU integrates each cell the refracted ray crosses inside the mesh, skipping air gaps.
 It places the 24 scattering samples by accumulated density, then uses their world positions
@@ -2243,7 +2273,9 @@ as a uniform volume, with the accumulated optical depth along the view ray.
 Each draw with a grid adds four bytes per sample to the GPU's triangle hierarchy, padded
 to a multiple of 16 bytes. The renderer checks computed values on the GPU.
 In `corte frame --json`, look under `optics[].volume.density` for the producing column,
-sample counts and local bounds, and under `computes` for the runs behind it.
+sample counts and local bounds, and under `computes` for the runs behind it. These are
+the grid bounds before clipping. Inspection does not detect clipping or run computed
+grids to check their values. Render a frame to check those samples.
 
 ### Programmable materials
 

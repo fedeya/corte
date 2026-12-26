@@ -156,17 +156,12 @@ const VolumeGrid = Schema.Struct({
   cells: IsosurfaceShape.fields.cells,
   low: IsosurfaceShape.fields.low,
   high: IsosurfaceShape.fields.high,
-  values: IsosurfaceShape.fields.data,
+  values: Schema.Union([Schema.String.check(Schema.isPattern(/^column\/[0-9a-f]{64}$/)), ComputedColumn]),
 })
 export type VolumeGrid = typeof VolumeGrid.Type
 const Applied = Schema.Struct({
   ...Material.fields,
-  volume: Schema.optionalKey(
-    Schema.Struct({
-      ...Material.fields.volume.schema.fields,
-      density: Schema.optionalKey(Schema.Union([Material.fields.volume.schema.fields.density.schema, VolumeGrid])),
-    }),
-  ),
+  volumeGrid: Schema.optionalKey(VolumeGrid.pipe(Schema.brand("CapturedVolumeGrid"), Schema.toType)),
   layer: Schema.optionalKey(Schema.NonEmptyString),
   shader: Schema.optionalKey(Schema.NullOr(BoundShader)),
 })

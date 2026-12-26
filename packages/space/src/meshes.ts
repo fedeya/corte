@@ -1,6 +1,6 @@
 import * as V from "@corte/runtime/Vector"
 import type * as Assets from "@corte/core/Assets"
-import { type Material, type Mesh, SpaceError, type Surface, type Vec3 } from "@corte/core/Space"
+import { type Mesh, SpaceError, type Surface, type Vec3 } from "@corte/core/Space"
 import { readMesh } from "@corte/assets/internal/meshes"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
@@ -8,7 +8,7 @@ import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as M from "./engine/math.ts"
-import { bakedDensity, bakedThickness, materialOver, runsOf } from "./engine/surfaces.ts"
+import { type PaintedMaterial, bakedDensity, bakedThickness, materialOver, runsOf } from "./engine/surfaces.ts"
 
 /**
  * A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is.
@@ -30,8 +30,10 @@ export interface Part {
    * still do. Setting `anisotropy.strength` keeps the directions from its map.
    * A sheen's `color` replaces its surfaces' sheen colors and tints their
    * sheen color maps, as its `color` tints their pictures.
+   * A `volume.density` grid uses this part's local coordinates, before placement.
+   * Giving it by this part's name with `.materials` uses the same coordinates.
    */
-  readonly material?: Material & { readonly shader?: never }
+  readonly material?: PaintedMaterial & { readonly shader?: never }
   /**
    * The name of every surface it brings, over the names they had, as a thing's `materials` reach
    * it: `"Tires"`. However its mesh changes, the name stays on its triangles.
@@ -87,7 +89,15 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     const baseColor = part.color === undefined ? undefined : M.linear(part.color)
     // What the part says is that all over, as a thing's is: not scaled by its surfaces' maps of it.
     const matrix = M.affine(part)
-    const said = part.material
+    const { volume, ...baseMaterial } = part.material ?? {}
+    const { density, ...channels } = volume ?? {}
+    const said =
+      part.material === undefined
+        ? undefined
+        : volume === undefined
+          ? baseMaterial
+          : { ...baseMaterial, volume: channels }
+
     for (const { material: inner, ...whole } of own) {
       const {
         roughnessMap,
@@ -127,7 +137,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       surfaces.push({
         ...surface,
         ...bakedThickness(matrix, material, prior),
-        ...bakedDensity(matrix, surface, material, said?.volume?.density !== undefined),
+        ...bakedDensity(matrix, surface, part.name, density),
         ...maps,
         ...(baseColor === undefined ? {} : { baseColor }),
         ...(part.name === undefined ? {} : { name: part.name }),

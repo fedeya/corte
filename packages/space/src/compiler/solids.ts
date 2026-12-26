@@ -113,7 +113,7 @@ const place = (mesh: Mesh, matrix: M.Affine): Mesh => {
   const placed = surfaces?.map(({ thicknessTransform, ...surface }) => ({
     ...surface,
     ...bakedThickness(matrix, surface.material, thicknessTransform),
-    ...bakedDensity(matrix, surface, surface.material),
+    ...bakedDensity(matrix, surface),
   }))
   return { ...kept, positions, normals, triangles, ...(placed === undefined ? {} : { surfaces: placed }) }
 }

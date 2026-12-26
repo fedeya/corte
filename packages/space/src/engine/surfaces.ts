@@ -1,5 +1,6 @@
 import * as Result from "effect/Result"
 import type { Material, Mesh, Surface } from "@corte/core/Space"
+import type { SampledGrid } from "../sampled-grid.ts"
 import type { Thing, Reflections, VolumeGrid } from "../world.ts"
 import * as M from "./math.ts"
 import { mirrorCall } from "./mirror.ts"
@@ -11,20 +12,33 @@ import { mirrorCall } from "./mirror.ts"
 export const bakedThickness = (matrix: M.Affine, material: Material | undefined, prior: M.Affine | undefined) =>
   (material?.thickness ?? 0) > 0 ? { thicknessTransform: prior ? M.compose(matrix, prior) : matrix } : {}
 
-// A combined mesh keeps the coordinates of a density supplied by each part.
-// A new density painted on the whole mesh uses the combined coordinates.
-interface DensityPlacement {
+// A surface can inherit its name and its grid from different levels of a combination.
+// Each placement maps from the level that supplied it to the resulting mesh.
+export interface DensityPlacement {
+  readonly namedTransform?: M.Affine
   readonly densityTransform?: M.Affine
+  readonly density?: SampledGrid
+  readonly volumeGrid?: VolumeGrid
 }
+
+export type PaintedMaterial = Omit<Material, "volume"> & {
+  readonly volume?: Omit<NonNullable<Material["volume"]>, "density"> & { readonly density?: SampledGrid }
+}
+
 export const bakedDensity = (
   matrix: M.Affine,
-  surface: Omit<Surface, "material"> & DensityPlacement,
-  material: Material | undefined,
-  replaced = false,
+  surface: Surface & DensityPlacement,
+  name?: string,
+  density?: DensityPlacement["density"],
 ): DensityPlacement => {
-  if (material?.volume?.density === undefined) return {}
-  const prior = replaced ? undefined : surface.densityTransform
-  return { densityTransform: prior ? M.compose(matrix, prior) : matrix }
+  const place = (prior?: M.Affine) => (prior ? M.compose(matrix, prior) : matrix)
+  const named = name === undefined ? surface.namedTransform : undefined
+  const prior = density === undefined ? surface.densityTransform : undefined
+  const field = density ?? surface.density
+  return {
+    ...((name ?? surface.name) === undefined ? {} : { namedTransform: place(named) }),
+    ...(field === undefined ? {} : { density: field, densityTransform: place(prior) }),
+  }
 }
 
 interface Grid {
@@ -44,26 +58,7 @@ export const packedGrid = (a: Grid, b: Grid) => {
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
 }
 
-type Finish = Material & { readonly volume?: { readonly grid?: VolumeGrid } }
-type Volume = NonNullable<Finish["volume"]>
-
-// A captured material refers to the column made by the compiler. Keep it
-// separate from a grid still being placed by Space.combine.
-type Applied = NonNullable<Thing["material"]>
-const withoutGrid = (paint: Applied): paint is Applied & Material => paint.volume?.density === undefined
-
-const captured = (paint: Thing["material"]): Finish | undefined => {
-  if (!paint || withoutGrid(paint)) return paint
-  const { density, ...channels } = paint.volume ?? {}
-  return {
-    ...paint,
-    volume:
-      density && "cellSize" in density ? { ...channels, density } : { ...channels, ...(density && { grid: density }) },
-  }
-}
-
-export const appliedOver = (outer: Thing["material"], inner: Thing["material"]) =>
-  materialOver(captured(outer), captured(inner))
+type Volume = NonNullable<Material["volume"]>
 
 /**
  * What a scattering says without a word: white, and every way alike. One said over a `false` says
@@ -80,7 +75,7 @@ const volumeOver = (outer: Volume, inner: Volume): Volume => {
  * anisotropy's, iridescence's, sheen's, volume's and its scattering's too. An absorption goes over
  * whole: its color is what's left at its own distance. `false` turns either off.
  */
-export const materialOver = (outer: Finish | undefined, inner: Finish | undefined): Finish | undefined => {
+export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner
   if (inner === undefined) return outer
   const { coat, anisotropy, iridescence, sheen, volume } = outer
@@ -208,6 +203,14 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
     }
   }
   return next === total ? Result.succeed(split) : Result.fail(`No model part owns triangle ${next}`)
+}
+
+// Use the frame of the winning grid even when another edit supplies the other channels.
+export const densityOf = (override: Thing["material"], material: Thing["material"], run?: DensityPlacement) => {
+  if (override?.volumeGrid) return { grid: override.volumeGrid, local: run?.namedTransform }
+  if (material?.volumeGrid) return { grid: material.volumeGrid }
+  if (run?.volumeGrid) return { grid: run.volumeGrid, local: run.densityTransform }
+  return undefined
 }
 
 /** A named surface can replace the thing's shader, clear it with null, or just change its layer. */

@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Film, Movie, Space } from "corte-video"
-import { services, skiaOver } from "../../../tests/support.ts"
+import { Film, Movie, Space, Video } from "corte-video"
+import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { prepare } from "./field-check.ts"
+import { model } from "../../../tests/fixtures/gltf-surfaces.ts"
 
 const linear = (c: number) => ((c / 255 + 0.055) / 1.055) ** 2.4
 const h = Space.tags
@@ -131,7 +132,12 @@ it.effect.skipIf(!spaceReady)("matches uniform ink and smoke and leaves empty pa
 it.effect.skipIf(!spaceReady)("checks even negative corners outside the rays drawn", () =>
   Effect.gen(function* () {
     const grid = field((x, y, z) => (x === 1 && y === 0.75 && z === 0.5 ? -0.001 : 1))
-    const failure = yield* Effect.flip(render(scene(grid)))
+    const film = yield* prepare(() => scene(grid))
+    const frame = Film.FrameIndex.make(0)
+    const { layout } = yield* Movie.inspect(film, frame)
+    expect(layout.flatMap((n) => n.optics ?? [])[0]?.volume?.density?.cells).toEqual(grid.cells)
+    const { look } = yield* skiaOver(film.assets)
+    const failure = yield* Effect.flip(look(yield* film.sceneAt(frame)))
     expect(failure.message).toContain("volume.density from Space.field.toGrid.value: 1 of 315")
   }).pipe(Effect.provide(services)),
 )
@@ -342,5 +348,137 @@ it.effect.skipIf(!spaceReady)("keeps refraction and stops density at a hidden su
     const white = clear.at(48, 48)[1] ?? 0
     expect(white).toBeGreaterThan(235)
     expect(Math.abs(linear(image.at(48, 48)[1] ?? 0) / linear(white) - linear(128))).toBeLessThan(0.005)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps the named frame even when a part starts without a grid", () =>
+  Effect.gen(function* () {
+    const density = field((_, __, z) => 1 + 2 * z)
+    const material = { ior: 1, roughness: 0, volume: { absorption: ink } }
+    const part = {
+      name: "ink",
+      mesh: Space.box({ width: 1, height: 1, depth: 1 }),
+      position: [0.5, 0, 0],
+      scale: [1.25, 0.75, 1.5],
+      rotation: [0, 90, 0],
+      material,
+    } as const
+    const direct = Space.combine([{ ...part, material: { ...material, volume: { absorption: ink, density } } }])
+    const bare = Space.combine([part])
+    const base = h.mesh(bare)
+    const edit = { ink: { volume: { density } } }
+    const whole = base.material({ volume: { density } })
+    const reset = { ink: { volume: { density: undefined } } }
+    const nested = (mesh: Space.Mesh) => h.mesh(Space.combine([{ mesh, position: [-0.25, 0, 0] }]))
+    const variants = [
+      h.mesh(direct),
+      base.materials(edit),
+      whole.materials(edit),
+      whole.materials(edit).materials(reset),
+      nested(bare).materials(edit),
+      nested(direct)
+        .materials({ ink: { volume: { density: field(() => 0) } } })
+        .materials(reset),
+    ]
+    const shot = h.world.camera(camera).environment({ sky, light: false })
+    const wall = h.plane
+      .geometry({ width: 5, height: 5 })
+      .position([0, 0, -2])
+      .material({ unlit: true, color: "white" })
+    const film = yield* prepare((age) => shot.children(wall, variants[Math.round(age * 24)]))
+    const { look } = yield* skiaOver(film.assets)
+    const inspect = (frame: Film.FrameIndex) =>
+      Effect.map(Movie.inspect(film, frame), ({ layout }) => layout.flatMap((n) => n.optics ?? []))
+    const draw = (frame: Film.FrameIndex) => Effect.flatMap(film.sceneAt(frame), look)
+    const first = Film.FrameIndex.make(0)
+    const optics = yield* inspect(first)
+    const directImage = yield* draw(first)
+    for (const index of [2, 1, 3, 5, 4, 1]) {
+      const frame = Film.FrameIndex.make(index)
+      const image = yield* draw(frame)
+      expect(yield* inspect(frame)).toEqual(optics)
+      if (index === 3) {
+        // The combined mesh samples along z. Its integral is one.
+        expect(image.at(72, 48)[1]).toBe(128)
+      } else if (index >= 4) {
+        for (const x of [56, 64, 72]) expect(image.at(x - 8, 48)).toEqual(directImage.at(x, 48))
+      } else {
+        expect(image.pixels).toEqual(directImage.pixels)
+      }
+    }
+    expect(directImage.at(72, 48)[1]).toBeLessThan(90)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("round-trips plain materials as film props and binds density in the view", () =>
+  Effect.gen(function* () {
+    const paint: Space.Material = { ior: 1, volume: { absorption: ink, scattering: false } }
+    const json: Schema.Json = paint
+    const codec = Schema.toCodecJson(Space.Material)
+    const encoded = JSON.stringify(yield* Schema.encodeEffect(codec)(paint))
+    expect(yield* Schema.decodeUnknownEffect(codec)(JSON.parse(encoded))).toEqual(json)
+    const density = field(() => 1)
+    const captured = { cells: density.cells, low: density.low, high: density.high, values: "whatever" }
+    // @ts-expect-error A film cannot supply a captured column in a world.
+    const fake: Space.Thing = { mesh: "box", material: { volume: { density: captured } } }
+    expect(Schema.is(Space.Thing)(fake)).toBe(false)
+    // @ts-expect-error A binding belongs to the compiler.
+    const forged: Space.Thing = { mesh: "box", material: { volumeGrid: captured } }
+    expect(Schema.is(Space.Thing)(forged)).toBe(false)
+    const live = { ...paint, volume: { ...paint.volume, density } } satisfies Space.Paint
+    // @ts-expect-error Never silently drop a grid from recorded props.
+    expect(Schema.encodeExit(codec)(live)._tag).toBe("Failure")
+    const Shot = Video.view({
+      name: "Ink",
+      props: Schema.Struct({ paint: Space.Material }),
+      view: (v) =>
+        v.space(h.world.camera(camera).children(box.material(v.props.paint).material({ volume: { density } }))),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 96, height: 96, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, Effect.succeed({ paint }), { length: "1 second" }),
+      }),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.optics ?? [])).toMatchObject([
+      { ior: 1, volume: { absorption: ink, scattering: false, density: { cells: density.cells } } },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("samples both raw layouts at corners and clips the field to the mesh", () =>
+  Effect.gen(function* () {
+    const bounds = { low: [-2, -2, -2], high: [2, 2, 2] } as const
+    for (const at of ["centers", "corners"] as const) {
+      const raw: Space.Grid<3, 1> = Space.grid([0, 2, 0, 2, 0, 2, 0, 2], { ...bounds, cells: [2, 2, 2], at })
+      // @ts-expect-error Neither layout of a generic grid promises a sampled lattice.
+      box.material({ volume: { density: raw } })
+      const density = Space.field.toGrid(raw, { ...bounds, cellSize: 0.5 })
+      const image = yield* render(scene(density))
+      // Only two of the grid's four units along z are inside the mesh.
+      const x = 16.5 / 32
+      const scale = at === "centers" ? 1 : 0.5
+      expect(Math.abs(linear(image.at(64, 48)[1] ?? 0) - linear(128) ** (2 * (1 + scale * x)))).toBeLessThan(0.004)
+      expect(image.at(84, 48)).toEqual([255, 255, 255])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps a mirrored glTF node's local axis on a named edit", () =>
+  Effect.gen(function* () {
+    const mesh = yield* model((doc) => [doc.createMaterial("Ink").setMetallicFactor(0)], { mirrored: true })
+    const density = field((x) => 1 + x)
+    const pane = h.mesh(mesh).material({ ior: 1, roughness: 0, transmission: 1, volume: { absorption: ink } })
+    const shot = h.world.camera(camera).environment({ sky, light: false })
+    const wall = h.plane
+      .geometry({ width: 5, height: 5 })
+      .position([0, 0, -2])
+      .material({ unlit: true, color: "white" })
+    const direct = yield* render(shot.children(wall, pane.material({ volume: { density } })))
+    const named = yield* render(shot.children(wall, pane.materials({ Ink: { volume: { density } } })))
+    expect(direct.pixels).toEqual(named.pixels)
+    expect(named.at(32, 48)[1]).toBeLessThan(named.at(64, 48)[1] ?? 0)
   }).pipe(Effect.provide(services)),
 )

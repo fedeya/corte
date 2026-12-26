@@ -22,6 +22,8 @@ import { isCall, mapRole } from "../shader.ts"
 import type { Checked } from "../engine/copies.ts"
 import { isResource, SampledGrid } from "@corte/core/internal/space-engine"
 import type { Copies, VolumeGrid } from "../world.ts"
+import type { Surface } from "@corte/core/Space"
+import type { DensityPlacement } from "../engine/surfaces.ts"
 import type { WorldResources } from "./resources.ts"
 
 const sampled = Schema.is(Schema.instanceOf(SampledGrid))
@@ -46,7 +48,8 @@ const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknow
   const volume = paint["volume"]
   if (Predicate.hasProperty(volume, "density") && volume.density !== undefined) {
     const { density, ...rest } = volume
-    paint["volume"] = { ...rest, density: yield* volumeGrid(refs, density, here) }
+    paint["volume"] = rest
+    paint["volumeGrid"] = yield* volumeGrid(refs, density, here)
   }
   if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
   const material = {
@@ -302,17 +305,15 @@ const captureGeometry = (refs: WorldResources, geometry: unknown, here: string) 
   }
   if (isResource(geometry) && geometry.data.kind === "mesh" && "positions" in geometry.data.value) {
     const mesh = geometry.data.value
-    const parts = mesh.surfaces
-    if (parts?.some((part) => part.material?.volume?.density !== undefined)) {
+    const parts: ReadonlyArray<Surface & DensityPlacement> | undefined = mesh.surfaces
+    if (parts?.some((part) => part.density !== undefined)) {
       return Effect.gen(function* () {
         const surfaces = yield* Effect.forEach(
           parts,
           Effect.fnUntraced(function* (part) {
-            const volume = part.material?.volume
-            if (volume?.density === undefined) return part
-            const { density, ...rest } = volume
-            const grid = yield* volumeGrid(refs, density, here)
-            return { ...part, material: { ...part.material, volume: { ...rest, grid } } }
+            const { density, ...rest } = part
+            if (density === undefined) return part
+            return { ...rest, volumeGrid: yield* volumeGrid(refs, density, here) }
           }),
         )
         return yield* refs.ref(new Resource({ kind: "mesh", value: { ...mesh, surfaces } }), "mesh", here)
