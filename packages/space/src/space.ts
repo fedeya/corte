@@ -22,7 +22,9 @@ export {
   surfacePoint,
   type PlacementOptions,
 } from "./projection.ts"
+export type { SampledGrid } from "./sampled-grid.ts"
 export { density } from "./density.ts"
+export { field, type Field, type FiniteField } from "./field.ts"
 export { isosurface, type Isosurface } from "./isosurface.ts"
 export { distanceField, DistanceFieldError, type DistanceField } from "./query/distance.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"

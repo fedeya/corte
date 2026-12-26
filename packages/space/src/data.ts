@@ -63,8 +63,8 @@ export const isList = Schema.is(Schema.instanceOf(Data.List<Size, Computed>))
  *
  * `cells` counts the cells on each axis (one, two or three axes), `low` and `high` are the box's
  * corners, and `size` (1 by default) the floats each cell holds. The numbers run x fastest, then
- * y, then z: give `size` times the cells multiplied together, as an array, a `Float32Array` or a
- * `Space.compute` output of that many elements. Each number holds at the middle of its cell
+ * y, then z. Give an array or `Float32Array` with `size` floats per cell, or a
+ * `Space.compute` output with one element of that size per cell. Each value sits at the middle of its cell
  * (`at: "centers"`, the default), so a read at a cell's middle gives its number and a read between
  * cells blends them. With `at: "corners"` the numbers sit on a lattice from `low` to `high`, the
  * first at `low` and the last at `high`, as a color table or heights measured at points are: each
@@ -86,7 +86,13 @@ export function grid<
   V extends Numbers | Computed<1>,
 >(
   values: V,
-  options: { readonly cells: C; readonly low: Axes<C["length"]>; readonly high: Axes<C["length"]>; readonly at?: At },
+  options: {
+    readonly cells: C
+    readonly size?: 1
+    readonly low: Axes<C["length"]>
+    readonly high: Axes<C["length"]>
+    readonly at?: At
+  },
 ): Data.Grid<C["length"], 1, Extract<V, Computed>>
 export function grid<
   const C extends readonly [number] | readonly [number, number] | readonly [number, number, number],

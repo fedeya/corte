@@ -3,29 +3,9 @@ import { Effect, Schema } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { checkSamples, draw, prepare } from "./field-check.ts"
 
-const h = Space.tags
-const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
-const world = h.world.camera(camera).environment({ background: "black" })
-const prepare = (scene: (age: number) => Space.Picture, fps = 24) => {
-  const Shot = Video.view({
-    name: "Density",
-    reads: { time: Video.Time },
-    view: (v) => v.space(scene(v.reads.time.age)),
-  })
-  return Film.prepare(
-    Film.make({
-      video: { width: 96, height: 96, fps },
-      defaultFont: Inter,
-      timeline: () => Film.shot(Shot, { length: "1 second" }),
-    }),
-  )
-}
 const settings = { radius: 0.75, cellSize: 0.125, particleVolume: 0.25 }
-const draw = (field: Space.Grid<3, 1>) =>
-  world.children(
-    h.mesh(Space.isosurface(field, { level: 0.5, inside: "above" })).material({ color: "#FF0000", unlit: true }),
-  )
 const points = Space.list([0, 0, 0], { size: 3 })
 const Drops = Space.compute("Drops", {
   params: Schema.Struct({ separation: Schema.Finite }),
@@ -86,7 +66,10 @@ it.effect.skipIf(!spaceReady)("reconstructs GPU positions and replays a split af
         program: "Space.density",
         count: 31 * 15 * 15,
         params: settings,
-        lists: [{ name: "positions", count: 2, from: "Drops.position" }],
+        lists: [
+          { name: "positions", count: 2, from: "Drops.position" },
+          { name: "coordinates", count: 61 },
+        ],
       },
     ])
     const { look } = yield* skiaOver(film.assets)
@@ -97,17 +80,6 @@ it.effect.skipIf(!spaceReady)("reconstructs GPU positions and replays a split af
     }
   }).pipe(Effect.provide(services)),
 )
-
-const fieldInput = Space.input.grid("field", { dimensions: 3 })
-const Compare = Space.compute("Compare", {
-  attributes: { reference: { size: 1 } },
-  outputs: { error: { size: 1, bounds: { low: [0], high: [0] } } },
-  wgsl: Space.wgsl`
-    let i = input.index;
-    let dims = ${fieldInput.cells}();
-    let cell = vec3u(i % dims.x, i / dims.x % dims.y, i / (dims.x * dims.y));
-    output.error = abs(${fieldInput.load}(cell) - attributes.reference);`,
-})
 
 it.effect.skipIf(!spaceReady)(
   "matches a direct Poly6 sum at every corner, including overlaps, bin boundaries and the empty list",
@@ -136,15 +108,7 @@ it.effect.skipIf(!spaceReady)(
         })
         const volume = reference.reduce((a, b) => a + b, 0) * cellSize ** 3
         expect(volume).toBeCloseTo((positions.length / 3) * particleVolume, 3)
-        const { error } = Compare.with({ field, reference })
-        const film = yield* prepare(() =>
-          world.children(
-            h.points.geometry({ positions: new Float32Array(reference.length * 3), opacities: error, diameter: 0.01 }),
-          ),
-        )
-        const { look } = yield* skiaOver(film.assets)
-        const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
-        expect(image.at(48, 48)).toEqual([0, 0, 0])
+        yield* checkSamples(field, reference)
       }
     }).pipe(Effect.provide(services)),
 )
@@ -186,5 +150,22 @@ it.effect.skipIf(!spaceReady)("samples the same moving particle at 24 and 60 fps
         expect(image.at(48, 48)).toEqual(index === 0 ? [0, 0, 0] : [255, 0, 0])
       }
     }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("samples a narrow kernel at the same decimal corner as an analytic shape", () =>
+  Effect.gen(function* () {
+    const position = [0.9, 0, 0] as const
+    const radius = 1e-7
+    const particleVolume = 1e-21
+    const fluid = Space.density(Space.list(position, { size: 3 }), { radius, particleVolume, cellSize: 0.1 })
+    const peak = Math.fround(((315 / (64 * Math.PI)) * Math.fround(particleVolume)) / Math.fround(radius) ** 3)
+    const cut = Space.field.ball({ position, radius, strength: -peak })
+    const result = Space.field.toGrid(Space.field.sum(fluid, cut), fluid)
+    const count = fluid.cells.reduce((n, m) => n * m, 1)
+    const reference = new Float32Array(count)
+    reference[Math.floor(count / 2)] = peak
+    yield* checkSamples(fluid, reference)
+    yield* checkSamples(result, new Float32Array(count))
   }).pipe(Effect.provide(services)),
 )
