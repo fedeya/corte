@@ -600,6 +600,12 @@ const studio = spaceSource("Flag", {
   textures: {
     // Passes the cutoff, but cannot use the all-opaque texture proof.
     mask: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 254]) },
+    // Only the first three rows are opaque. They stay outside the cone to the panel.
+    border: {
+      width: 1,
+      height: 32,
+      rgba: Uint8Array.from({ length: 128 }, (_, i) => (i % 4 !== 3 || i < 12 ? 255 : 0)),
+    },
     hole: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 0]) },
     solid: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]) },
   },
@@ -1121,6 +1127,27 @@ it.effect.skipIf(!spaceReady)("combines cutouts and rigid shadows on the same se
     const aside = { ...mapped, position: [3, 2, 0] } as const
     const together = yield* draw({ ...flag, others: [aside] })
     expect(together.rgba).toEqual(alone.rgba)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("preserves a narrow reflection while a hole moves across the light", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    // The edge at x=0.3 halfway to the light cuts the reflected direction at x=0.6.
+    const scene = { x: 1.3, receiver: { material: { roughness: 0.1, metalness: 1 } } }
+    const alone = yield* draw(scene)
+    const clear = yield* draw({ ...scene, x: 4 })
+    expect(alone.value).toBeGreaterThan(0.1 * clear.value)
+    expect(alone.value).toBeLessThan(0.9 * clear.value)
+    for (const texture of ["hole", "border"]) {
+      for (const x of [-0.8, -0.5, 0, 0.3, 0.5, 0.8, 0]) {
+        const masked = yield* draw({
+          ...scene,
+          others: [{ mesh: "sheet", rotation: [90, 0, 0], scale: [0.04, 2, 1], position: [x, 2.25, 0], texture }],
+        })
+        expect(masked.rgba).toEqual(alone.rgba)
+      }
+    }
   }).pipe(Effect.provide(services)),
 )
 

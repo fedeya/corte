@@ -239,7 +239,23 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, norma
       let rays = PANEL_RAYS && lamp.ray_count > 0.0 && !panel_open(lamp, origin, u32(lamp.first_ray), u32(lamp.ray_count));
       let maps = lamp.first_view >= 0.0 && (lamp.map_count == 0.0 || !panel_open(lamp, origin, u32(lamp.first_map), u32(lamp.map_count)));
       if (rays || maps) {
-        visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer, specular_share, coat_share, rays, maps);
+        // Split map transmission into a share common to every view and
+        // the remainder. The common share is independent of direction:
+        // trace it exactly as if the cutout weren't there. Only the
+        // remainder needs the rigid test at each fixed map position.
+        var range = vec2f(1.0);
+        if (maps) { range = panel_range(lamp, origin, surface); }
+        visibility = vec3f(0.0);
+        if (range.x > 0.0) {
+          var open = vec3f(1.0);
+          if (rays) {
+            open = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer, specular_share, coat_share, true, false, 0.0);
+          }
+          visibility = open * range.x;
+        }
+        if (range.y > range.x) {
+          visibility += panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer, specular_share, coat_share, rays, true, range.x);
+        }
       }
     }
     out.blocked += lamp.color * matte * (1.0 - visibility.x);
@@ -297,11 +313,33 @@ fn panel_point(lamp: AreaLight, uv: vec2f) -> vec3f {
   return lamp.center + lamp.right * uv.x + lamp.top * uv.y;
 }
 
-// A segment blocked by a rigid triangle contributes zero regardless of
-// the coverage in its map. Combine before weighting any of the lobes.
-fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f, rays: bool, maps: bool) -> f32 {
+// Transmission extrema over the entire map quadrature. Only the two
+// absolute limits together can end the search before the last view.
+fn panel_range(lamp: AreaLight, origin: vec3f, surface: vec3f) -> vec2f {
+  var low = 1.0;
+  var high = 0.0;
+  for (var i = 0u; i < PANEL_VIEWS; i++) {
+    let value = panel_coverage(lamp, i, panel_point(lamp, view_spot(i)), origin, surface);
+    low = min(low, value);
+    high = max(high, value);
+    if (low == 0.0 && high == 1.0) { break; }
+  }
+  return vec2f(low, high);
+}
+
+// A map can cancel a sample outright. Otherwise a rigid triangle
+// blocking the very same segment cancels whatever is left.
+fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f, rays: bool, maps: bool, shared_part: f32) -> f32 {
+  var coverage = 1.0;
+  if (maps) {
+    coverage = panel_coverage(lamp, i, point, origin, surface) - shared_part;
+    if (coverage <= 0.0) { return 0.0; }
+  }
   if (PANEL_RAYS && rays && !visible_segment(origin, point-origin)) { return 0.0; }
-  if (!maps) { return 1.0; }
+  return coverage;
+}
+
+fn panel_coverage(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f) -> f32 {
   let side = 256u;
   let dim = textureDimensions(lamp_maps).x;
   let columns = dim / side;
@@ -379,7 +417,7 @@ fn panel_shift(pixel: vec2f) -> vec2f {
 // others. A reflection narrower than the panel gets more, spread as its own light is. Each sample
 // counts by how often any set would take it, so where one set misses, another still tells,
 // and nothing switches from one to another at a line across the picture.
-fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f, gloss_share: f32, coat_share: f32, rays: bool, maps: bool) -> vec3f {
+fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f, gloss_share: f32, coat_share: f32, rays: bool, maps: bool, shared_part: f32) -> vec3f {
   var total = vec3f(0.0);
   var seen = vec3f(0.0);
   let traced = PANEL_RAYS && !maps;
@@ -429,7 +467,7 @@ fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, sur
       weight *= part;
     }
     total += weight;
-    seen += weight * panel_visible(lamp,i,point,origin,surface,rays,maps);
+    seen += weight * panel_visible(lamp,i,point,origin,surface,rays,maps,shared_part);
   }
   if (gloss_aim.part > 0.0) {
     let more = aimed_visibility(lamp,gloss_aim,cut,at,origin,gloss,shift);
