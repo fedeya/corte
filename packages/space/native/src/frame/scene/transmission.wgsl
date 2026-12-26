@@ -155,12 +155,73 @@ fn plain_glass(in: Lit, front: bool) -> vec4f {
   return transmission_color(in, pane, empty, bent(in, pane.shaded));
 }
 
+// Volumes need both center and centroid. Pack depth and UVs into the
+// unused fourth components so four film columns, sample index and facing
+// still fit the 16 inter-stage variables.
+struct VolumeVertex {
+  @invariant @builtin(position) clip: vec4f,
+  @location(0) world_depth: vec4f,
+  @location(1) normal_u: vec4f,
+  @location(2) local_v: vec4f,
+  @location(3) color: vec4f,
+  @location(4) @interpolate(perspective, centroid) covered: vec3f,
+  @location(5) material: vec4f,
+  @location(6) @interpolate(flat) extra: vec4f,
+  @location(7) coat: vec4f,
+  @location(8) tangent: vec4f,
+  @location(9) tint: vec4f,
+  // @film-fields
+}
+
+@vertex
+fn vs_volume(vertex: Vertex, instance: Instance) -> VolumeVertex {
+  let in = lit_vertex(vertex, instance);
+  var out: VolumeVertex;
+  out.clip = in.clip;
+  out.world_depth = vec4f(in.world, in.depth);
+  out.normal_u = vec4f(in.normal, in.uv.x);
+  out.local_v = vec4f(in.local_position, in.uv.y);
+  out.covered = in.world;
+  out.color = in.color;
+  out.material = in.material;
+  out.extra = in.extra;
+  out.coat = in.coat;
+  out.tangent = in.tangent;
+  out.tint = in.tint;
+  // @film-transfer
+  return out;
+}
+
+fn unpack_volume(in: VolumeVertex) -> Lit {
+  var out: Lit;
+  out.clip = in.clip;
+  out.world = in.world_depth.xyz;
+  out.depth = in.world_depth.w;
+  out.normal = in.normal_u.xyz;
+  out.local_position = in.local_v.xyz;
+  out.uv = vec2f(in.normal_u.w, in.local_v.w);
+  out.color = in.color;
+  out.material = in.material;
+  out.extra = in.extra;
+  out.coat = in.coat;
+  out.tangent = in.tangent;
+  out.tint = in.tint;
+  // @film-transfer
+  return out;
+}
+
+override MULTISAMPLED: bool = false;
+
 // Rasterization rounds projected corners to the sample grid. Recover
 // the intersection of the pixel-center ray with the actual triangle
 // plane. In a close perspective view a small error here moves a distant
 // contact across the edge of a subpixel object.
-fn centered(input: Lit) -> Lit {
-  let plane = cross(dpdx(input.world), dpdy(input.world));
+fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
+  let input = unpack_volume(vertex);
+  let half_depth = 0.5 * fwidth(input.depth);
+  let dx = dpdx(input.world);
+  let dy = dpdy(input.world);
+  let plane = cross(dx, dy);
   let pixel = floor(input.clip.xy) + 0.5;
   let way = ray_of(pixel);
   let denom = dot(plane, way);
@@ -169,11 +230,43 @@ fn centered(input: Lit) -> Lit {
     let at = world_of(view_at(pixel, input.depth));
     out.world = at + way * (dot(plane, input.world - at) / denom);
   }
+  if (!MULTISAMPLED) { return out; }
+
+  // A centroid can move even on an internal diagonal. Keep the precise
+  // center ray wherever it meets this surface, including its neighboring
+  // triangles. Limit the search to the depth swept by this pixel.
+  var offset = vec2f(0.0);
+  if (any(vertex.covered != input.world)) {
+    let span = half_depth / dot(frame.forward, way);
+    let t = find_crossing(out.world, way, -span, !front, true);
+    if (t == NO_HIT) {
+      // At an outline only the centroid is covered. Express its offset in
+      // the triangle plane so the material and cutouts follow it too.
+      out.world = vertex.covered;
+      let delta = out.world - input.world;
+      let area = dot(plane, plane);
+      if (area > 0.0) {
+        offset = vec2f(dot(cross(delta, dy), plane), dot(cross(dx, delta), plane)) / area;
+      }
+    } else {
+      out.world += way * t;
+    }
+    out.depth = (frame.view * vec4f(out.world, 1.0)).z;
+  }
+  // All perspective interpolants are affine in the same triangle plane.
+  out.uv += offset.x * dpdx(input.uv) + offset.y * dpdy(input.uv);
+  out.normal += offset.x * dpdx(input.normal) + offset.y * dpdy(input.normal);
+  out.tangent += offset.x * dpdx(input.tangent) + offset.y * dpdy(input.tangent);
+  out.local_position += offset.x * dpdx(input.local_position) + offset.y * dpdy(input.local_position);
+  out.color += offset.x * dpdx(input.color) + offset.y * dpdy(input.color);
+  out.coat.z += offset.x * dpdx(input.coat.z) + offset.y * dpdy(input.coat.z);
+  out.tint += offset.x * dpdx(input.tint) + offset.y * dpdy(input.tint);
+  // @film-entry
   return out;
 }
 
-fn filled_glass(input: Lit, front: bool, sample: u32) -> vec4f {
-  let in = centered(input);
+fn filled_glass(input: VolumeVertex, front: bool, sample: u32) -> vec4f {
+  let in = volume_entry(input, front);
   var pane = pane_at(in, front);
   var crossed: Medium;
   crossed.through = vec3f(1.0);
@@ -201,7 +294,8 @@ fn filled_glass(input: Lit, front: bool, sample: u32) -> vec4f {
 // it, whatever the order of its triangles. This draws their depths before `fs_filled` draws the
 // surfaces that have them: it keeps what `pane_at` keeps, or what's cut out would hide the rest.
 @fragment
-fn fs_first(in: Lit, @builtin(front_facing) front: bool) {
+fn fs_first(input: VolumeVertex, @builtin(front_facing) front: bool) {
+  let in = volume_entry(input, front);
   var alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) * in.color.a;
   cut(in);
   // @film-coverage
@@ -209,12 +303,12 @@ fn fs_first(in: Lit, @builtin(front_facing) front: bool) {
 }
 
 @fragment
-fn fs_filled(in: Lit, @builtin(sample_index) sample: u32, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+fn fs_filled(in: VolumeVertex, @builtin(sample_index) sample: u32, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   return filled_glass(in, front, sample);
 }
 
 @fragment
-fn fs_count_volume(in: Lit, @builtin(sample_index) sample: u32, @builtin(front_facing) front: bool) -> Counted {
+fn fs_count_volume(in: VolumeVertex, @builtin(sample_index) sample: u32, @builtin(front_facing) front: bool) -> Counted {
   return Counted(filled_glass(in, front, sample), 1.0);
 }
 
@@ -242,8 +336,8 @@ struct Entry {
 }
 
 @fragment
-fn fs_launch(input: Lit, @builtin(front_facing) front: bool) -> Entry {
-  let in = centered(input);
+fn fs_launch(input: VolumeVertex, @builtin(front_facing) front: bool) -> Entry {
+  let in = volume_entry(input, front);
   let pane = pane_at(in, front);
   var out: Entry;
   if (front && pane.shaded.filled && pane.shaded.through > 0.0) {

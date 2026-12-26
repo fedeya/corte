@@ -200,7 +200,7 @@ impl Maker {
     fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32, counted: bool) -> wgpu::RenderPipeline {
         let layout = match mode {
             Mode::Transmission => &self.transmission,
-            Mode::Volume { .. } => &self.volume,
+            Mode::First | Mode::Launch | Mode::Volume { .. } => &self.volume,
             Mode::Boundary => &self.boundary,
             Mode::Record => &self.record,
             Mode::Contact => &self.contact,
@@ -240,7 +240,7 @@ impl Maker {
                 _ => "solid",
             }),
             layout: Some(layout),
-            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some(match mode { Mode::Boundary => "vs_boundary", Mode::Record => "vs_record", Mode::Contact => "vs_contact", _ => "vs_scene" }), compilation_options: Default::default(), buffers: if mode == Mode::Contact { &[] } else { &inputs } },
+            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some(match mode { Mode::Boundary => "vs_boundary", Mode::Record => "vs_record", Mode::Contact => "vs_contact", Mode::First | Mode::Launch | Mode::Volume { .. } => "vs_volume", _ => "vs_scene" }), compilation_options: Default::default(), buffers: if mode == Mode::Contact { &[] } else { &inputs } },
             primitive: wgpu::PrimitiveState { topology: if points { wgpu::PrimitiveTopology::PointList } else { wgpu::PrimitiveTopology::TriangleList }, front_face, cull_mode, ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
             depth_stencil: (!points).then_some(wgpu::DepthStencilState {
@@ -272,9 +272,14 @@ impl Maker {
                     Mode::Solid if samples > 1 => "fs_scene_covered",
                     Mode::Solid => "fs_scene",
                 }),
-                // Compile out the air march and its live values entirely for dry views.
+                // Dry views skip the air march. Single samples skip the edge search.
                 compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: if mode == (Mode::Volume { fog: true }) { &[("REFRACTED_FOG", 1.0)] } else { &[] },
+                    constants: match (samples > 1, mode) {
+                        (true, Mode::Volume { fog: true }) => &[("REFRACTED_FOG", 1.0), ("MULTISAMPLED", 1.0)],
+                        (false, Mode::Volume { fog: true }) => &[("REFRACTED_FOG", 1.0)],
+                        (true, Mode::First | Mode::Launch | Mode::Volume { .. }) => &[("MULTISAMPLED", 1.0)],
+                        _ => &[],
+                    },
                     ..Default::default()
                 },
                 targets: match mode {

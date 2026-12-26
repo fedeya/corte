@@ -88,6 +88,13 @@ fn plane_distance(corner: u32, origin: vec3f, ray: vec3f, inverse: vec3f) -> f32
 // ray. Test both triangles on shared edges inclusively. Taking the nearest
 // distance once keeps a seam from counting twice.
 fn crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool) -> f32 {
+  return find_crossing(origin, ray, start_at, exiting, false);
+}
+
+// A forward search starts strictly after the last crossing. To check
+// coverage, search both ways within the pixel's depth extent, including
+// the origin itself, and take the nearest surface of the same orientation.
+fn find_crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool, symmetric: bool) -> f32 {
   let info = boundary[0];
   let leaves = u32(info.x);
   let winding = info.z * select(1.0, -1.0, exiting);
@@ -95,7 +102,7 @@ fn crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool) -> f32 {
   var closest = NO_HIT;
   var node = 1u;
   loop {
-    if (overlaps(path, node, start_at, closest)) {
+    if (overlaps(path, node, start_at, select(closest, -start_at, symmetric))) {
       if (node < leaves) {
         node *= 2u;
         continue;
@@ -107,7 +114,9 @@ fn crossing(origin: vec3f, ray: vec3f, start_at: f32, exiting: bool) -> f32 {
         let face = triangle_at(path, corner);
         if (face.w * ray[path.axes.z] * winding >= 0.0) { continue; }
         let t = plane_distance(corner, origin, ray, path.inverse);
-        if (t > start_at) { closest = min(closest, t); }
+        if (symmetric) {
+          if (abs(t) <= -start_at && abs(t) < abs(closest)) { closest = t; }
+        } else if (t > start_at) { closest = min(closest, t); }
       }
     }
     // Skip the subtree. Climb past every right child to the next sibling.

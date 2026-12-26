@@ -10,6 +10,7 @@ const slab = Space.box({ width: 1.2, height: 1.2, depth: 0.4 })
 const World = source("Fog", {
   meshes: {
     slab,
+    ball: Space.sphere({ radius: 0.6, segments: 64, rings: 32 }),
     pair: Space.combine([
       { mesh: slab, position: [0, 0, 2] },
       { mesh: slab, position: [0, 0, -9] },
@@ -46,10 +47,15 @@ const scene = {
   lights: [beam],
   fog: { color: "black", near: 5, far: 25, scatter: {} },
 } as const
-const center = Effect.fnUntraced(function* (world: Space.World) {
-  const size = 65
+const side = 257
+const pixels = Effect.fnUntraced(function* (world: Space.World, size = side) {
   const rgba = new Uint8Array(size * size * 4)
   yield* (yield* World[PrepareId]).fill({ width: size, height: size, rgba }, world)
+  return rgba
+})
+const center = Effect.fnUntraced(function* (world: Space.World) {
+  const size = 65
+  const rgba = yield* pixels(world, size)
   const at = ((size * size - 1) / 2) * 4
   return [...rgba.subarray(at, at + 4)]
 })
@@ -62,6 +68,64 @@ const matches = (actual: ReadonlyArray<number>, reference: ReadonlyArray<number>
 }
 
 for (const antialias of [false, true]) {
+  for (const [mesh, turn] of [
+    ["slab", 0],
+    ["slab", 50],
+    ["ball", 0],
+  ] as const) {
+    it.effect.skipIf(!spaceReady)(
+      `keeps the whole beam across the ${mesh} outline at ${turn}° (antialias ${antialias})`,
+      () =>
+        Effect.gen(function* () {
+          const shot = { ...scene, antialias }
+          const bare = yield* pixels({ ...shot, things: [wall] })
+          expect(bare[((side * side - 1) / 2) * 4]).toBeGreaterThan(140)
+          for (const offset of [0, 0.4, 0.7]) {
+            const shift = (offset * scene.camera.projection.height) / side
+            const pane: Space.Thing = { ...clear, mesh, rotation: [0, turn, 0], position: [shift, shift, 2] }
+            const image = yield* pixels({ ...shot, things: [wall, pane] })
+            let error = 0
+            for (const [i, value] of image.entries()) error = Math.max(error, Math.abs(value - bare[i]!))
+            expect(error, JSON.stringify({ mesh, turn, offset })).toBeLessThanOrEqual(3)
+          }
+        }).pipe(Effect.provide(services)),
+    )
+  }
+
+  for (const fog of [false, true]) {
+    it.effect.skipIf(!spaceReady)(`dyes only the covered share of the edge (fog ${fog}, antialias ${antialias})`, () =>
+      Effect.gen(function* () {
+        const { fog: mist, ...dry } = scene
+        const shot = { ...dry, antialias, ...(fog ? { fog: mist } : {}) }
+        const back = fog ? wall : { ...wall, color: "#9a8b6d" }
+        const bare = yield* pixels({ ...shot, things: [back] })
+        // Black absorbs all the covered samples, measuring the uncovered light
+        // without assuming a particular sample pattern. Each covered ray crosses
+        // exactly one absorption distance through this face-on slab.
+        const linear = (byte: number) => {
+          const c = byte / 255
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+        }
+        for (const offset of [0.4, 0.7]) {
+          const shift = (offset * scene.camera.projection.height) / side
+          const draw = (color: string) => {
+            const pane = glass({ volume: { absorption: { color, distance: 0.4 } } })
+            return pixels({ ...shot, things: [back, { ...pane, position: [shift, shift, 2] }] })
+          }
+          const uncovered = yield* draw("black")
+          const tinted = yield* draw("#E0E0E0")
+          let error = 0
+          for (let i = 0; i < bare.length; i += 4) {
+            const light = linear(uncovered[i]!)
+            const expected = light + (linear(bare[i]!) - light) * linear(224)
+            error = Math.max(error, Math.abs(linear(tinted[i]!) - expected))
+          }
+          expect(error).toBeLessThan(0.01)
+        }
+      }).pipe(Effect.provide(services)),
+    )
+  }
+
   for (const [name, solid, shown] of [
     ["wall", wall, true],
     ["sky", aside, true],

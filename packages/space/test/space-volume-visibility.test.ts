@@ -258,6 +258,56 @@ it.effect.skipIf(!spaceReady)("keeps the clear things after a volume free of its
 )
 
 const h = Space.tags
+const look = Effect.fnUntraced(function* (scene: Space.Picture) {
+  const Shot = Video.view({ name: "Cutout", view: (v) => v.space(scene) })
+  const film = yield* Film.prepare(
+    Film.make({
+      video: { width: 64, height: 64, fps: 24 },
+      defaultFont: Inter,
+      timeline: () => Film.shot(Shot, { length: "1 second" }),
+    }),
+  )
+  const { look } = yield* skiaOver(film.assets)
+  return yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+})
+const wall = h.plane.geometry({ width: 8, height: 8 }).position([0, 0, -2]).material({ unlit: true, color: "white" })
+
+it.effect.skipIf(!spaceReady)("evaluates cutouts on the covered part of the volume outline", () =>
+  Effect.gen(function* () {
+    const bounds = Space.shader("Bounds", {
+      // Exercise all four columns alongside the centroid and sample index.
+      attributes: {
+        x: { step: "vertex", size: 1 },
+        y: { step: "vertex", size: 1 },
+        width: { step: "instance", size: 1 },
+        height: { step: "instance", size: 1 },
+      },
+      cutout: Space.wgsl`
+        if (abs(attributes.x) > attributes.width || abs(attributes.y) > attributes.height ||
+            abs(input.localPosition.x) > 1.0 ||
+            any(input.uv < vec2f(0.0)) || any(input.uv > vec2f(1.0))) { discard; }`,
+    }).with({
+      x: slab.positions.filter((_, i) => i % 3 === 0),
+      y: slab.positions.filter((_, i) => i % 3 === 1),
+      width: [1],
+      height: [1],
+    })
+    const shot = h.world
+      .camera({ position: [0, 0, 5], projection: square(2.4) })
+      .environment({ light: false, background: "white", antialias: true })
+    // The slab ends one third of the way across pixel 58, before its center.
+    const pane = h
+      .mesh(slab)
+      .position([-2.4 / (3 * 64), 0, 0])
+      .material(filled)
+    for (const backdrop of [[], [wall]]) {
+      const plain = yield* look(shot.children(...backdrop, pane))
+      const cut = yield* look(shot.children(...backdrop, pane.material(bounds)))
+      for (let x = 0; x < 64; x++) expect(cut.at(x, 32)).toEqual(plain.at(x, 32))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("sees a volume's farther shell where a film's shader takes the nearer one away", () =>
   Effect.gen(function* () {
     const cut = Space.shader("Cut", { cutout: Space.wgsl`if (input.worldPosition.z > 0.0) { discard; }` }).with({})
@@ -268,22 +318,6 @@ it.effect.skipIf(!spaceReady)("sees a volume's farther shell where a film's shad
       composite: { alpha: "blend", wgsl: Space.wgsl`pixel.a = select(1.0, 0.0, input.worldPosition.z > 0.0);` },
     }).with({})
     const glass = { transmission: 1, ior: 1, roughness: 0, volume: dye }
-    const look = Effect.fnUntraced(function* (scene: Space.Picture) {
-      const Shot = Video.view({ name: "Cutout", view: (v) => v.space(scene) })
-      const film = yield* Film.prepare(
-        Film.make({
-          video: { width: 64, height: 64, fps: 24 },
-          defaultFont: Inter,
-          timeline: () => Film.shot(Shot, { length: "1 second" }),
-        }),
-      )
-      const { look } = yield* skiaOver(film.assets)
-      return yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
-    })
-    const wall = h.plane
-      .geometry({ width: 8, height: 8 })
-      .position([0, 0, -2])
-      .material({ unlit: true, color: "white" })
     const shells = (...parts: ReadonlyArray<Space.Part>) => h.mesh(Space.combine(parts)).material(glass)
     for (const projection of lenses) {
       const shot = h.world.camera({ position: [0, 0, 5], projection }).environment({ light: false, sky: dark })

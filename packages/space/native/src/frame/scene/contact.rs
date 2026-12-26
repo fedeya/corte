@@ -14,7 +14,7 @@ pub(crate) struct Paths<T = wgpu::TextureView> {
     pub(in crate::frame) entries: [T; 8],
     routes: T,
     distances: T,
-    results: T,
+    pub(in crate::frame) results: T,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -205,7 +205,7 @@ impl Paths {
         volume: &Batch,
         tree: &wgpu::Buffer,
         solids: &[(&Batch, wgpu::Buffer)],
-    ) -> Result<&wgpu::TextureView> {
+    ) -> Result<()> {
         let device = &scene.gpu.device;
         let groups: Vec<_> = solids
             .iter()
@@ -372,7 +372,7 @@ impl Paths {
         if fog.is_some() {
             launch(encoder, [0, 0, 0, 1]);
         }
-        Ok(&self.results)
+        Ok(())
     }
 }
 

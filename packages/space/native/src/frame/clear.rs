@@ -66,12 +66,15 @@ impl Clear {
                 let paths = if solids.is_empty() { None } else {
                     Some(targets.paths.as_ref().ok_or_else(|| crate::failure("missing contact targets for a visible volume"))?)
                 };
-                self.first_surface(scene, view, targets, encoder, many, instances, batch, depths, paths)?;
-                let hits = if let Some(paths) = paths {
+                // Both draws need the same boundary to locate a covered entry.
+                // The first writes the launches, only the second reads the results.
+                let entry = scene.bind_frame(&view.frame, targets, Some(background), None, Some(&tree), paths.map(|p| &p.results));
+                self.first_surface(scene, view, targets, encoder, many, instances, batch, depths, paths, &entry)?;
+                if let Some(paths) = paths {
                     let pipeline = self.launch[many].get_or_init(|| contact::pipeline(&scene.gpu.device, many != 0));
-                    Some(paths.trace(scene, view, targets, encoder, pipeline, &self.contacts, batch, &tree, &solids)?)
-                } else { None };
-                (Some(scene.bind_frame(&view.frame, targets, Some(background), None, Some(&tree), hits)), depths)
+                    paths.trace(scene, view, targets, encoder, pipeline, &self.contacts, batch, &tree, &solids)?;
+                }
+                (Some(entry), depths)
             } else {
                 (None, &targets.depth)
             };
@@ -123,7 +126,7 @@ impl Clear {
 
     /// The depths of `batch`'s first surface at each sample, over a copy of the solid ones.
     #[allow(clippy::too_many_arguments)]
-    fn first_surface(&self, scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, many: usize, instances: &Instances, batch: &Batch, depths: &wgpu::TextureView, paths: Option<&contact::Paths>) -> Result<()> {
+    fn first_surface(&self, scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, many: usize, instances: &Instances, batch: &Batch, depths: &wgpu::TextureView, paths: Option<&contact::Paths>, entry: &wgpu::BindGroup) -> Result<()> {
         encoder.copy_texture_to_texture(targets.depth.texture().as_image_copy(), depths.texture().as_image_copy(), depths.texture().size());
         let timed = crate::frame::timing::slot();
         let entries: Vec<_> = paths.into_iter().flat_map(|p| &p.entries).map(|view| Some(wgpu::RenderPassColorAttachment {
@@ -142,7 +145,7 @@ impl Clear {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, &view.group, &[]);
+        pass.set_bind_group(0, entry, &[]);
         scene.draw_batches(&mut pass, instances, [batch], Some(view), |batch, shader| {
             let volume = shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume);
             let pipeline = if paths.is_some() { &volume.launch } else { &volume.first };

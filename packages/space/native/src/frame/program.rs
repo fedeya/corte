@@ -268,6 +268,8 @@ impl Definition {
         let mut outputs = String::new();
         let mut record = String::new();
         let mut restore = String::new();
+        let mut entry = String::new();
+        let mut transfer = String::new();
         let mut load = String::new();
         let mut read = Vec::new();
         if !shadow {
@@ -288,6 +290,10 @@ impl Definition {
             writeln!(declarations, "@group(1) @binding({}) var<storage, read> filmColumn{i}: array<f32>;", FIRST_COLUMN + i as u32).unwrap();
             writeln!(members, "  {name}: {ty},").unwrap();
             writeln!(fields, "  @location({}) {qualifier}filmAttr{i}: {ty},", 11 + i).unwrap();
+            writeln!(transfer, "out.filmAttr{i} = in.filmAttr{i};").unwrap();
+            if matches!(step, Step::Vertex) {
+                writeln!(entry, "out.filmAttr{i} += offset.x * dpdx(input.filmAttr{i}) + offset.y * dpdy(input.filmAttr{i});").unwrap();
+            }
             writeln!(outputs, "  out.filmAttr{i} = values.{name};").unwrap();
             let components: Vec<_> = (0..*size).map(|j| format!("filmColumn{i}[{row} * {size}u + {j}u]")).collect();
             writeln!(load, "  values.{name} = {ty}({});", components.join(", ")).unwrap();
@@ -308,6 +314,8 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
 {load}  return values;
 }}").unwrap();
         *source = source.replace("// @film-fields", &fields)
+            .replace("// @film-transfer", &transfer)
+            .replace("// @film-entry", &entry)
             .replace("// @record-fields", &record)
             .replace("// @read-fields", &restore)
             .replace("// @film-varyings", &format!("let values = filmAttributes(vertex, instance);\n  {outputs}"))

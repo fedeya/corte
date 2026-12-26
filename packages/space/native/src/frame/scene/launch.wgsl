@@ -44,7 +44,7 @@ fn launch(@builtin(global_invocation_id) id: vec3u) {
   }
   let origin = vec3f(textureLoad(px, p, sample).r, textureLoad(py, p, sample).r, textureLoad(pz, p, sample).r);
   let normal = vec3f(textureLoad(nx, p, sample).r, textureLoad(ny, p, sample).r, textureLoad(nz, p, sample).r);
-  // Samples of one primitive have the same pixel-center shading.
+  // Share a ray only where the covered origin and refraction agree.
   if (sample != 0 && textureLoad(index, p, 0).r == ior &&
       all(origin == vec3f(textureLoad(px, p, 0).r, textureLoad(py, p, 0).r, textureLoad(pz, p, 0).r)) &&
       all(normal == vec3f(textureLoad(nx, p, 0).r, textureLoad(ny, p, 0).r, textureLoad(nz, p, 0).r))) {
