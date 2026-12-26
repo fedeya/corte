@@ -937,6 +937,10 @@ The clip returned by `Footage.play` now includes `to`, a required Effect `Durati
 
 Regenerate stored `Footage.Clip` JSON and shot props from the original edits. When constructing a clip directly, supply the original exclusive `to` as a `Duration`. Film time rounds independently, so rebuilding it from `end` can select a different picture. Replace `"to" in clip` with `"loop" in clip` to detect a loop. Both kinds now have an out point.
 
+A saved placement with an `end` that contradicts its trim or speed fails at `end`. For example, changing `rate` from 5 to 1 on a five-second source interval also changes its film duration from one second to five. Place it again with `Footage.play` and save the returned clip. A loop has no placed end. Stopping playback leaves the original placement intact.
+
+When both source times round-trip through the film clock exactly, corte takes their difference on that clock before scaling by speed. Otherwise it keeps the difference at nanosecond precision. This keeps a single picture at 120 fps on one 30 fps film frame at quarter speed, while retaining distinct source times even when they map to one film clock tick. A length counted in frames still ends at the counted film boundary.
+
 ### Lottie animations
 
 A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound. A held clip of a Lottie stops on the last film-frame boundary before its out point, or on its in point if that comes later.

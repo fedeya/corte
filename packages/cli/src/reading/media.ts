@@ -242,17 +242,18 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
   const last = times.at(-1)
   const before = times.at(-2)
   const end = media.durationTicks === undefined ? undefined : (times[0] ?? 0) + media.durationTicks * unit
+  const estimate =
+    last === undefined
+      ? undefined
+      : end !== undefined && end > last
+        ? end
+        : before === undefined
+          ? undefined
+          : last + (last - before)
   const scanned: Scanned = {
     times,
     steps,
-    end:
-      last === undefined
-        ? undefined
-        : end !== undefined && end > last
-          ? end
-          : before === undefined
-            ? undefined
-            : last + (last - before),
+    end: estimate === undefined || media.seconds === undefined ? estimate : Math.min(estimate, media.seconds),
   }
   return scanned
 }, Effect.scoped)

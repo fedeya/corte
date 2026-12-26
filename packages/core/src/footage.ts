@@ -24,7 +24,8 @@ import * as Assets from "./assets/assets.ts"
  * video, by its name, where it starts in the film, the source interval from `from` up to but excluding `to`, and how
  * many of the video's seconds it plays a film second, `rate`; and where it's placed to end, `end`,
  * or `loop: true` when it repeats. Test `"loop" in clip` to distinguish them. A Schema, for the props of the
- * view that draws it with `h.video.clip(clip, h.reads.time)`; a shot returns what `play` or `loop`
+ * view that draws it with `h.video.clip(clip, h.reads.time)`. If a saved `end` contradicts the trim
+ * and rate, place the clip again with `Footage.play`. A shot returns what `play` or `loop`
  * returned, which is one.
  *
  * @category models

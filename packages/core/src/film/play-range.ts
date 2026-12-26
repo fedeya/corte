@@ -4,6 +4,7 @@ import * as Option from "effect/Option"
 import type * as Types from "effect/Types"
 import type { PlayRange } from "../footage.ts"
 import { rates } from "./footage-clip.ts"
+import * as Placement from "./play-time.ts"
 import * as Span from "@corte/runtime/Span"
 import type { InvalidValueError } from "./timing.ts"
 import * as Timeline from "./timeline.ts"
@@ -34,8 +35,6 @@ const read = (kind: Kind, name: string, field: string, input: Span.PictureSpan) 
       )
 }
 
-// Allow a microsecond of rounding at a file's end.
-const atEnd = 1e-6
 const seconds = (value: number) => Duration.format(Duration.seconds(value))
 
 /** Resolve the source interval and its duration in the film together, before placing any media. */
@@ -74,8 +73,8 @@ export const rangeOf = Effect.fnUntraced(function* (kind: Kind, name: string, so
         `${name} plays for ${String(options.length)}: a clip's length is some time, finite and more than none`,
       )
     }
-    to = Duration.toSeconds(Duration.seconds(from + film * rate))
-    if (to > source + atEnd) {
+    to = Duration.toSeconds(Placement.outPoint(from, film, rate))
+    if (to > source + Placement.atEnd) {
       return yield* Timeline.refuse(
         kind,
         `${name} plays for ${String(options.length)} at a rate of ${rate} from ${seconds(from)}: that's ${seconds(film * rate)} of it, past its end, ${seconds(source)}. Play it for ${seconds((source - from) / rate)} at most, or from earlier`,
@@ -83,7 +82,7 @@ export const rangeOf = Effect.fnUntraced(function* (kind: Kind, name: string, so
     }
   } else if ("to" in options) {
     const out = yield* read(kind, name, "to", options.to)
-    if (out <= from || out > source + atEnd) {
+    if (out <= from || out > source + Placement.atEnd) {
       return yield* Timeline.refuse(
         kind,
         `${name} plays to ${String(options.to)}: a clip ends after where it starts, ${seconds(from)}, and by its end, ${seconds(source)}`,
@@ -91,10 +90,10 @@ export const rangeOf = Effect.fnUntraced(function* (kind: Kind, name: string, so
     }
     to = out
   }
-  to = Math.min(to, source)
-  const at = (time: number) => Duration.seconds((time - from) / rate)
-  // A round trip through playback speed and source time can move a frame edge by a nanosecond.
-  const length = counted ?? at(to)
+  to = Duration.toSeconds(Duration.seconds(Math.min(to, source)))
+  const length = counted ?? Placement.elapsed(from, to, rate)
+  // A frame count places the end directly, even if the source ended just short.
+  const at = (time: number) => (time === to ? length : Placement.elapsed(from, time, rate))
   if (Duration.isZero(length)) {
     return yield* Timeline.refuse(kind, `${name} plays for less than a nanosecond: select a longer range`)
   }

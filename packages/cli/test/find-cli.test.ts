@@ -381,6 +381,34 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
     120_000,
   )
 
+  it.live("bounds a final VFR occurrence by the file end after a long gap", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      yield* ffmpeg(folder, [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=white:s=64x36:r=10:d=0.4",
+        "-vf",
+        "setpts='N+7*gte(N,3)'",
+        "-fps_mode",
+        "passthrough",
+        "-c:v",
+        "ffv1",
+        "tail.mkv",
+      ])
+      const media = yield* Media.probe(`${folder}/tail.mkv`)
+      const box = { left: 0, top: 0, right: 64, bottom: 36 }
+      const { times, end } = yield* Media.scan(media, box)
+      expect(times).toEqual([0, 0.1, 0.2, 1])
+      const reads = [{ first: 3, last: 3, lines: [{ text: "End", box, confidence: 1 }] }]
+      const [hit] = Find.occurrencesOf(reads, "End", times, end)
+      expect(hit?.end).toBe(1.1)
+      expect(hit?.end).toBe(media.seconds)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.live(
     "copies find times from text and JSON into an exact trim, including adjacent pictures and variable rates",
     () =>

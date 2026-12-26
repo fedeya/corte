@@ -1,3 +1,4 @@
+import * as Placement from "./play-time.ts"
 import * as PlaybackId from "./playback-id.ts"
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
@@ -17,27 +18,35 @@ const validRange = ({ from, to }: { readonly from: Duration.Duration; readonly t
   (Duration.isFinite(from) && !Duration.isNegative(from) && Duration.isFinite(to) && Duration.isLessThan(from, to)) ||
   "A clip needs finite source times with 0 <= from < to. The out point is exclusive."
 
+// A struct normally discards unknown properties. Reject the other branch's
+// discriminator before stripping extras such as a live placement's stop effect.
+const exclusive = <const Fields extends Schema.Struct.Fields>(fields: Fields, absent: "loop" | "end") =>
+  Schema.Struct<Fields>({ ...fields, [absent]: Schema.optionalKey(Schema.Never) })
+
 /**
  * A clip of a video in the film, as `Footage.play` placed it: the video, by its name, where the
  * clip starts and is placed to end in the film, its source interval, and how many of
  * the video's seconds it plays a film second.
  */
-export const Placed = Schema.Struct({
-  /** The name of the video, as `Assets.video` made it, or of the nest, as `Film.nest` named it. */
-  video: Schema.String,
-  /** The sound or nest placement in this cut, supplied by Footage.play. Keep it with the clip. */
-  playback: Schema.optionalKey(PlaybackId.Picture),
-  /** Where it starts in the film. */
-  start: Moment.Moment,
-  /** Where it's placed to end: `stop` doesn't move it. */
-  end: Moment.Moment,
-  /** The video's time at its start: its in point. */
-  from: Schema.Duration,
-  /** The exclusive source out point, even when length or the source duration supplied it. */
-  to: Schema.Duration,
-  /** The video's seconds it plays a film second: 1 as it was shot, 2 twice as fast. */
-  rate: Schema.Finite.check(Schema.isBetween(rates)),
-}).check(Schema.makeFilter(validRange))
+export const Placed = exclusive(
+  {
+    /** The name of the video, as `Assets.video` made it, or of the nest, as `Film.nest` named it. */
+    video: Schema.String,
+    /** The sound or nest placement in this cut, supplied by Footage.play. Keep it with the clip. */
+    playback: Schema.optionalKey(PlaybackId.Picture),
+    /** Where it starts in the film. */
+    start: Moment.Moment,
+    /** Where it's placed to end: `stop` doesn't move it. */
+    end: Moment.Moment,
+    /** The video's time at its start: its in point. */
+    from: Schema.Duration,
+    /** The exclusive source out point, even when length or the source duration supplied it. */
+    to: Schema.Duration,
+    /** The video's seconds it plays a film second: 1 as it was shot, 2 twice as fast. */
+    rate: Schema.Finite.check(Schema.isBetween(rates)),
+  },
+  "loop",
+).check(Schema.makeFilter(validRange), Schema.makeFilter(Placement.validEnd))
 export type Placed = typeof Placed.Type
 
 /**
@@ -45,17 +54,20 @@ export type Placed = typeof Placed.Type
  * starts in the film, the part of the video it repeats, from `from` to `to`, and how many of the
  * video's seconds it plays a film second. It has no end: it goes on until its shot does.
  */
-export const Looped = Schema.Struct({
-  video: Schema.String,
-  playback: Schema.optionalKey(PlaybackId.Picture),
-  start: Moment.Moment,
-  /** The video's time it starts each time round: its in point. */
-  from: Schema.Duration,
-  /** The video's time it goes back to `from` at: its out point. */
-  to: Schema.Duration,
-  rate: Schema.Finite.check(Schema.isBetween(rates)),
-  loop: Schema.Literal(true),
-}).check(Schema.makeFilter(validRange))
+export const Looped = exclusive(
+  {
+    video: Schema.String,
+    playback: Schema.optionalKey(PlaybackId.Picture),
+    start: Moment.Moment,
+    /** The video's time it starts each time round: its in point. */
+    from: Schema.Duration,
+    /** The video's time it goes back to `from` at: its out point. */
+    to: Schema.Duration,
+    rate: Schema.Finite.check(Schema.isBetween(rates)),
+    loop: Schema.Literal(true),
+  },
+  "end",
+).check(Schema.makeFilter(validRange))
 export type Looped = typeof Looped.Type
 
 /**

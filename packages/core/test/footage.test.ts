@@ -1342,3 +1342,146 @@ it("rejects missing, empty and reversed source intervals for both kinds of clip"
     expect(isClip({ ...clip, to: Duration.zero })).toBe(false)
   }
 })
+
+it.effect(
+  "places copied high-speed cuts on one film frame, before a shot or at the end",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "dial", { rate: "120" })
+      const dial = Assets.video("Dial", file)
+      const next = Video.view({ name: "Next", view: (h) => h.group() })
+      const intervals = [
+        { from: "0.516666667 seconds", to: "0.525 seconds", rate: 0.25 },
+        { from: "0.533333333 seconds", to: "0.541666667 seconds", rate: 0.25 },
+      ] as const
+      for (const cut of intervals) {
+        const dub = Sound.synth("Dub", { length: "4 seconds", points: { stop: cut.to }, render: () => 0 })
+        for (const followed of [false, true]) {
+          const prepared = yield* prepare(() =>
+            Effect.gen(function* () {
+              yield* Film.shot(
+                Screen,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(dial, cut)
+                  const audio = yield* Sound.play(dub, cut)
+                  expect(clip.end).toEqual(Moment.fromFrameUnsafe(1, Moment.FrameRate.make(fps)))
+                  expect(clip.at(cut.to)).toEqual(clip.end)
+                  expect(clip.at(clip.to)).toEqual(clip.end)
+                  expect(audio.at("stop")).toEqual(clip.end)
+                  expect(audio.end).toEqual(clip.end)
+                  yield* Film.until(clip.end)
+                  return { clip, title: "Flash" }
+                }),
+              )
+              if (followed) yield* Film.shot(next, { length: "1 frame" })
+            }),
+          )
+          expect(prepared.video.durationInFrames).toBe(followed ? 2 : 1)
+          expect(prepared.shots.map((s) => s.startFrame)).toEqual(followed ? [0, 1] : [0])
+          expect(prepared.layout.timing.sounds.map((s) => s.end.flicks)).toEqual([23_520_000, 23_520_000])
+        }
+      }
+      yield* prepare(() =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            // These two distinct nanoseconds round to the same source flick.
+            const tiny = yield* Footage.play(dial, {
+              from: Duration.nanos(66_666_666n),
+              to: Duration.nanos(66_666_667n),
+              rate: 0.25,
+            })
+            expect(tiny.end).toEqual(Moment.makeUnsafe(Duration.nanos(4n)))
+            expect(tiny.at(tiny.to)).toEqual(tiny.end)
+            const clip = yield* Footage.play(dial, { from: "0.533333333 seconds", length: "1 frame", rate: 0.25 })
+            expect(clip.end.flicks).toBe(23_520_000)
+            expect(clip.at(clip.to)).toEqual(clip.end)
+            yield* Film.until(clip.end)
+            return { clip, title: "Counted" }
+          }),
+        ),
+      )
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  30_000,
+)
+it("rejects contradictory edits at end even when a saved clip also claims to loop", () => {
+  const clip = {
+    video: "Demo",
+    start: Moment.zero,
+    end: Moment.makeUnsafe("1 second"),
+    from: Duration.zero,
+    to: Duration.seconds(5),
+    rate: 5,
+  }
+  const codec = Schema.toCodecJson(Footage.Clip)
+  const original = Schema.encodeSync(codec)(clip)
+  expect(Schema.decodeSync(codec)(original)).toEqual(clip)
+  const stale = { ...original, rate: 1 }
+  const read = Schema.decodeUnknownSync(codec)
+  expect(() => read(stale)).toThrow(/Expected end at 3528000000 flicks.*received 705600000.*Footage\.play/)
+  expect(() => read(stale)).toThrow(/\["end"\]/)
+  expect(() => read({ ...stale, loop: true })).toThrow()
+  expect(Schema.is(Footage.Clip)({ ...clip, rate: 1, loop: true })).toBe(false)
+  expect(Schema.is(Footage.Clip)({ ...clip, end: Moment.zero })).toBe(false)
+  // A counted end may be clamped at the source end by at most one microsecond.
+  const valid = Schema.is(Footage.Clip)
+  expect(valid({ ...clip, to: Duration.nanos(4_999_999_000n) })).toBe(true)
+  expect(valid({ ...clip, to: Duration.nanos(4_999_998_999n) })).toBe(false)
+  expect(valid({ ...clip, to: Duration.nanos(5_000_000_100n) })).toBe(false)
+})
+
+it.effect(
+  "round-trips stopped and counted clips, implicit nest ends and clamped source cuts without a film rate",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+      const silent = Assets.video("Silent", (yield* recording(directory, "silent", { rate: "30", silent: true })).file)
+      const heard = Assets.video("Heard", (yield* recording(directory, "heard", { rate: "30" })).file)
+      const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
+      const codec = Schema.toCodecJson(Footage.Clip)
+      const verify = Effect.fnUntraced(function* (clip: Footage.Playing) {
+        yield* clip.stop
+        const encoded = yield* Schema.encodeEffect(codec)(clip)
+        const decoded = yield* Schema.decodeUnknownEffect(codec)(JSON.parse(JSON.stringify(encoded)))
+        expect(decoded).toMatchObject({ start: clip.start, end: clip.end, rate: clip.rate })
+        expect(Duration.toNanosUnsafe(decoded.to)).toBe(Duration.toNanosUnsafe(clip.to))
+        expect(clip.at(clip.to)).toEqual(clip.end)
+      })
+      for (const fps of [29, 30_000 / 1001]) {
+        for (const rate of [0.1, 10]) {
+          const frame = Moment.fromFrameUnsafe(1, Moment.FrameRate.make(fps))
+          const length = Duration.seconds(Moment.toSeconds(frame) * rate - 250e-9)
+          yield* Film.prepare(
+            Film.make({
+              video: { ...video, fps },
+              defaultFont,
+              timeline: () =>
+                Effect.gen(function* () {
+                  const nested = yield* Film.nest("Short", Film.shot(Blank, { length }), { size: full })
+                  yield* Film.shot(
+                    Blank,
+                    Effect.gen(function* () {
+                      const counted = yield* Footage.play(nested, { length: "1 frame", rate })
+                      expect(counted.end).toEqual(frame)
+                      expect(Duration.toSeconds(counted.to)).toBeLessThan(Moment.toSeconds(frame) * rate)
+                      yield* verify(counted)
+                      yield* verify(yield* Footage.play(nested, { rate }))
+                      for (const file of [silent, heard]) {
+                        yield* verify(
+                          yield* Footage.play(file, { length: "2 frames", rate, from: "0.516666667 seconds" }),
+                        )
+                        yield* verify(yield* Footage.play(file, { rate, from: "0.533333333 seconds" }))
+                      }
+                      yield* Effect.sleep("100 millis")
+                    }),
+                  )
+                }),
+            }),
+            undefined,
+          )
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  30_000,
+)
