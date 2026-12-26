@@ -404,7 +404,7 @@ export default Film.make({
 - A voice's class takes its own `gain`, `pan`, `filters` and the dialogue group it goes `through`, for every line it says (see [The mix](#the-mix)).
 - A voice that isn't cast is a compile error at `Film.entry`, naming the voice.
 
-Each take is cached by its text, voice, speed and intensity, so a line is synthesized once until you change it.
+Each take is cached by its text, voice, speed, intensity and direction, so a line is synthesized once until you change it.
 
 ### Speech models
 
@@ -421,9 +421,46 @@ bun add onnxruntime-node phonemizer      # their runtimes
 | `supertonic-3` | 31 languages, Spanish among them | `F1`–`F5`, `M1`–`M5` | 401 MB | OpenRAIL-M |
 | `kokoro` | English, American and British | `af_heart` and 27 more | 340 MB | Apache-2.0 |
 | `kitten-nano` | English, the lightest | `Leo`, `Bella` and 6 more | 28 MB | Apache-2.0 |
-| `chatterbox` | 19 languages, Spanish among them; acts a line | `default`, or one copied from a recording | 1.6 GB | MIT |
+| `chatterbox` | 19 languages, Spanish among them; acts a line | `default`, one copied from a recording, or a designed one it copies | 1.6 GB | MIT |
+| `qwen3-tts` | 10 languages, Spanish among them; each line directed in words | one designed from a description | 2.2 GB | Apache-2.0 |
 
-All four run on the CPU and say a line the same way every time. The first three are faster than real time; Chatterbox is slower, three to five seconds for each second it says, and keeps its own pace, so its lines take no `speed`. Chatterbox reads text through `@huggingface/tokenizers`: `bun add onnxruntime-node @huggingface/tokenizers`. Supertonic's license asks you to disclose that the voice is machine-generated and not to impersonate anyone without consent.
+All five run on the CPU and say a line the same way every time. The first three are faster than real time; Chatterbox and Qwen3-TTS are slower, two to five seconds for each second they say, and keep their own pace, so their lines take no `speed`. They read text through `@huggingface/tokenizers`: `bun add onnxruntime-node @huggingface/tokenizers`. Supertonic's license asks you to disclose that the voice is machine-generated and not to impersonate anyone without consent.
+
+### A voice designed from a description
+
+A character's voice can be described instead of picked from a list, as a casting director describes the actor a role needs. `Speech.designed` makes that voice, and two models say it:
+
+- `qwen3-tts` makes it anew for each line, so each line can take a `direction`: how it's said, in words.
+- `chatterbox` copies it from a recording `qwen3-tts` makes of it once: every line is exactly the same voice, acted only by its `intensity`. Both models need to be installed.
+
+```ts
+import { Effect } from "effect"
+import { Film, Speech, Video } from "corte-video"
+
+const captain = Speech.designed("An old pirate captain with a deep, gravelly, raspy voice, slightly drunk and theatrical.")
+
+class Captain extends Speech.Voice<Captain>()("film/Captain", { speaker: "CAPTAIN", acts: ["direction"] }) {}
+class Parrot extends Speech.Voice<Parrot>()("film/Parrot", { speaker: "PARROT", acts: ["intensity"] }) {}
+
+const Deck = Video.view({ name: "Deck", view: (h) => h.group() })
+
+export const timeline = Film.shot(
+  Deck,
+  Effect.gen(function* () {
+    yield* Captain.say("Bienvenidos a bordo, marineros de agua dulce.")
+    yield* Captain.say("No hagas ruido, que nos van a escuchar.", { direction: "Whispering, terrified." })
+    yield* Parrot.say("¡Nos van a escuchar!", { intensity: 1.6 })
+  }),
+)
+
+export const cast = [
+  Captain.toLayer(Speech.model("qwen3-tts", { voice: captain, language: "es" })),
+  // The parrot repeats the captain in the captain's own voice.
+  Parrot.toLayer(Speech.model("chatterbox", { voice: captain, language: "es" })),
+] as const
+```
+
+Describe age, timbre, accent and manner, in English: Qwen3-TTS was taught to read descriptions in English and Chinese, and says the lines in the cast's `language` whatever the description's. `Speech.designed("…", { audition: 2 })` is another voice for the same description, as a casting call hears several actors: change it to hear another, and keep the one you like. Changing the description or the audition says every line again; a line's `direction` changes only that line. Qwen3-TTS makes the voice anew for each line, so a voice that has to stay exactly the same across a long film, or a line that changes it a lot, such as a scream, is steadier copied by Chatterbox.
 
 For another engine, such as a cloud service, pass `toLayer` your own `{ language, speak }`: `speak` returns one WAV per line. `Speech.wav({ sampleRate, channels })` encodes samples as a WAV. The film takes the silence around every take off, whatever said it, so a line starts when it's said and its caption lasts as long as it's heard: it keeps 30 ms before a take's first sound above -40 dBFS and 150 ms after its last. An engine whose takes were recorded or made by hand sets `trim: false` beside its `speak`, and each plays whole, the breath before a word and the pause after it included; the line and its caption last as long as the whole take. corte asks an engine of your own for its lines every time it lays the film out, unless you give it an id with `Speech.cached`: then its takes are kept in corte's cache as a model's are, and a render doesn't pay a service again for lines it already said.
 
@@ -449,11 +486,11 @@ export const cast = Narrator.toLayer(
 
 If the studio fails, `Film.UnsaidError` names the voice and the lines it was asked to say. Its `cause` holds the studio's original error. Use `error.message` for the full explanation, or narrow `error.cause` before reading it. For example, `Schema.is(Speech.SpeechError)(error.cause)` identifies a failure from a built-in provider or the take cache. A custom transcriber passed to `Movie.listen` can also require its own services and returns its errors directly.
 
-A take is kept by the id, the line's text, its speed and its intensity. corte can't see inside the engine, so change the id when it would say a line differently: another voice, another model, other settings.
+A take is kept by the id, the line's text, its speed, its intensity and its direction. corte can't see inside the engine, so change the id when it would say a line differently: another voice, another model, other settings.
 
 ### ElevenLabs
 
-`ElevenLabs.voice` casts a voice with one of ElevenLabs' voices, by its id in your ElevenLabs voices. It acts an intensity, from steady at 0, through the voice's own at 1, to loose and stylized at 2, and keeps each take as `Speech.cached` does:
+`ElevenLabs.voice` casts a voice with one of ElevenLabs' voices, by its id in your ElevenLabs voices. It acts an intensity, from steady at 0, through the voice's own at 1, to loose and stylized at 2; with `eleven_v3` or `eleven_v4` it takes a line's `direction` too, which it sends as an audio tag before the line. It keeps each take as `Speech.cached` does:
 
 ```ts
 import { ElevenLabs, Speech } from "corte-video"
@@ -463,11 +500,13 @@ class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensit
 export const cast = Villain.toLayer(ElevenLabs.voice("your-voice-id", { model: "eleven_v3", language: "es" }))
 ```
 
-A line that isn't kept yet is said with the key in `ELEVENLABS_API_KEY`; a film whose takes are all kept renders without one. `model` is `eleven_multilingual_v2` unless set; `eleven_v3` and `eleven_v4` act the most and read audio tags such as `[whispers]` in the text, which a line's `caption` can leave out. Its free plan is for non-commercial work that credits elevenlabs.io, and its use policy forbids copying a voice without consent.
+A line that isn't kept yet is said with the key in `ELEVENLABS_API_KEY`; a film whose takes are all kept renders without one. `model` is `eleven_multilingual_v2` unless set; `eleven_v3`, `eleven_v4` and `eleven_v4_turbo` act the most and read a line's `direction`, `Villain.say("Run.", { direction: "whispers" })`, as the audio tag `[whispers]`. A voice whose lines are directed is cast only with one of them: another model doesn't compile. Its free plan is for non-commercial work that credits elevenlabs.io, and its use policy forbids copying a voice without consent.
 
 ### A voice that acts
 
 Some engines act a line: they can say it flat, or shout it. A voice whose lines ask for that says so in its class, with `acts: ["intensity"]`. Its lines then take an `intensity`, from 0, flat, through 1, the voice's own way, to 2, the most it gives, and only a cast that acts an intensity can play it. Cast it with one that can't and it doesn't compile: the error names what's missing, `"this cast cannot act": "intensity"`, at the line that casts it.
+
+Others take a direction, how a line is said in words, as a director gives an actor a line reading: `{ direction: "sarcastic, dragging each word" }`. A voice whose lines take one says `acts: ["direction"]`, and is cast only with what reads one: `qwen3-tts`, ElevenLabs' v3 and v4, or an engine of your own that lists it in its `acts`. Its caption is still the line's words.
 
 ```ts
 import { Effect } from "effect"
@@ -494,6 +533,8 @@ export const cast = Villain.toLayer({
 })
 ```
 
+When migrating a Chatterbox cast, remove `speed` from `Speech.model("chatterbox", …)`, even if it was `1`. To change the pace of the recording, use `take.speed` as shown below. If the model name is a union, narrow it to a model that accepts synthesis speed before setting that option.
+
 Chatterbox acts an intensity. Its cast can set one for every line, and a line's own wins. It speaks in its own voice, or in one it copies from a few seconds of a recording, a WAV named by its file URL:
 
 ```ts
@@ -507,6 +548,88 @@ export const cast = Villain.toLayer(
 ```
 
 Copy only a voice you have the right to use. A voice that asks for nothing, as every voice above, takes any cast. Each take is cached by its intensity too, and by the recording's bytes: record it again and its lines are said again.
+
+### A line that ends on a mark
+
+Use `yield* Narrator.say("Cut.", { end: hit })` to land the last sound on a mark. The line starts early enough to finish there at its own pace. If it would have to start before now, the error tells you how much earlier to start.
+
+When the film can choose the mark, prepare a take first. It takes no film time and creates no caption until you play it. For a line that lasts exactly one bar, the first downbeat it can reach is the end of that bar.
+
+```ts
+import { Effect } from "effect"
+import { Film, Moment, Speech, Tempo, Video } from "corte-video"
+
+class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+
+const Card = Video.view({ name: "Card", view: (h) => h.group() })
+
+export const card = Film.shot(
+  Card,
+  Effect.gen(function* () {
+    const take = yield* Narrator.take("And then everything changed.")
+    const earliest = Moment.add(yield* Film.now, take.length)
+    const downbeat = yield* Tempo.atOrAfter("bar", earliest)
+    yield* take.say({ end: downbeat.at })
+
+    // The reply must fit in the next bar and can finish early.
+    const reply = yield* Narrator.take("Cut.")
+    const now = yield* Film.now
+    const next = yield* Tempo.after("bar", now)
+    const fitted = yield* reply.fit(Moment.distance(now, next.at))
+    yield* fitted.say()
+
+    // Replay that same recording 10% faster with its own mix and caption.
+    const faster = yield* reply.speed(1.1)
+    yield* faster.say({ pan: 0.5, caption: false })
+  }),
+)
+```
+
+- `take.length` measures through the last sound, the room needed for `end`. `take.fullLength` includes trailing quiet, the time `take.say()` waits without a mark. A wholly quiet recording counts in full either way.
+- `Tempo.atOrAfter` includes an exact match. `Tempo.after` always chooses a later line. Both read beats or bars without waiting, using the tempo changes made so far. `Tempo.next` waits and follows later changes too.
+- `take.fit("2 seconds")` returns the same take if it fits. It removes excess trailing quiet first and only then speeds up the speech. The recording keeps its pitch. The result can start now or land on an `end` mark.
+- `take.speed(1.1)` changes playback of the recording. A `speed` option on the voice asks the engine for a different performance. Playback works with every engine, including Chatterbox and Qwen3-TTS. Adjustments compose from the original, with a combined speed from 0.8× to 1.25×. Outside that range the edit fails with `Film.InvalidValueError`.
+- `say` returns the line's `start` and `end`. With `wait: false` it returns at once, so two voices can land on one mark. `corte timeline` shows where each line starts and ends and its playback speed when adjusted.
+
+### Saying a word right
+
+A voice says some words wrong: a brand it has never seen, an acronym, an English word in a Spanish line. Write how each is said once, in the film's lexicon, by language, and every voice of that language says it so, whatever engine casts it. A word is said by an `alias`, other letters the voice reads instead, or by its `ipa`, its phonemes in the International Phonetic Alphabet, for the engines that read phonemes: Kokoro and Kitten.
+
+```ts
+import { Effect } from "effect"
+import { Film, Speech, Video } from "corte-video"
+
+class Narrador extends Speech.Voice<Narrador>()("film/Narrador") {}
+class Host extends Speech.Voice<Host>()("film/Host") {}
+
+const Stage = Video.view({ name: "Stage", view: (h) => h.group() })
+
+export const timeline = Film.shot(
+  Stage,
+  Effect.gen(function* () {
+    yield* Narrador.say("El sweep pasa cada noche y limpia el shadow.")
+    yield* Host.say("Welcome to Portcullis.")
+    // One occurrence, said its own way: it wins over the lexicons.
+    yield* Narrador.say(["Todo corre en ", Speech.word("AWS", { alias: "A W S" }), "."])
+  }),
+)
+
+export const cast = [
+  Speech.lexicon({
+    es: { sweep: { alias: "suíp" }, shadow: { alias: "chádou" } },
+    en: { Portcullis: { ipa: "pɔːtˈkʌlɪs" } },
+  }),
+  Narrador.toLayer(Speech.model("supertonic-3", { voice: "M2", language: "es" })),
+  Host.toLayer(Speech.model("kokoro", { voice: "am_michael" })),
+] as const
+```
+
+- A line uses the lexicon of its cast's `language`. A word matches whole and as written: `AWS` isn't `aws`, and `shadow` isn't `shadows`. An entry may be several words, `"pull request"`.
+- The caption keeps the words as written, and so does `corte listen`, which compares what it hears with them and names the pronounced words it didn't hear. `corte timeline` shows what each line was given to say.
+- A take is kept by what's said, so changing an entry says again the lines it's in.
+- An alias is often only right for one engine: "chádou" is how Supertonic says shadow, but Qwen3-TTS reads it another way. A respelling only one engine needs goes in its cast, `Speech.model("supertonic-3", { …, lexicon: { shadow: { alias: "chádou" } } })`, and wins over the film's; `ElevenLabs.voice` takes one too. That also tells an American host from a British one, both `en`.
+- A word with only an `ipa`, said by an engine that reads text, fails the layout and says to give it an `alias` too. An IPA symbol Kokoro or Kitten has no phoneme for fails the take, naming it: write it with the symbols espeak-ng writes, as `pˈɔːɹtkʌlɪs`.
+- An engine of your own gets the line's `text` with each alias in place, and its `parts`, with each pronounced word as a `Speech.Word`: its written form, its alias and its IPA. One that reads phonemes says `reads: ["ipa"]` beside its `speak`.
 
 ## A picture that follows the sound
 

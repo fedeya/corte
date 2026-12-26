@@ -5,10 +5,10 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { mono16 } from "@corte/runtime/Wav"
 import * as Runtime from "@corte/runtime/Model"
-import type { Voice } from "@corte/core/Speech"
+import type { Voice, Word } from "@corte/core/Speech"
 import { SpeechError } from "./error.ts"
 
-export { type Download, type Session, type Tensor, Float32Data, size } from "@corte/runtime/Model"
+export { type Download, type Outputs, type Session, type Tensor, Float32Data, size } from "@corte/runtime/Model"
 
 /** A line to say, with its voice and language settled and checked against the model. */
 export interface Take {
@@ -18,6 +18,13 @@ export interface Take {
   readonly speed: number | undefined
   /** How much it acts, from 0 to 2; only for a model that `acts` it. */
   readonly intensity: number | undefined
+  /** How it's said, in words; only for a model that `acts` it. */
+  readonly direction: string | undefined
+  /** Who says it, in words, and which audition of it; only for a model that `describes` voices. */
+  readonly description: string | undefined
+  readonly audition: number | undefined
+  /** The line in parts, when a word in it is pronounced: its `text` reads each word's alias. */
+  readonly parts: ReadonlyArray<string | Word> | undefined
 }
 
 /** A speech model that corte installs into its cache and runs on this machine. */
@@ -31,6 +38,13 @@ export interface Model<Acts extends Voice.Acting = never> extends Runtime.Downlo
   readonly acts?: ReadonlyArray<Acts>
   /** Whether it copies a voice from a recording, named by its file URL, besides its own voices. */
   readonly copies?: boolean
+  /**
+   * The voice it says a line in when the cast describes none, for a model that makes its voice from
+   * a description in words instead of having voices of its own.
+   */
+  readonly describes?: string
+  /** What it reads of a pronounced word besides its alias: `["ipa"]` for a model that reads phonemes. */
+  readonly reads?: ReadonlyArray<"ipa">
   /**
    * Raised when corte changes how the model says a line, as a fix does: it keys the cache, so
    * takes said the old way are said again.
@@ -75,6 +89,14 @@ export const floats = (bytes: Uint8Array) => {
   return Float32Array.from({ length: Math.floor(bytes.length / 4) }, (_, index) => view.getFloat32(index * 4, true))
 }
 
+/**
+ * The longest a model may take to say `text` before it's taken to have run away, in seconds: a
+ * second for every four characters and four more, twice a slow reader's pace, at most `cap`. A
+ * model that loops on a part said in a few seconds stops there, instead of at its own limit, minutes
+ * of work later.
+ */
+export const longestFor = (text: string, cap: number) => Math.min(cap, 4 + Array.from(text).length / 4)
+
 /** Long text is said a few sentences at a time: parts of at most `limit` characters where sentences allow. */
 export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
   const result: Array<string> = []
@@ -97,7 +119,7 @@ export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
 }
 
 /** The parts of a line one after another, `breath` seconds apart. */
-const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
+export const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
   if (parts.length === 1 && parts[0] !== undefined) return parts[0]
   const gap = Math.floor(breath * sampleRate)
   const joined = new Float32Array(

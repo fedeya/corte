@@ -155,18 +155,24 @@ export const beats = (count: number): Effect.Effect<Duration.Duration, InvalidVa
 export const bars = (count: number): Effect.Effect<Duration.Duration, InvalidValueError, Tempo | Timeline> =>
   span(count, "bar")
 
-// The first beat or bar line after `since`, or at it with `orNow`, on the grid as it stands now.
-// Lines fall between whole flicks at most tempos, so a line is at its nearest flick, and a moment
-// within a microsecond of it, as sleeping whole beats from a line lands, is on it. A change of tempo
-// after `since` puts a downbeat where it happens, the first line after `since`.
+// The first grid line whose rounded flick reaches the lower bound. A precise
+// placement cannot use the tolerance allowed when a sleeping fiber wakes.
+const gridLine = (change: TempoChange, of: "beat" | "bar", from: number) => {
+  const length = lineLength(change, of) * Moment.flicksPerSecond
+  const past = Math.max(0, from - change.at.flicks)
+  const index = Math.floor(past / length)
+  const nearest = Math.round(index * length)
+  return change.at.flicks + (nearest >= past ? nearest : Math.round((index + 1) * length))
+}
+
+// Waiting on whole beats allows a microsecond for rounding when waking on a line.
+// A change while waiting puts a downbeat at the change itself.
 const lineAfter = (of: "beat" | "bar", since: Moment.Moment, orNow = false) =>
   Effect.map(current, ({ change }) => {
     if (Moment.isGreaterThan(change.at, since)) return change.at
-    const length = lineLength(change, of) * Moment.flicksPerSecond
-    const past = since.flicks - change.at.flicks
-    // The first line `since` is on or before, or the first it's before.
-    const lines = orNow ? Math.ceil((past - onLine) / length) : Math.floor((past + onLine) / length) + 1
-    return Moment.fromFlicksUnsafe(change.at.flicks + Math.round(lines * length))
+    const tolerance = Math.floor(onLine)
+    const from = since.flicks + (orNow ? -tolerance : tolerance + 1)
+    return Moment.fromFlicksUnsafe(gridLine(change, of, from))
   })
 
 // Wakes when `Tempo.set` changes the tempo, from any part of the timeline.
@@ -238,7 +244,7 @@ export const next = (
 ): Effect.Effect<void, never, Tempo | Timeline> => untilNextLine(of, options?.orNow ?? false)
 
 /**
- * A beat or bar line the timeline has reached, as `Tempo.lines` gives it: when it is, its beat and bar
+ * A beat or bar line on the grid: when it is, its beat and bar
  * since the film began, the beat in its bar, and the tempo there. `Cut.beat` at `at` reads the same
  * beat, unless a change of tempo comes later in the frame `at` falls in, as a view reads the frame.
  *
@@ -266,18 +272,68 @@ const lineAt = Effect.fnUntraced(function* (of: "beat" | "bar", orNow: boolean) 
   yield* yield* EndOfInstant
   const here = yield* now
   const recorder = yield* Timeline
-  const place = placeOf(recorder.tempo, here.flicks + onLine)
-  // The timeline records the tempo it starts at before it waits for a line.
-  if (place === undefined) return yield* Effect.die(new Error("A line was reached before the film's tempo"))
-  return Line.make({
-    at: here,
-    index: place.index,
-    bar: place.bar,
-    beat: place.beat,
-    bpm: place.change.bpm,
-    beatsPerBar: place.change.beatsPerBar,
-  })
+  return yield* describeLine(recorder, here, onLine)
 })
+
+const describeLine = (recorder: Recorder, at: Moment.Moment, tolerance: number) => {
+  const place = placeOf(recorder.tempo, at.flicks + tolerance)
+  if (place === undefined) return Effect.die(new Error("A line was read before the film's tempo"))
+  return Effect.succeed(
+    Line.make({
+      at,
+      index: place.index,
+      bar: place.bar,
+      beat: place.beat,
+      bpm: place.change.bpm,
+      beatsPerBar: place.change.beatsPerBar,
+    }),
+  )
+}
+
+/**
+ * Reads the first beat or bar at or after a moment, without waiting. An exact match counts.
+ * The grid includes every change made so far. A later `Tempo.set` can move future lines,
+ * leaving the returned moment where it was. Use `Tempo.next` to wait through those changes.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Moment, Speech, Tempo, Video } from "corte-video"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ * const Card = Video.view({ name: "Card", view: (h) => h.group() })
+ *
+ * export const card = Film.shot(
+ *   Card,
+ *   Effect.gen(function* () {
+ *     const take = yield* Narrator.take("Cut.")
+ *     const downbeat = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.length))
+ *     yield* take.say({ end: downbeat.at })
+ *   }),
+ * )
+ * ```
+ *
+ * @category reading
+ */
+export const atOrAfter = Effect.fnUntraced(function* (of: "beat" | "bar", since: Moment.Moment) {
+  yield* current
+  const recorder = yield* Timeline
+  const from = Math.max(0, since.flicks)
+  const change = lastChange(recorder, Moment.fromFlicksUnsafe(from))
+  const line = gridLine(change, of, from)
+  const next = recorder.tempo.find((entry) => entry.at.flicks > from)
+  const at = Moment.fromFlicksUnsafe(Math.min(line, next?.at.flicks ?? Infinity))
+  return yield* describeLine(recorder, at, 0)
+})
+
+/**
+ * Reads the first beat or bar strictly after a moment, without waiting.
+ * At a downbeat, `Tempo.after("bar", yield* Film.now)` gives the following bar.
+ * Use `Tempo.atOrAfter` when the given moment itself would do.
+ *
+ * @category reading
+ */
+export const after = (of: "beat" | "bar", since: Moment.Moment): Effect.Effect<Line, never, Tempo | Timeline> =>
+  atOrAfter(of, Moment.fromFlicksUnsafe(since.flicks + 1))
 
 /**
  * Every beat or bar line from now on, each when the timeline reaches it, on the grid as it stands

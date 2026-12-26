@@ -112,14 +112,20 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   const session = yield* Model.session(ort, local(files.model.path))
   const output = session.outputNames[0] ?? "waveform"
 
-  const say = Effect.fnUntraced(function* (text: string, voice: Voice, speed: number) {
+  const say = Effect.fnUntraced(function* (text: string, ipa: ReadonlyArray<string>, voice: Voice, speed: number) {
     const style = styles.get(cast[voice].key)
     const [rows = 0, width = 0] = style?.shape ?? []
     if (style === undefined || rows === 0) {
       return yield* new SpeechError({ message: `Kitten's voice ${voice} is not in voices.npz` })
     }
     // Words and marks apart, as KittenML's runner splits them, padded, with a closing ellipsis.
-    const phonemes = (yield* English.phonemes(text, "en-us")).match(/[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]/gu) ?? []
+    const unknown = English.unread(ipa, (symbol) => symbols.has(symbol))
+    if (unknown.length > 0) {
+      return yield* new SpeechError({
+        message: `Kitten has no phoneme for ${unknown.map((symbol) => `"${symbol}"`).join(", ")} in the IPA ${ipa.map((word) => `"${word}"`).join(", ")}: write it with the symbols espeak-ng writes, as "pˈɔːɹtkʌlɪs"`,
+      })
+    }
+    const phonemes = (yield* English.phonemes(text, "en-us", ipa)).match(/[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]/gu) ?? []
     const ids = [0, ...Array.from(phonemes.join(" ")).flatMap((symbol) => symbols.get(symbol) ?? []), 10, 0]
     const row = Math.min(Array.from(text).length, rows - 1)
     const audio = yield* Model.run(
@@ -139,8 +145,9 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   return yield* Model.speak(takes, {
     sampleRate,
     breath: 0,
-    parts: (take) => Model.chunks(take.text, 400),
-    say: (part, take) => say(prepare(part), voices.find((name) => name === take.voice) ?? "Leo", take.speed ?? 1),
+    parts: (take) => Model.chunks(English.hold(take).text, 400),
+    say: (part, take) =>
+      say(prepare(part), English.hold(take).ipa, voices.find((name) => name === take.voice) ?? "Leo", take.speed ?? 1),
   })
 })
 
@@ -159,5 +166,6 @@ export const model: Model.Model = {
   language: "en",
   // 2: its voices were read from the wrong bytes before, and droned instead of speaking.
   takes: 2,
+  reads: ["ipa"],
   speak,
 }

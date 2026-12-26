@@ -1,24 +1,27 @@
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import * as Replay from "./replay.ts"
 import type * as Scope from "effect/Scope"
-import { start as startPlayback } from "../audio/playback.ts"
-import {
-  type Group,
-  placementOf,
-  type PlacementOptions,
-  type StripOptions,
-  StripTypeId,
-  stripTarget,
-  type VoiceStrip,
-} from "../audio/routing.ts"
-import { now, type OpenLine, registerCast, refuse, Timeline } from "../film/timeline.ts"
+import { prepareTake } from "./take.ts"
+import { type Group, type PlacementOptions, type StripOptions, StripTypeId, type VoiceStrip } from "../audio/routing.ts"
+import { registerCast, registerVoice, refuse, Timeline } from "../film/timeline.ts"
+import type { ExactOptions } from "../film/play-range.ts"
 import type { InvalidValueError } from "../film/timing.ts"
-import { placeable } from "../audio/level.ts"
-import { levelsOf } from "../audio/mix-filter.ts"
-import * as Moment from "../moment.ts"
+import type * as Moment from "../moment.ts"
+import {
+  checkWords,
+  isWord,
+  joinText,
+  Lexicon,
+  type Part,
+  pronounce,
+  saidOf,
+  type Word,
+  type Words,
+  writtenOf,
+} from "./pronunciation.ts"
 
 // A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer
 // casts it, before film time starts. `say` places a line in film time and waits for it; the layout
@@ -35,19 +38,29 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
   readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
-  /** What its lines ask of whoever plays it, beyond their words and pace: `"intensity"`. */
+  /** What its lines ask of whoever plays it, beyond their words and pace: `"intensity"`, `"direction"`. */
   readonly acts: ReadonlyArray<Acts>
   /**
    * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
    * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
    * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
-   * An empty line, or a speed, an intensity, a gain or a filter a film can't keep, fails it with
-   * `Film.InvalidValueError`, and nothing is said.
+   * An empty line, or a speed, an intensity, a direction, a gain or a filter a film can't keep, fails it with
+   * `Film.InvalidValueError`, and nothing is said. The line is a string, or its parts, among them a
+   * `Speech.word` said as it says: `["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."]`.
    */
-  say(
-    text: string,
-    options?: Voice.SayOptions & Pick<Voice.Acted, Acts>,
+  say<const O extends ExactOptions<Voice.SayOptions & Pick<Voice.Acted, Acts>, O>>(
+    text: string | ReadonlyArray<string | Word>,
+    options?: O,
   ): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
+  /**
+   * Prepares a reusable take without placing a line or advancing film time.
+   * Its words, performance and pronunciation are fixed here. Choose the caption,
+   * mix and timing each time you call `take.say()` in this film.
+   */
+  take<const O extends ExactOptions<Voice.TakeOptions<Acts>, O>>(
+    text: string | ReadonlyArray<string | Word>,
+    options?: O,
+  ): Effect.Effect<Voice.Take, InvalidValueError, Self | Timeline>
   /**
    * Casts the voice: a Layer of what says its lines, `Speech.model("kokoro")` or one of your own,
    * built once, before film time starts. What plays it acts what the voice `acts`, or it doesn't
@@ -77,6 +90,12 @@ export declare namespace Voice {
      * shout, a sob. A line's own wins over its cast's.
      */
     readonly intensity?: number | undefined
+    /**
+     * How it's said, in words, as a director gives an actor a line reading: `"whispering,
+     * terrified"`, `"sarcastic, dragging each word"`. It's a line's own: who the voice is and how it
+     * always sounds belong to its cast, such as a `Speech.designed` voice's description.
+     */
+    readonly direction?: string | undefined
   }
 
   /**
@@ -93,8 +112,17 @@ export declare namespace Voice {
    * @category voices
    */
   export type Line<Acts extends Acting = never> = {
-    /** What it says. */
+    /**
+     * What it says: the line's words, each pronounced word as its `alias` when it has one. Its
+     * caption keeps them as written.
+     */
     readonly text: string
+    /**
+     * The line in parts when a word in it is pronounced, by a `Speech.word` or a lexicon: the
+     * text around them, and each `Speech.Word`, with its written form, its `alias` and its `ipa`.
+     * An engine that reads phonemes says a word's `ipa`; another reads `text`.
+     */
+    readonly parts?: ReadonlyArray<string | Word>
     /** Its pace, when the line sets one: 1 is the voice's own, above is faster. */
     readonly speed?: number
   } & { readonly [Act in Acts]?: NonNullable<Acted[Act]> }
@@ -115,8 +143,22 @@ export declare namespace Voice {
   export interface Implementation<Acts extends Acting = never, E = never> {
     /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
     readonly language?: string | undefined
-    /** How it acts a line, for the type checker to cast it with: `["intensity"]`. None unless set. */
+    /**
+     * How it acts a line, for the type checker to cast it with: `["intensity"]`, `["direction"]`.
+     * None unless set.
+     */
     readonly acts?: ReadonlyArray<Acts> | undefined
+    /**
+     * What it reads of a pronounced word besides an `alias`: `["ipa"]` for an engine that reads a
+     * word's phonemes from a line's `parts`. A word with only an `ipa`, said by a voice whose engine
+     * doesn't read it, fails the line. None unless set.
+     */
+    readonly reads?: ReadonlyArray<"ipa"> | undefined
+    /**
+     * How this engine says words it would say wrong, in its language: a respelling only it needs,
+     * "chádou" for shadow in a Spanish line. It wins over the film's `Speech.lexicon`.
+     */
+    readonly lexicon?: Words | undefined
     /**
      * Whether the film takes the silence around each of its takes off, which it does unless this is
      * `false`: what a model or a service says comes with silence around it that isn't the
@@ -157,7 +199,52 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export interface SayOptions extends PlacementOptions<"start" | "end"> {
+  export interface SayOptions extends PlaybackOptions, TakeOptions {}
+
+  /**
+   * What the engine is asked to perform. Its speed setting changes synthesis.
+   * Use `take.speed` to retime an existing recording with any engine.
+   *
+   * @category voices
+   */
+  export type TakeOptions<Acts extends Acting = never> = Pick<Acted, Acts> & {
+    /** 1 is the voice's own pace. Above 1 asks the engine to speak faster. */
+    readonly speed?: number | undefined
+  }
+
+  /**
+   * A recording in this film. Preparing and transforming it take no film time.
+   * Each playback has its own caption, mix and stop handle.
+   *
+   * @category voices
+   */
+  export interface Take {
+    /** Time through the last sound, the room needed to land on an `end` mark. */
+    readonly length: Duration.Duration
+    /** Time including any trailing quiet, the duration of `say()` without a mark. */
+    readonly fullLength: Duration.Duration
+    /** Playback speed relative to the recording, including all adjustments. */
+    readonly playbackSpeed: number
+    /** Plays this take now or ending on a mark. */
+    say<const O extends ExactOptions<PlaybackOptions, O>>(options?: O): Effect.Effect<Said, InvalidValueError, Timeline>
+    /**
+     * Changes playback speed relative to this take, preserving pitch. 1.1 is 10% faster.
+     * The combined speed must stay between 0.8 and 1.25 times the original.
+     */
+    speed(factor: number): Effect.Effect<Take, InvalidValueError>
+    /**
+     * Fits within a positive span. Keeps a take that fits, drops excess trailing quiet
+     * first, then speeds up only as needed. Fails above 1.25 times the original speed.
+     */
+    fit(maximum: Moment.Span): Effect.Effect<Take, InvalidValueError>
+  }
+
+  /**
+   * Where and how to play a take in the film.
+   *
+   * @category voices
+   */
+  export interface PlaybackOptions extends PlacementOptions<"start" | "end"> {
     /**
      * The group its voice's strip goes through for this line, instead of the voice's own: a dialogue
      * group, so it's still dialogue.
@@ -165,10 +252,24 @@ export declare namespace Voice {
     readonly through?: Group<"dialogue"> | undefined
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
-    /** 1 is the voice's own pace; above is faster. */
-    readonly speed?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
+    /**
+     * Where the line ends, a mark in film time: a downbeat, a hit, where another line starts.
+     *
+     * `end: mark` places the line by its end: it starts as long before the mark as its take lasts,
+     * and `say` waits until it's said, so what the timeline does next happens on the mark. Its end
+     * is its last sound, without the quiet the film keeps after a take, and its voice is as it was
+     * said. A take longer than the time from now to the mark fails the line with
+     * `Film.InvalidValueError`, saying how much sooner it would have to start.
+     *
+     * To shorten the recording explicitly, use `yield* take.fit(room)` before placing it.
+     *
+     * A sound is placed by its end from the moment it ends on, `Sound.play(sound, { sync: "end" })`,
+     * since a sound goes on at once and may start before now; a line is said forward and `say`
+     * waits for it, so it takes the mark it's heading for.
+     */
+    readonly end?: Moment.Moment | undefined
   }
 
   /**
@@ -181,9 +282,9 @@ export declare namespace Voice {
    * @category voices
    */
   export interface Said {
-    /** Where it's placed to start. */
+    /** Where it's placed to start: now, or, ending on a mark, as long before the mark as its take lasts. */
     readonly start: Moment.Moment
-    /** Where it's placed to end: its take's length from `start`. `stop` doesn't move it; `ended` waits for where it ends. */
+    /** Where it's placed to end: its take's length from `start`, or the mark it ends on. `stop` doesn't move it; `ended` waits for where it ends. */
     readonly end: Moment.Moment
     /**
      * Stops it now, if it's still being said: the line is cut here, and its caption with it, the
@@ -210,7 +311,7 @@ export declare namespace Voice {
  *
  * `Narrator.say(text, options)` says a line now and waits until it's said; `wait: false` goes on
  * at once. Its options are `speed`, `caption` (what the captions show instead of its text, none
- * with `false`), `intensity` for a voice that acts it, and the mix's `gain`, `pan`, `fadeIn`,
+ * with `false`), `intensity` and `direction` for a voice that acts them, and the mix's `gain`, `pan`, `fadeIn`,
  * `fadeOut`, `filters` and `through` (`Speech.Voice.SayOptions`). It returns `{ start, end, stop,
  * ended }` (`Speech.Voice.Said`): give the view `{ start, end }`, the marks it keys to, and keep
  * `stop` and `ended` in the timeline. Each take is said once, kept in corte's cache, trimmed and
@@ -245,9 +346,12 @@ export declare namespace Voice {
  * ```
  *
  * A voice whose lines are acted says so with `acts`: `["intensity"]` lets a line say how much, from
- * 0, flat, to 2, a shout, and casts the voice only with what acts it, so casting one that can't
- * doesn't compile. Of the models `corte install speech` downloads, Chatterbox acts it
- * (`Speech.model("chatterbox")`); an engine of your own lists what it acts in its own `acts`.
+ * 0, flat, to 2, a shout; `["direction"]` lets it say how, in words, as a director gives an actor a
+ * line reading, `{ direction: "whispering, terrified" }`. Either casts the voice only with what acts
+ * it, so casting one that can't doesn't compile. Of the models `corte install speech` downloads,
+ * Chatterbox acts an intensity (`Speech.model("chatterbox")`) and Qwen3-TTS a direction
+ * (`Speech.model("qwen3-tts")`); ElevenLabs' v3 and v4 act both; an engine of your own lists what
+ * it acts in its own `acts`.
  *
  * ```ts
  * import { Speech } from "corte-video"
@@ -296,31 +400,25 @@ export const Voice =
       /** The dialogue group its lines go through, unless a line says another. */
       readonly through?: Group<"dialogue"> | undefined
       /**
-       * What its lines ask of whoever plays it: `["intensity"]` lets a line say how much it acts, and
-       * casts it only with what acts it. None unless set.
+       * What its lines ask of whoever plays it: `["intensity"]` lets a line say how much it acts,
+       * `["direction"]` how, in words, and either casts it only with what acts it. None unless set.
        */
       readonly acts?: ReadonlyArray<Acts> | undefined
     } & StripOptions = {},
   ): Voice<Self, Key, Acts> => {
     const Base = Context.Service<Self, Voice.Implementation<Voice.Acting, unknown>>()(key)
     const declared: ReadonlyArray<Voice.Acting> = options.acts ?? []
-    const say: Voice<Self, Key, Acts>["say"] = Effect.fnUntraced(function* (
-      text: string,
-      line: Voice.SayOptions & Voice.Acted = {},
+    const prepare = Effect.fnUntraced(function* (
+      written: string | ReadonlyArray<string | Word>,
+      line: Voice.TakeOptions<Voice.Acting> = {},
     ) {
       const implementation = yield* Base
       const recorder = yield* Timeline
-      yield* stripTarget(voice)
+      const asked: ReadonlyArray<Part> = typeof written === "string" ? [written] : joinText(written)
+      // What captions show: the words as written.
+      const text = writtenOf(asked)
+      registerVoice(recorder, key, voice)
       yield* registerCast(recorder, key, implementation)
-      // Its strip goes through the line's group, or its own: a dialogue group, so its lines stay dialogue.
-      const through = line.through ?? voice.through
-      if (through !== undefined && through.role !== "dialogue") {
-        return yield* refuse(
-          "group",
-          `"${key}" says "${text}" through the group "${through.name}", which goes out as ${String(through.role)}: a voice's lines are dialogue, so give them a group of role "dialogue"`,
-        )
-      }
-      if (through !== undefined) yield* stripTarget(through)
       const speed = line.speed
       if (text.trim().length === 0) return yield* refuse("line", `"${key}" says an empty line: a line has words`)
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
@@ -333,6 +431,57 @@ export const Voice =
           `"${key}" says "${text}" at an intensity of ${intensity}: an intensity goes from 0, flat, through 1, the voice's own, to 2`,
         )
       }
+      // Its words as its voice says them: a word of its own first, then its cast's lexicon, then the film's.
+      const language = implementation.language
+      const films = yield* Lexicon
+      for (const part of asked) {
+        if (typeof part === "string") continue
+        const problem = checkWords(
+          {
+            [part.written]:
+              part.alias === undefined
+                ? { ipa: part.ipa ?? "" }
+                : { alias: part.alias, ...(part.ipa === undefined ? {} : { ipa: part.ipa }) },
+          },
+          `"${key}" says "${text}" and its Speech.word`,
+        )
+        if (problem !== undefined) return yield* refuse("line", problem)
+      }
+      const casts = implementation.lexicon ?? {}
+      const castProblem = checkWords(casts, `"${key}"'s cast lexicon`)
+      if (castProblem !== undefined) return yield* refuse("line", castProblem)
+      const film = language === undefined ? {} : (films[language] ?? {})
+      const castParts = pronounce(asked, casts)
+      if (language === undefined) {
+        const lost = Object.entries(films).find(([, words]) =>
+          pronounce(castParts, words).some((part) => isWord(part) && !castParts.includes(part)),
+        )
+        if (lost !== undefined) {
+          return yield* refuse(
+            "line",
+            `"${key}" says "${text}", which has a word of the film's "${lost[0]}" lexicon, but its cast has no language to say it in: give the cast a language`,
+          )
+        }
+      }
+      const parts = pronounce(castParts, film)
+      const pronounced = parts.filter(isWord)
+      const unread = pronounced.find(
+        (part) => part.alias === undefined && !(implementation.reads ?? []).includes("ipa"),
+      )
+      if (unread !== undefined) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${unread.written}" in "${text}" by its IPA only, but its cast reads text: give it an alias too, { alias: "…", ipa: "${unread.ipa ?? ""}" }`,
+        )
+      }
+      const spoken = saidOf(parts)
+      const direction = line.direction
+      if (direction !== undefined && direction.trim().length === 0) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" with an empty direction: a direction says how it's said, "whispering", or leave it out`,
+        )
+      }
       // A line acts only what its voice declares, which the types cast only with what acts it: one
       // whose options got past the types, built aside, is refused here.
       if (intensity !== undefined && !declared.includes("intensity")) {
@@ -341,60 +490,62 @@ export const Voice =
           `"${key}" says "${text}" at an intensity of ${intensity}, but its voice doesn't act one: declare acts: ["intensity"] on its class, or leave intensity out`,
         )
       }
+      if (direction !== undefined && !declared.includes("direction")) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" directed "${direction}", but its voice doesn't take a direction: declare acts: ["direction"] on its class, or leave direction out`,
+        )
+      }
       // A take is the voice, the line, its pace and how it's acted: a voice is cast once, so that's who says it.
-      const take = JSON.stringify([key, text, speed ?? null, ...(intensity === undefined ? [] : [intensity])])
-      const known = recorder.film.takes.get(take)
-      // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
-      const length = known?.length ?? guess(text, speed)
-      // Its envelopes may name its start and its end, which follows its take: without one yet, its
-      // end is where its points let it be nearest the guess, and they're checked again with the take.
-      const opens = new Map([["start", Duration.zero]])
-      const ends =
-        known === undefined ? placeable([line.gain, line.pan, ...levelsOf(line.filters)], "end", opens, length) : length
-      const placement = yield* placementOf(
-        `"${key}" says "${text}"`,
-        `"${text}"`,
-        line,
-        new Map([...opens, ["end", ends]]),
-      )
-      if (known === undefined) {
-        recorder.film.requests.set(take, {
-          voice: key,
-          implementation,
-          line: { text, ...(speed === undefined ? {} : { speed }), ...(intensity === undefined ? {} : { intensity }) },
-        })
-      }
-      const start = yield* now
-      const end = Moment.add(start, length)
-      const caption = line.caption === false ? undefined : (line.caption ?? text)
-      const record: OpenLine = {
-        voice: key,
-        ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
+      const take = JSON.stringify([
+        key,
         text,
-        ...(caption === undefined || caption.length === 0 ? {} : { caption }),
-        ...(implementation.language === undefined ? {} : { language: implementation.language }),
-        start,
-        end,
-        take,
-        ...placement,
-        ...(through === undefined ? {} : { group: through.name }),
-      }
-      recorder.lines.push(record)
-      const { stop: cut, ended } = yield* startPlayback(record, start, end)
-      const said: Voice.Said = { start, end, stop: cut, ended }
-      if (line.wait === false) return said
-      // Waited on by the shot it's said in: if the line runs past the shot's length, that's what ran over.
-      const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
-      if (inShot !== undefined) recorder.waited.set(record, inShot)
-      yield* ended.pipe(Effect.onInterrupt(() => cut))
-      return said
+        speed ?? null,
+        ...(intensity === undefined && direction === undefined ? [] : [intensity ?? null]),
+        ...(direction === undefined ? [] : [direction]),
+        // Only with a pronounced word, so a take said before pronunciations keeps its key.
+        ...(pronounced.length === 0
+          ? []
+          : [
+              {
+                said: parts.map((part) =>
+                  typeof part === "string" ? part : [part.written, part.alias ?? null, part.ipa ?? null],
+                ),
+              },
+            ]),
+      ])
+      return yield* prepareTake(recorder, voice, take, text, {
+        voice: key,
+        implementation,
+        line: {
+          text: spoken,
+          ...(pronounced.length === 0 ? {} : { parts }),
+          ...(speed === undefined ? {} : { speed }),
+          ...(intensity === undefined ? {} : { intensity }),
+          ...(direction === undefined ? {} : { direction }),
+        },
+      })
+    })
+    const take = Effect.fnUntraced(function* (
+      text: string | ReadonlyArray<Part>,
+      line?: Voice.TakeOptions<Voice.Acting>,
+    ) {
+      const prepared = yield* prepare(text, line)
+      return yield* prepared.measure
+    })
+    const say = Effect.fnUntraced(function* (
+      text: string | ReadonlyArray<Part>,
+      line?: Voice.SayOptions & Voice.Acted,
+    ) {
+      const prepared = yield* prepare(text, line)
+      return yield* prepared.play(line)
     })
     const toLayer = <E = never, R = never>(
       build:
         | Voice.Implementation<Voice.Acting, unknown>
         | Effect.Effect<Voice.Implementation<Voice.Acting, unknown>, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> => Replay.cast(Base, build)
-    const voice = Object.assign(Base, {
+    const voice: Voice<Self, Key, Acts> = Object.assign(Base, {
       [StripTypeId]: "voice" as const,
       speaker: options.speaker,
       acts: options.acts ?? [],
@@ -403,14 +554,8 @@ export const Voice =
       filters: options.filters ?? [],
       through: options.through,
       say,
+      take,
       toLayer,
     })
     return voice
   }
-
-/** How long a line lasts before its take is said: about two and a half words a second. */
-const guess = (text: string, speed: number | undefined) => {
-  const words = text.split(/\s+/).filter((word) => word.length > 0).length
-  const pace = speed !== undefined && Number.isFinite(speed) && speed > 0 ? speed : 1
-  return Duration.seconds((0.4 + words / 2.5) / pace)
-}

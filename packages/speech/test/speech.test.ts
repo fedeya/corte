@@ -7,6 +7,10 @@ import { lengths, toneOf } from "../../../tests/fixtures/speech.ts"
 import { Film, Speech, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import * as Chatterbox from "../src/chatterbox.ts"
+import * as Qwen from "../src/qwen.ts"
+import * as English from "../src/english.ts"
+import * as Kokoro from "../src/kokoro.ts"
+import { sha256, takeKey } from "../src/takes.ts"
 import * as SpeechInstall from "../src/install.ts"
 import type { Line } from "../src/line.ts"
 import * as Local from "../src/local.ts"
@@ -77,9 +81,21 @@ it.effect("checks every line's voice, language, pace and acting before loading a
         'Kokoro 82M has no voice "F1": use af_alloy',
       )
       expect(yield* refusal("kitten-nano", { text: "Hola.", language: "es" })).toBe(
-        'Kitten TTS Nano doesn\'t speak "es"; supertonic-3 and chatterbox do',
+        'Kitten TTS Nano doesn\'t speak "es"; supertonic-3, chatterbox and qwen3-tts do',
       )
       expect(yield* refusal("supertonic-3", { text: "Hi.", language: "tlh" })).toBe('Supertonic 3 doesn\'t speak "tlh"')
+      expect(yield* refusal("kokoro", { text: "Hi.", direction: "whispering" })).toBe(
+        'Kokoro 82M doesn\'t take a direction, asked of "Hi."; qwen3-tts does',
+      )
+      expect(yield* refusal("kokoro", { text: "Hi.", description: "A pirate." })).toBe(
+        "Kokoro 82M can't say a designed voice: qwen3-tts says one, and chatterbox copies one. Pick one of its voices instead",
+      )
+      expect(yield* refusal("qwen3-tts", { text: "Hi.", voice: "M1" })).toBe(
+        'Qwen3-TTS VoiceDesign has no voices of its own, and was cast with the voice "M1": describe one, voice: Speech.designed("an old sailor, deep and gravelly")',
+      )
+      expect(yield* refusal("qwen3-tts", { text: "Hi.", direction: " " })).toBe(
+        '"Hi." is directed with an empty direction: say how it\'s said, or leave it out',
+      )
       expect(yield* fs.readDirectory(directory)).toEqual([])
     }),
   ).pipe(Effect.provide(services)),
@@ -90,7 +106,7 @@ it.effect("says how to install a model that isn't there", () =>
     Effect.gen(function* () {
       // What says a line keys its take: the model, its files, and the voice and language.
       expect(Local.sayer(registry["kitten-nano"], { text: "Hi." })).toBe("kitten-nano@84781d7.2/Leo/en")
-      expect(Local.sayer(registry.kokoro, { text: "Hi.", voice: "bm_george" })).toBe("kokoro@1939ad2/bm_george/en")
+      expect(Local.sayer(registry.kokoro, { text: "Hi.", voice: "bm_george" })).toBe("kokoro@1939ad2.2/bm_george/en")
       const voice = yield* Speech.model("kitten-nano")
       const error = yield* Effect.flip(voice.speak([{ text: "Hi." }]))
       expect(error.message).toBe(
@@ -154,7 +170,8 @@ it.effect("needs neither a voice recording nor a cache directory for an empty ba
 it("lists every model with what it speaks and needs", () => {
   expect(SpeechInstall.models.map((model) => model.name)).toEqual([...Speech.Model.literals])
   for (const model of SpeechInstall.models) {
-    expect(model.voices).toContain(model.voice)
+    // A model that makes its voice from a description has none of its own.
+    if (model.voices.length > 0) expect(model.voices).toContain(model.voice)
     expect(model.languages).toContain(model.language)
     expect(model.packages).toContain("onnxruntime-node")
     expect(model.revision).toMatch(/^[0-9a-f]{40}$/)
@@ -209,6 +226,11 @@ const voiced = (wav: Uint8Array | undefined) => {
 
 const lines: ReadonlyArray<readonly [Speech.Model, Line, Line]> = [
   ["supertonic-3", { text: "Hello." }, { text: "¡Corten!", language: "es", voice: "M1" }],
+  [
+    "qwen3-tts",
+    { text: "Hello.", description: "A calm old man." },
+    { text: "¡Corten! Esa es la buena.", language: "es", direction: "Shouting, delighted." },
+  ],
   ["kokoro", { text: "Hello." }, { text: "Cut! That's the one.", voice: "bm_george" }],
   ["kitten-nano", { text: "Hello." }, { text: "Cut! That's the one.", voice: "Bella" }],
 ]
@@ -243,6 +265,10 @@ it.effect("keeps take order, per-engine pauses and exact PCM when joining phrase
       language: "en",
       speed: undefined,
       intensity: undefined,
+      direction: undefined,
+      description: undefined,
+      audition: undefined,
+      parts: undefined,
     }))
     for (const breath of [0, 0.2, 0.3]) {
       const audio = yield* Models.speak(takes, {
@@ -268,7 +294,19 @@ it.effect("stops at a failed phrase and returns the model's error", () =>
     const said: Array<string> = []
     const result = yield* Effect.flip(
       Models.speak(
-        [{ text: "One. Two. Three.", voice: "low", language: "en", speed: undefined, intensity: undefined }],
+        [
+          {
+            text: "One. Two. Three.",
+            voice: "low",
+            language: "en",
+            speed: undefined,
+            intensity: undefined,
+            direction: undefined,
+            description: undefined,
+            audition: undefined,
+            parts: undefined,
+          },
+        ],
         {
           sampleRate: 24_000,
           breath: 0.2,
@@ -464,6 +502,31 @@ it.effect("says a recorded voice's lines again when the recording changes", () =
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("discards cached runaway Chatterbox takes made before the per-line limit", () =>
+  withCache((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const old = JSON.stringify([
+        "as said",
+        "chatterbox@452d3f4/default/en",
+        "chatterbox",
+        "Okay.",
+        null,
+        null,
+        null,
+        1,
+      ])
+      const key = (yield* sha256(new TextEncoder().encode(old))).slice(0, 32)
+      yield* fs.makeDirectory(join(directory, "speech"))
+      yield* fs.writeFile(join(directory, "speech", key + ".wav"), stereoPcm16(24_000, 12 * 24_000).bytes)
+      const voice = yield* Speech.model("chatterbox")
+      // With only the old take in this cache, a fresh synthesis needs the missing model.
+      const failure = yield* Effect.flip(voice.speak([{ text: "Okay.", intensity: 1 }]))
+      expect(failure.message).toContain("Chatterbox Multilingual is not installed")
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!present("chatterbox"))(
   "says lines with chatterbox, acted and the same every time, and keeps its own pace",
   () =>
@@ -503,3 +566,191 @@ for (const [name, first, second] of lines) {
     120_000,
   )
 }
+
+// A model that makes its voice from a description, as Qwen3-TTS does, and keeps what it was asked.
+const describingModel = (spoken: Array<string>): Models.Model<"direction"> => ({
+  ...toneModel([]),
+  name: "described-tone",
+  title: "Described tone",
+  voices: [],
+  voice: "described",
+  acts: ["direction"],
+  copies: false,
+  describes: "A clear voice.",
+  speak: (_directory, takes) =>
+    Effect.sync(() =>
+      takes.map(({ text, description, audition, direction }) => {
+        spoken.push(`${description} #${audition} ${direction ?? "-"}: ${text}`)
+        return toneOf(text)
+      }),
+    ),
+})
+
+class Pirate extends Speech.Voice<Pirate>()("speech/Pirate", { acts: ["direction"] }) {}
+
+it.effect("says a designed voice's lines in its description, each as directed, a take for each", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const spoken: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Pirate.say("Ahoy.")
+          yield* Pirate.say("Ahoy.", { direction: "Whispering." })
+        }),
+      )
+      const layout = (voice: Speech.Designed | undefined) =>
+        Film.layout(timeline).pipe(
+          Effect.provide(Pirate.toLayer(Local.voiceOf(describingModel(spoken), voice === undefined ? {} : { voice }))),
+        )
+      yield* layout(Speech.designed("An old pirate."))
+      expect(spoken).toEqual(["An old pirate. #1 -: Ahoy.", "An old pirate. #1 Whispering.: Ahoy."])
+      // Kept: the same description says nothing again; another audition, or none, is another voice.
+      yield* layout(Speech.designed("An old pirate."))
+      expect(spoken).toHaveLength(2)
+      yield* layout(Speech.designed("An old pirate.", { audition: 2 }))
+      yield* layout(undefined)
+      expect(spoken.slice(2)).toEqual([
+        "An old pirate. #2 -: Ahoy.",
+        "An old pirate. #2 Whispering.: Ahoy.",
+        "A clear voice. #1 -: Ahoy.",
+        "A clear voice. #1 Whispering.: Ahoy.",
+      ])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses a designed voice with no description, or an audition that isn't a whole number from 1", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const refusal = (voice: Speech.Designed) =>
+        Local.voiceOf(describingModel([]), { voice }).pipe(
+          Effect.flatMap((engine) => Effect.flip(engine.speak([{ text: "Ahoy." }]))),
+          Effect.map((error) => error.message),
+        )
+      expect(yield* refusal(Speech.designed(" "))).toBe(
+        "Described tone was cast with a voice designed from an empty description: say who speaks",
+      )
+      expect(yield* refusal(Speech.designed("A pirate.", { audition: 1.5 }))).toBe(
+        'Described tone was cast with audition 1.5 of "A pirate.": an audition is a whole number from 1',
+      )
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("copies a designed voice from a recording Qwen3-TTS makes of it, and says how to install it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const engine = yield* Local.voiceOf(toneModel([]), { voice: Speech.designed("An old pirate.") })
+      const error = yield* Effect.flip(engine.speak([{ text: "Ahoy." }]))
+      expect(error.message).toBe(
+        `Tone copies the voice designed as "An old pirate." from a recording Qwen3-TTS makes of it once: Qwen3-TTS VoiceDesign is not installed. Run \`corte install speech qwen3-tts\` to download it once (${Math.round(Models.size(registry["qwen3-tts"]) / 1e6)} MB)`,
+      )
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("keys a take by its direction and its designed voice, and keeps the keys of takes said before them", () =>
+  Effect.gen(function* () {
+    const line: Line = { text: "Ahoy.", model: "qwen3-tts", language: "es" }
+    const keys = yield* Effect.forEach(
+      [
+        line,
+        { ...line, direction: "Whispering." },
+        { ...line, description: "A pirate." },
+        { ...line, description: "A pirate.", audition: 2 },
+        { ...line, description: "A pirate.", direction: "Whispering." },
+      ],
+      (asked) => takeKey("qwen3-tts@f7d919a/described/es", asked, undefined),
+    )
+    expect(new Set(keys).size).toBe(5)
+    // A line with neither is keyed as before them: its text and settings, nothing more.
+    const before = JSON.stringify(["as said", "qwen3-tts@f7d919a/described/es", "qwen3-tts", "Ahoy.", null, "es", null])
+    expect(keys[0]).toBe((yield* sha256(new TextEncoder().encode(before))).slice(0, 32))
+  }),
+)
+
+it("tells Qwen3-TTS who speaks, then how", () => {
+  expect(Qwen.instruction("An old pirate", undefined)).toBe("An old pirate.")
+  expect(Qwen.instruction("An old pirate.", "Whispering, terrified.")).toBe("An old pirate. Whispering, terrified.")
+  expect(Qwen.instruction(" An old pirate! ", " ")).toBe("An old pirate!")
+})
+
+// A designed voice is a voice of the models that say or copy one, and a direction a line's.
+export const designedCast = [
+  Pirate.toLayer(Speech.model("qwen3-tts", { voice: Speech.designed("An old pirate."), language: "es" })),
+  Shouter.toLayer(Speech.model("chatterbox", { voice: Speech.designed("An old pirate."), intensity: 1.2 })),
+  // @ts-expect-error Qwen3-TTS has no voices of its own
+  Speech.model("qwen3-tts", { voice: "M1" }),
+  // @ts-expect-error Kokoro can't say a designed voice
+  Speech.model("kokoro", { voice: Speech.designed("An old pirate.") }),
+  // @ts-expect-error Chatterbox always uses its own synthesis pace, even at the former default
+  Speech.model("chatterbox", { speed: 1 }),
+  // @ts-expect-error Qwen3-TTS keeps its own pace
+  Speech.model("qwen3-tts", { speed: 0.9 }),
+  // @ts-expect-error a direction is a line's, not a cast's
+  Speech.model("qwen3-tts", { direction: "Whispering." }),
+  // @ts-expect-error Chatterbox doesn't take a direction
+  Pirate.toLayer(Speech.model("chatterbox", { voice: Speech.designed("An old pirate.") })),
+]
+
+it("holds a word given an IPA in its place for a model that reads phonemes, and names symbols it can't read", () => {
+  const parts = [
+    "Welcome to ",
+    Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }),
+    ", in ",
+    Speech.word("AWS", { alias: "A W S" }),
+    ".",
+  ]
+  const held = English.hold({ text: "Welcome to Portcullis, in A W S.", parts })
+  expect(held).toEqual({ text: "Welcome to \uE000, in A W S.", ipa: ["pɔːtˈkʌlɪs"] })
+  expect(English.hold({ text: "Hello." })).toEqual({ text: "Hello.", ipa: [] })
+  expect(English.unread(["pɔːtˈkʌlɪs", "ʘa"], (symbol) => symbol !== "ʘ")).toEqual(["ʘ"])
+})
+
+it.effect("refuses a word by IPA only for a model that reads text, before loading it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const line: Line = {
+        text: "Hola Portcullis.",
+        parts: ["Hola ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."],
+      }
+      const error = yield* Effect.flip(Local.say(registry["supertonic-3"], [line]))
+      expect(error.message).toBe('Supertonic 3 reads text, and "Portcullis" has only an IPA: give it an alias too')
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it("splits expanded Kokoro input at the token budget without dropping a word or an oversized run", () => {
+  const phrase = "pˈɔːɹtkʌlɪs."
+  const vocab = new Map(Array.from(new Set(phrase + " ")).map((symbol, index) => [symbol, index + 1]))
+  for (const line of [Array(50).fill(phrase).join(" "), "p".repeat(1021), "p".repeat(510)]) {
+    const groups = Kokoro.tokenGroups(line, vocab)
+    expect(groups.every((group) => group.length > 0 && group.length <= 510)).toBe(true)
+    expect(groups.flat()).toEqual(Array.from(line, (symbol) => vocab.get(symbol)))
+    expect(groups.length).toBe(Math.ceil(line.length / 510))
+  }
+})
+
+it.effect.skipIf(!present("kokoro"))(
+  "says a word by the IPA it's given with kokoro, and refuses a symbol it has no phoneme for",
+  () =>
+    Effect.gen(function* () {
+      const say = (said: ReadonlyArray<Line>) => Local.say(registry.kokoro, said).pipe(Effect.scoped)
+      const plain = { text: "Welcome to Portcullis." }
+      const held = {
+        text: "Welcome to Portcullis.",
+        parts: ["Welcome to ", Speech.word("Portcullis", { ipa: "pˈɔːɹtkʌlɪs" }), "."],
+      }
+      const [one, two] = yield* say([plain, held])
+      expect(one?.length).not.toBe(two?.length)
+      const odd = { text: "Hi.", parts: [Speech.word("Hi", { ipa: "ʘaɪ" }), "."] }
+      expect((yield* Effect.flip(say([odd]))).message).toContain('Kokoro has no phoneme for "ʘ"')
+    }).pipe(Effect.provide(services)),
+  120_000,
+)
+
+it("gives up on a part that runs on after a time in proportion to it, within the model's own limit", () => {
+  expect(Models.longestFor("But wait! There's more!", 40)).toBe(9.75)
+  expect(Models.longestFor("x".repeat(400), 40)).toBe(40)
+})

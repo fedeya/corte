@@ -1,6 +1,7 @@
 import * as Chatterbox from "./chatterbox.ts"
 import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
+import * as Qwen from "./qwen.ts"
 import type * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
 import type { Cast, Model } from "./speech.ts"
@@ -22,4 +23,5 @@ export const registry: Registry = {
   kokoro: Kokoro.model,
   "kitten-nano": Kitten.model,
   chatterbox: Chatterbox.model,
+  "qwen3-tts": Qwen.model,
 }
