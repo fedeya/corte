@@ -679,12 +679,16 @@ fn filmComposite(input: FilmCompositeInput, original: {ty}, params: FilmParams) 
             let mut kills = Vec::new();
             for (_, function) in module.functions.iter() {
                 if function.name.as_deref().is_some_and(|name| name == "filmCutout" || name.starts_with(link::PREFIX)) {
-                    kill_sites(&function.body, &mut kills);
+                    let mut sites = Vec::new();
+                    kill_sites(&function.body, &mut sites);
+                    kills.extend(sites.into_iter().map(|at| (at, function.result.is_none())));
                 }
             }
             kills.sort_unstable();
-            for at in kills.into_iter().rev() {
-                source.replace_range(at..at + "discard".len(), "rejected = true");
+            for (at, void) in kills.into_iter().rev() {
+                let reject = if void { "if (!tracing) { discard; } rejected = true; return" }
+                    else { "if (!tracing) { discard; } rejected = true" };
+                source.replace_range(at..at + "discard".len(), reject);
             }
         }
         Ok((source, reads))

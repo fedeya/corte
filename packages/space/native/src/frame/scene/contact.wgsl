@@ -72,40 +72,15 @@ struct Hit {
   front: bool,
 }
 
-// Order the endpoints before subtracting. Even if the GPU contracts
-// one product with the subtraction, adjacent triangles get opposite signs.
-fn oriented_edge(a: vec2f, b: vec2f) -> f32 {
-  let flip = a.x > b.x || (a.x == b.x && a.y > b.y);
-  let first = select(a, b, flip);
-  let last = select(b, a, flip);
-  let area = first.x * last.y - last.x * first.y;
-  return select(area, -area, flip);
-}
-
-// Project along the ray onto the plane of its largest component. Shared
-// edges use the same products in opposite order. Include the edge itself.
 fn contact(origin: vec3f, ray: vec3f, limit: f32) -> Hit {
   let info = boundary[0];
   let leaves = u32(info.x);
-  let parallel = ray == vec3f(0.0);
-  let inverse = 1.0 / select(ray, vec3f(1.0), parallel);
-  let largest = select(0u, 1u, abs(ray.y) > abs(ray.x));
-  let z = select(largest, 2u, abs(ray.z) > abs(ray[largest]));
-  let x = (z + 1u) % 3u;
-  let y = (z + 2u) % 3u;
-  let slope = vec2f(ray[x], ray[y]) / ray[z];
+  let path = along_ray(origin, ray);
   var hit: Hit;
   hit.distance = limit;
   var node = 1u;
   loop {
-    let low = boundary[node * 2u].xyz;
-    let high = boundary[node * 2u + 1u].xyz;
-    let a = (low - origin) * inverse;
-    let b = (high - origin) * inverse;
-    let outside = any(parallel & ((origin < low) | (origin > high)));
-    let near = select(min(a, b), vec3f(-NO_HIT), parallel);
-    let far = select(max(a, b), vec3f(NO_HIT), parallel);
-    if (!outside && low.x <= high.x && max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(far.x, far.y), min(far.z, hit.distance))) {
+    if (overlaps(path, node, 0.0, hit.distance)) {
       if (node < leaves) {
         node *= 2u;
         continue;
@@ -114,19 +89,11 @@ fn contact(origin: vec3f, ray: vec3f, limit: f32) -> Hit {
       let end = min(first + 4u, u32(info.y));
       for (var i = first; i < end; i++) {
         let corner = leaves * 4u + i * 3u;
-        let p = boundary[corner].xyz - origin;
-        let q = boundary[corner+1u].xyz - origin;
-        let r = boundary[corner+2u].xyz - origin;
-        let u = vec2f(p[x], p[y]) - slope * p[z];
-        let v = vec2f(q[x], q[y]) - slope * q[z];
-        let w = vec2f(r[x], r[y]) - slope * r[z];
-        let edges = vec3f(oriented_edge(v,w), oriented_edge(w,u), oriented_edge(u,v));
-        if (any(edges < vec3f(0)) && any(edges > vec3f(0))) { continue; }
-        let det = edges.x + edges.y + edges.z;
-        let front = det * ray[z] * info.z < 0.0;
-        if (det == 0.0 || (!front && info.w == 0.0)) { continue; }
-        let weights = edges / det;
-        let t = plane_distance(corner, origin, ray, inverse);
+        let face = triangle_at(path, corner);
+        let front = face.w * ray[path.axes.z] * info.z < 0.0;
+        if (face.w == 0.0 || (!front && info.w == 0.0)) { continue; }
+        let weights = face.xyz / face.w;
+        let t = plane_distance(corner, origin, ray, path.inverse);
         if (t <= 0.0 || t > hit.distance || (t == hit.distance && hit.corner != 0u)) { continue; }
         let point = origin + ray * t;
         // Keep the view's depth interval and user clip plane. Its sides
