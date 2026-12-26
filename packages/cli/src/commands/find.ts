@@ -139,7 +139,7 @@ export const find = Command.make(
     ),
     changes: Flag.Boolean("changes").pipe(
       Flag.withDescription(
-        "Runs of changed pictures with inclusive indices, lastStart and an exclusive end when known",
+        "Find consecutive pictures that change in the region. Copy start and exclusive end into from and to. lastStart is when the last changed picture begins. If end is unknown, choose a cut. Omitting to can include trailing audio.",
       ),
       Flag.withDefault(false),
     ),

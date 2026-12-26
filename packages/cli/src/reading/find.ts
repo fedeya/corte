@@ -241,9 +241,9 @@ export const matches = (line: Line, wanted: string): ReadonlyArray<Box> =>
 export const Occurrence = Schema.Struct({
   /** What the reader read on the line it's on. */
   line: Schema.String,
-  /** The video's time it shows from, in seconds; an image has no time. */
+  /** The first source time in seconds. Still images have neither start nor end. */
   start: Schema.optional(Schema.Finite),
-  /** The video's time it stops showing at, the time of the frame after its last; its end, at the last frame. */
+  /** Exclusive time of the next picture or the end of the picture track. Omitted if unknown or on a still image. */
   end: Schema.optional(Schema.Finite),
   /** Its first and last frames, counted from 0 in the order the file has them. */
   frames: Schema.Tuple([Schema.Int, Schema.Int]),
