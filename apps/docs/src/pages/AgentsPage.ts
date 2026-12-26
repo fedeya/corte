@@ -208,8 +208,8 @@ export const agentsPage = (data: unknown) => {
         ),
       )
 
-  return Html.component({ name: "AgentsPage", model: Schema.Struct({}), message: Schema.Never }).make({
-    init: () => ({}),
+  return Html.component({ name: "AgentsPage", model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
     update: ($) => $.model,
     head: () => [
       Seo.description(page.summary),

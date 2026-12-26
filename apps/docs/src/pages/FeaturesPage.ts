@@ -221,6 +221,12 @@ export const featuresPage = (data: unknown) => {
               ),
             ),
           ),
+        h.p
+          .class(styles.everythingMore)
+          .children(
+            "Each of these, in a film you can watch: ",
+            h.a.class(styles.more).attr("href", SiteRoute.print(SiteRoute.Examples())).children("Examples →"),
+          ),
       )
 
   return Html.component({

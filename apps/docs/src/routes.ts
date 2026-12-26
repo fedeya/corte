@@ -15,6 +15,8 @@ export const SiteRoute = Route.union({
   Features: Route.make("/features"),
   // What an agent gets from corte: a page under the Features page.
   Agents: Route.make("/features/agents"),
+  // Every example film, played when `bun run docs` has their renders: a page under the Features page.
+  Examples: Route.make("/features/examples"),
   Guide: Route.make("/docs/:slug", { params: { slug: Schema.String }, search: cutting }),
   Reference: Route.make("/api/:module", { params: { module: Schema.String }, search: cutting }),
   // Under the page: the terminal Clac's door on the home's stage leads to (secreto/Under.ts).

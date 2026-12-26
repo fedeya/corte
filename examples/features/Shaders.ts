@@ -1,6 +1,10 @@
 import { Assets, Deform, Film, Sound, Space, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
+// Three chapters of Space.shader, six seconds each, over a synthesized score: a hologram whose
+// color changes with the camera's angle, a flag that folds in the wind with its shadow following
+// every fold, and a dissolve whose edge glows as the cutout erases the shadow too.
+
 const Hologram = Space.shader("Hologram", {
   params: Schema.Struct({ time: Schema.Finite, ink: Schema.String }),
   surface: Space.wgsl`

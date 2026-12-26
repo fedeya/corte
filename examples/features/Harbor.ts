@@ -1,6 +1,9 @@
 import { Animation, Film, Space, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
+// Harbor: two lighthouses at dusk, their lamps turning, the beams showing only where the haze over
+// the sea scatters them.
+//
 // Both lamps share their geometry. Each moves with its own tower and illuminates the same water.
 const models = {
   block: Space.box({ radius: 0.045 }),
