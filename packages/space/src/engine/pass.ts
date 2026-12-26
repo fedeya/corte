@@ -1,3 +1,4 @@
+import { isPlane } from "@corte/core/internal/space-engine"
 import * as M from "./math.ts"
 import * as Detail from "./detail.ts"
 import * as Groups from "./groups.ts"
@@ -33,6 +34,7 @@ interface Channel {
   readonly layer: number
 }
 interface Node {
+  displacement?: number
   readonly automatic: boolean
   readonly pass: Description
   readonly outputs: Map<string, Channel>
@@ -77,20 +79,58 @@ const equation = ({ point, normal }: Plane) => {
   return [...normal.map((v) => clean(v, 1)), clean(V.dot(normal, point), Math.hypot(...point))]
 }
 
+// Shader parameter names supplied by a film must start with a letter.
+export const planar = (call: Call | null | undefined) => call?.params["_reflectionPlane"] !== undefined
+
+// Grids store absolute destinations in units of sheet height. A field has
+// no bound in the scene, and inspection must agree without executing it.
+const localBound = (call: Call, thing: Thing, mesh?: Mesh) => {
+  const grid = thing.deformation
+  if (!grid) return call.maxDisplacement
+  if (!("points" in grid)) {
+    throw problem(
+      call.name,
+      "A deformation field has no displacement bound. Move the plane in a vertex shader with maxDisplacement instead.",
+    )
+  }
+  let height = 0
+  if (typeof thing.mesh !== "string" && thing.mesh.kind === "plane") height = thing.mesh.height ?? 1
+  else if (mesh) {
+    let lo = Infinity,
+      hi = -Infinity
+    for (let i = 1; i < mesh.positions.length; i += 3) {
+      const y = mesh.positions[i] ?? 0
+      lo = Math.min(lo, y)
+      hi = Math.max(hi, y)
+    }
+    height = hi - lo
+  }
+  if (!(height > 0)) throw problem(call.name, "A planar deformation grid needs a sheet with nonzero height")
+  return call.maxDisplacement + height * grid.points.reduce((d, p) => Math.max(d, Math.abs(p.depth)), 0)
+}
+
+type Receiver = Plane & { displacement?: number }
+
 export const forReader = (
   call: Call,
   thing: Thing,
   mesh: Mesh | undefined,
   path: Path,
   at: string,
-  bind: (plane?: Plane) => number,
+  bind: (plane?: Receiver) => number,
 ): number | (() => number) => {
   if (!call.passes || !Object.values(call.passes).some((output) => output.pass.mirror === "surface")) return bind()
+  if (planar(call) && typeof thing.mesh === "string" && (!mesh || !isPlane(mesh))) {
+    throw problem(
+      call.name,
+      'Use "planar" with h.plane or h.mesh(Space.plane(...)), or choose "surroundings" for other meshes',
+    )
+  }
   const flat =
     typeof thing.mesh === "string"
       ? mesh && !mesh.scene && mesh.positions.every((v, i) => i % 3 !== 2 || v === 0)
       : thing.mesh.kind === "plane" && !thing.mesh.wall
-  if (!flat || thing.deformation || call.maxDisplacement > 0) {
+  if (!flat || (!planar(call) && (thing.deformation || call.maxDisplacement > 0))) {
     throw new InvalidPartError({
       at,
       field: "shader",
@@ -99,17 +139,27 @@ export const forReader = (
         "A surface mirror needs a flat XY plane. Use h.plane without deformation or supply an explicit mirror plane to Space.pass.",
     })
   }
-  const shaders = new Map<string, number>()
-  const copies: Array<number> = []
+  const bound = planar(call) ? localBound(call, thing, mesh) : undefined
+  const planes = new Map<string, Receiver>()
+  const order: Array<Receiver> = []
   path((parent) => {
-    const surface = xyPlane(M.placeIn(parent, thing))
+    const matrix = M.placeIn(parent, thing)
+    const surface = xyPlane(matrix)
     if (Math.hypot(...surface.normal) === 0) throw problem(call.name, "Give the mirror nonzero width and height")
     const key = JSON.stringify(equation(surface))
-    const shader = shaders.get(key) ?? bind(surface)
-    shaders.set(key, shader)
-    copies.push(shader)
+    const plane: Receiver = planes.get(key) ?? surface
+    if (bound !== undefined) {
+      // Tangent motion stays in the plane, even under shear. Only the
+      // component of local z along the transformed normal changes its height.
+      const z: Vec3 = [matrix[2] ?? 0, matrix[6] ?? 0, matrix[10] ?? 0]
+      plane.displacement = Math.max(plane.displacement ?? 0, bound * Math.abs(V.dot(surface.normal, z)))
+    }
+    planes.set(key, plane)
+    order.push(plane)
   })
-  if (shaders.size <= 1) return copies[0] ?? 0
+  if (planes.size <= 1) return order[0] ? bind(order[0]) : 0
+  const shaders = new Map(Array.from(planes.values(), (plane) => [plane, bind(plane)] as const))
+  const copies = order.map((plane) => shaders.get(plane))
   let index = 0
   return () => {
     const id = copies[index++]
@@ -154,7 +204,7 @@ export class Graph {
     this.layers.set(name, id)
     return id
   }
-  bind(call: Call, shader: number, layer: string | undefined, at: string, target?: Plane | "post") {
+  bind(call: Call, shader: number, layer: string | undefined, at: string, target?: Receiver | "post") {
     const slots = new Map<string, number>()
     if (!call.passes) return slots
     const surface = target === "post" ? undefined : target
@@ -171,6 +221,13 @@ export class Graph {
       const node: Node = this.nodes.get(pass.name) ?? { pass, automatic, outputs: new Map(), readers: [] }
       if (node.automatic !== automatic || (node.pass !== pass && JSON.stringify(node.pass) !== JSON.stringify(pass))) {
         throw problem(pass.name, "Two different views are named " + pass.name + ". Give each pass its own name.")
+      }
+      if (
+        automatic &&
+        surface?.displacement !== undefined &&
+        (key === "_reflectionColor" || key === "_reflectionDepth")
+      ) {
+        node.displacement = Math.max(node.displacement ?? 0, surface.displacement)
       }
       this.nodes.set(pass.name, node)
       if (!reader.names.has(pass.name)) node.readers.push(reader)
@@ -221,7 +278,44 @@ export class Graph {
 }
 
 const scaled = (normal: Vec3, k: number): Vec3 => [normal[0] * k, normal[1] * k, normal[2] * k]
-export const viewpoint = (pass: Description, camera: Camera, aspect: number) => {
+// Project both slab faces back through the rest mirror. Each face is a
+// homography. With positive depth its extrema are at the corners or where
+// the ray becomes parallel (zero shift). Coordinates in picture heights.
+const padding = (name: string, view: M.View, aspect: number, n: Vec3, distance: number, bound: number) => {
+  if (!view.perspective) throw problem(name, "Planar material reflections need a perspective camera")
+  if (!(distance > bound)) {
+    throw problem(name, "Place the camera outside the plane's displacement envelope or reduce maxDisplacement")
+  }
+  let horizontal = 0,
+    vertical = 0
+  if (bound > 0) {
+    const nx = V.dot(n, view.right),
+      ny = V.dot(n, view.up),
+      nz = V.dot(n, view.forward)
+    const f = view.scale
+    for (const x of [-aspect / 2, aspect / 2]) {
+      for (const y of [-0.5, 0.5]) {
+        const toward = -nz - (nx * x + ny * y) / f
+        if (toward <= 0) continue
+        for (const h of [-bound, bound]) {
+          const t = (distance - h) / toward
+          const z = t - 2 * h * nz
+          if (!(z > 0)) {
+            throw problem(
+              name,
+              "The displacement envelope projects behind the reflected camera. Move the camera farther away or reduce maxDisplacement.",
+            )
+          }
+          horizontal = Math.max(horizontal, Math.abs((x * t - 2 * h * f * nx) / z) - aspect / 2)
+          vertical = Math.max(vertical, Math.abs((y * t - 2 * h * f * ny) / z) - 0.5)
+        }
+      }
+    }
+  }
+  return { horizontal, vertical }
+}
+
+export const viewpoint = (pass: Description, camera: Camera, aspect: number, displacement?: number) => {
   const view = M.viewOf(camera, aspect)
   const surface = pass.mirror ?? pass.clip
   const normal = surface ? V.unit(surface.normal) : ([0, 0, 0] satisfies Vec3)
@@ -230,11 +324,16 @@ export const viewpoint = (pass: Description, camera: Camera, aspect: number) => 
   const reflect = (v: Vec3) => V.subtract(v, scaled(normal, 2 * V.dot(normal, v)))
   const side = pass.mirror && delta < 0 ? -1 : 1
   const clip: readonly [number, number, number, number] = [...scaled(normal, side), -distance * side]
-  if (!pass.mirror) return { ...view, clip, mirrored: false }
+  if (!pass.mirror) return { ...view, clip, mirrored: false, margin: undefined }
+  const margin =
+    displacement === undefined
+      ? undefined
+      : padding(pass.name, view, aspect, scaled(normal, side), Math.abs(delta), displacement)
   return {
     ...view,
     clip,
     mirrored: true,
+    margin,
     eye: V.subtract(view.eye, scaled(normal, 2 * delta)),
     right: reflect(view.right),
     up: reflect(view.up),

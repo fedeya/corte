@@ -469,6 +469,11 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
         self.inputs.iter().any(data::Input::counted)
     }
 
+    // The parameter builder reserves leading underscores for the renderer.
+    fn planar(&self) -> bool {
+        self.params.iter().any(|(name, ty)| name == "_reflectionPlane" && ty == "vec4f")
+    }
+
     fn sources(&self, shadow_pass: bool) -> Result<Sources> {
         // A vertex has no screen-space derivatives. Only split the module when
         // sample_NAME needs different implementations in the two stages.
@@ -553,6 +558,22 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
                 4 + i * 2
             )
             .unwrap();
+        }
+        // Never infer the pair by role: an authored camera
+        // may already have a color, depth or mask before these two slots.
+        if surface.is_some() && self.planar() {
+            let slot = |key: &str, role: &str| self.camera.iter().filter(|(_, r)| r != "mask")
+                .position(|(name, kind)| name == key && kind == role)
+                .ok_or_else(|| failure(format!("Missing {role} for planar reflections")));
+            let color = slot("_reflectionColor", "passColor")?;
+            let depth = slot("_reflectionDepth", "passDepth")?;
+            source.push_str(include_str!("scene/planar.wgsl"));
+            source = source.replace("// @film-reflection", &format!(
+                "if (!tracing && frame.capture_read >= 0.0 && frame.capture_hidden.x < 0.0) {{
+    let local = planar_light(at, direction, roughness, filmParams()._reflectionPlane, filmMap{color}, filmMap{depth});
+    return local.rgb + (1.0 - local.a) * sky;
+  }}"
+            ));
         }
         let pictures: Vec<(String, String)> = self.inputs.iter().filter(|input| input.pictured()).enumerate().map(|(j, _)| {
             let i = texture + j;
@@ -768,6 +789,9 @@ impl Stage {
             gpu.layouts.surface_inputs
         };
         if pictures > available {
+            if def.planar() {
+                return Err(failure(format!("{}: {pictures} textures requested, {available} available. Planar color and depth use 2. Remove {} other texture input(s).", def.name, pictures - available)));
+            }
             return Err(failure(format!("{}: too many texture inputs ({available} available)", def.name)));
         }
         let sources = if def.post.is_some() {

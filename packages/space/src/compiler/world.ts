@@ -40,7 +40,7 @@ import { WorldResources } from "./resources.ts"
 // light from all round comes from.
 const Placement = Schema.Struct({
   ...placed,
-  reflections: Schema.optionalKey(Space.Reflections),
+  reflections: Schema.optionalKey(Space.SharedReflections),
   ambient: Schema.optionalKey(Space.Ambient),
 })
 const Aim = Schema.Union([

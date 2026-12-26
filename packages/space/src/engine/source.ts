@@ -1,5 +1,5 @@
 import { fingerprint } from "./resources.ts"
-import { mirrorProgram } from "./mirror.ts"
+import { mirrorProgram, planarProgram } from "./mirror.ts"
 import { shapeKey } from "./facing.ts"
 import * as Groups from "./groups.ts"
 import { toLinear } from "@corte/runtime/Color"
@@ -182,10 +182,12 @@ const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefin
 const resourcesIn = (shot: Shot) => {
   const shapes = new Map<string, Shape>()
   const mirrors = new Set<Definition>()
+  const planar = new Set<string | undefined>()
   const visit = (parts: World["things"], inherited?: World["things"][number]["reflections"]) => {
     for (const part of parts) {
       const reflection = part.reflections ?? inherited
       if ("mesh" in part) {
+        if (reflection === "planar" && !part.material?.unlit) planar.add(part.material?.shader?.name)
         const mirror = mirrorProgram(reflection)
         if (mirror) mirrors.add(mirror)
         if (part.materials) {
@@ -209,7 +211,7 @@ const resourcesIn = (shot: Shot) => {
   if ("exposures" in shot) {
     for (const world of shot.exposures) visit(world.things)
   } else visit(shot.things)
-  return { shapes, mirrors }
+  return { shapes, mirrors, planar }
 }
 
 // A stage must hold a whole frame, including every shutter sample. Only the
@@ -542,13 +544,29 @@ export const source = <
           resources = resourcesIn(world)
           if (base !== undefined) templates.set(base, resources)
         }
-        if (draw && !dirty && resources.shapes.size === 0 && resources.mirrors.size === 0) {
+        if (
+          draw &&
+          !dirty &&
+          resources.shapes.size === 0 &&
+          resources.mirrors.size === 0 &&
+          resources.planar.size === 0
+        ) {
           usesInputs ||= live
           return draw
         }
-        const { shapes: required, mirrors } = resources
+        const { shapes: required, mirrors, planar } = resources
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
+            for (const name of planar) {
+              const base = name === undefined ? undefined : shaders.get(name)
+              if (name !== undefined && !base) return yield* issue("Unknown planar material shader " + name)
+              const shader = planarProgram(base)
+              const before = shaders.get(shader.name)
+              if (before && sameProgram(before, shader)) continue
+              if (before) return yield* issue("Rename the custom shader using the reserved name " + shader.name)
+              shaders.set(shader.name, shader)
+              dirty = true
+            }
             for (const shader of mirrors) {
               const before = shaders.get(shader.name)
               if (before === shader) continue

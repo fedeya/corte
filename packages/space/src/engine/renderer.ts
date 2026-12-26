@@ -1,4 +1,4 @@
-import { localLighting, reflectionSource } from "./mirror.ts"
+import { localLighting, reflectionSource, planarCall } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
 import {
@@ -313,7 +313,12 @@ const bindShader = (
   if (program.definition.compute !== undefined || program.definition.simulation !== undefined) {
     throw problem("A compute program draws nothing: give its outputs to a cloud or a shader")
   }
-  const params = Computes.uniforms(program.definition.params, call.params, problem)
+  // The same rest plane that selects the camera also projects the lookup.
+  const values =
+    target && target !== "post" && Pass.planar(call)
+      ? { ...call.params, _reflectionPlane: [...target.normal, V.dot(target.normal, target.point)] as const }
+      : call.params
+  const params = Computes.uniforms(program.definition.params, values, problem)
   const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
   const slots = frame.graph.bind(call, frame.shaders.length + 1, layer, here, target)
   // The camera's pictures, then the pictures the grids hold: a mask is a value of the call's own.
@@ -829,7 +834,7 @@ const prepare = (
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
-      const { override, call, layer } = bindingOf(thing, piece.name, inherited, here)
+      const { override, call: authored, layer, reflection } = bindingOf(thing, piece.name, inherited, here)
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -882,6 +887,7 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
+      const call = reflection === "planar" && !material?.unlit ? planarCall(authored) : authored
       const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
       const surroundings = source !== "sky"
       // Where its light from all round comes from, by the same rule: an unlit surface takes none.
@@ -922,7 +928,7 @@ const prepare = (
         outer,
         material,
         { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
-        !!call,
+        !!authored,
       )
       const density = densityOf(override, thing.material, piece.own, runPlacement)
       let column: number | undefined
@@ -1547,7 +1553,7 @@ const frameOf = (
       ? cameraFor(pass.camera, models, prefix + "passes." + pass.name + ".")
       : Result.succeed(camera)
     if (Result.isFailure(selected)) throw selected.failure
-    const view = Pass.viewpoint(pass, selected.success, width / height)
+    const view = Pass.viewpoint(pass, selected.success, width / height, node.displacement)
     return { node, camera: selected.success, view, near: Infinity, far: -Infinity }
   })
   const fit = cameras.filter((p) => !p.view.perspective)
@@ -1771,8 +1777,21 @@ const frameOf = (
         : [],
     passes: cameras.map(({ node, camera, view, near, far }, index) => {
       const { pass, outputs } = node
+      // Keep focal length in pixels. All mirror views use the main camera,
+      // so the native side can recover the exact integer extent from the scales.
+      const w = width + 2 * Math.ceil((view.margin?.horizontal ?? 0) * height)
+      const h = height + 2 * Math.ceil((view.margin?.vertical ?? 0) * height)
+      if (view.margin && !(Math.max(w, h) <= 8192)) {
+        throw invalid(
+          prefix + "passes." + pass.name,
+          "camera",
+          pass.name,
+          `Planar reflection needs ${w}×${h} pixels, limit 8192 per side. Move the camera farther away or reduce maxDisplacement.`,
+        )
+      }
+      const fitted = h === height ? view : { ...view, scale: (view.scale * height) / h }
       return {
-        ...lens(camera, view, width, height, near, far),
+        ...lens(camera, fitted, w, h, near, far),
         name: pass.name,
         views: 2 ** (index + 1),
         mirrored: view.mirrored,

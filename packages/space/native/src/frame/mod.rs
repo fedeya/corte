@@ -495,19 +495,15 @@ impl Stage {
         let capture_size = if captures == 0 { 0 } else { exposures.iter().map(|exposure| exposure.world.capture_size).max().unwrap_or(0).clamp(1, 1024).next_power_of_two() };
         let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, fills, captures: captures as u32, capture_size };
         let mut paths = PathPlan::default();
+        let mut extra = None;
         for exposure in exposures {
             if fills {
                 paths.include(exposure)?;
             }
-            let (mut views, mut depths) = (0, 0);
-            for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
-                if output.channel == "depth" { depths += 1 } else { views += 1 }
-            }
-            size.views = size.views.max(views);
-            size.depths = size.depths.max(depths);
+            camera::plan(&exposure.world, &mut size, &mut extra, limit.min(8192))?;
         }
         timing::begin(gpu);
-        gpu.targets.draw(device, size, paths, |targets| self.draw(gpu, targets, exposures, &casters, frame_textures, output))
+        gpu.targets.draw_views(device, size, extra, paths, |targets| self.draw(gpu, targets, exposures, &casters, frame_textures, output))
     }
 
     fn draw<A>(

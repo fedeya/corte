@@ -77,7 +77,7 @@ export const mirrorProgram = (value: Reflections | undefined) => {
 }
 
 export const mirrorSettings = (value: Reflections | undefined) => {
-  if (value === undefined || value === "sky" || value === "surroundings") return undefined
+  if (value !== "mirror" && typeof value !== "object") return undefined
   const { strength = 1, roughness = 0, blur = 0, exclude = [] } = value === "mirror" ? {} : value
   return { strength, roughness, blur, excluded: exclude.map((layer) => layer.name) }
 }
@@ -85,13 +85,46 @@ export const mirrorSettings = (value: Reflections | undefined) => {
 // Mirror strength controls the reflected overlay. The lighting underneath stays
 // the same as the mirror fades, including any surrounding group capture.
 export const localLighting = (value: Reflections | undefined, parent: boolean) =>
-  value === "surroundings" || (value !== "sky" && parent)
+  value === "surroundings" || (value !== "sky" && value !== "planar" && parent)
 
 // Named surfaces on one mesh share one capture. A group only needs a capture
 // when some visible surface uses its lighting instead of overriding it.
 export const reflectionSource = (mesh: Reflections | undefined, named: Reflections | undefined, lighting: boolean) => {
   if (!localLighting(named, lighting)) return "sky"
   return !lighting || mesh === "surroundings" ? "mesh" : "group"
+}
+
+// Keep a film's shader and all its inputs. The extra pair belongs to the
+// renderer, outside the namespace a film can declare for shader inputs.
+const planarName = (name?: string) => (name === undefined ? "corte/Planar" : "corte/Planar/" + name)
+const channels = [
+  ["_reflectionColor", "passColor"],
+  ["_reflectionDepth", "passDepth"],
+] as const
+export const planarProgram = (base?: Definition): Definition => ({
+  ...base,
+  name: planarName(base?.name),
+  params: [...(base?.params ?? []), ["_reflectionPlane", "vec4f"]],
+  inputs: base?.inputs ?? [],
+  camera: [...(base?.camera ?? []), ...channels],
+  surface: base?.surface ?? "",
+})
+
+export const planarCall = (base: Call | null | undefined): Call => {
+  const pass = { name: "corte/Planar", mirror: "surface" as const, exclude: [] }
+  return {
+    ...base,
+    name: planarName(base?.name),
+    params: { ...base?.params, _reflectionPlane: [0, 0, 0, 0] },
+    maxDisplacement: base?.maxDisplacement ?? 0,
+    roles: { ...base?.roles, ...Object.fromEntries(channels) },
+    camera: { ...base?.camera, _reflectionColor: pass.name + ".color", _reflectionDepth: pass.name + ".depth" },
+    passes: {
+      ...base?.passes,
+      _reflectionColor: { pass, channel: "color" },
+      _reflectionDepth: { pass, channel: "depth" },
+    },
+  }
 }
 
 export const mirrorCall = (value: Reflections | undefined, custom: Call | null | undefined, at: string) => {

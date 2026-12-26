@@ -599,6 +599,7 @@ fn surroundings(index: i32, at: vec3f, direction: vec3f, roughness: f32) -> vec4
 // round its group where the group reflects it and something's there, and the sky through the rest.
 fn reflected_around(capture: i32, at: vec3f, direction: vec3f, normal: vec3f, roughness: f32) -> vec3f {
   let sky = reflected_light(direction, normal, roughness);
+  // @film-reflection
   if (capture < 0 || frame.capture_read < 0.5) {
     return sky;
   }
