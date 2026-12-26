@@ -2212,42 +2212,48 @@ For imported glTF materials, corte reads transmission, IOR and thickness, their 
 
 ### Ink and smoke with varying density
 
-Give `volume.density` a `Space.SampledGrid` made by `Space.field.toGrid` or `Space.density`.
-Use a closed mesh to contain the field. For smoke in air, set `ior` to 1 so the boundary
-doesn't bend the view.
+Use `h.volume(grid).medium(medium)` for smoke in air. The grid supplies its local
+bounds and offset. A camera can move into it. There is no surface to reflect
+light or bend the view. For ink in a bottle, give the same grid and medium to
+a closed mesh as `.material({ volume: { ...medium, density: grid } })`.
 
 ```ts
 import { Space } from "corte-video"
 
+const h = Space.tags
 const points = Space.list([-0.1, -0.2, 0, 0, 0.1, 0, 0.1, 0.3, 0], { size: 3 })
-const density = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
-const { low, high } = density
-const container = Space.combine([{
-  mesh: Space.box({ width: high[0] - low[0], height: high[1] - low[1], depth: high[2] - low[2] }),
-  position: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2],
-}])
-export const smoke = Space.tags.mesh(container).material({
-  ior: 1, roughness: 0,
-  volume: {
-    absorption: { color: "#444444", distance: 1 },
-    scattering: { distance: 1, tint: "#B8D6FF" },
-    density,
-  },
-})
+const smoke = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
+const medium = {
+  absorption: { color: "#444444", distance: 1 },
+  scattering: { distance: 1, tint: "#B8D6FF", forward: 0.2 },
+}
+export const cloud = h.volume(smoke).medium(medium).position([0, 2, 0])
+export const ink = h.sphere.material({ ior: 1.33, volume: { ...medium, density: smoke } })
 ```
 
-Only the overlap of the grid and the mesh contributes. The example places a box around
-the actual grid, including its offset from the origin. Moving the whole object moves the
-grid with it. Making the mesh smaller clips the field. Scaling the object scales the
-world distance through it.
+Move, rotate and scale the grid around its local origin. Scaling changes how far
+light travels through it in world units. The ray starts at the near plane if
+it crosses the grid there and stops at an opaque hit, the far plane or the
+grid exit, whichever comes first. A zero grid or a medium with neither channel
+leaves the picture unchanged. Each grid describes one instant. A film can
+supply a different grid at every sample.
+
+The renderer estimates the light reaching a free volume from the sun, points
+and spots using the optical depth toward the eye. It also uses the sky. A
+rectangle light illuminates the objects seen through smoke. Its surface lighting
+does not contribute directly to scattering. As with other transparent draws,
+overlapping volumes composite in depth order. Their densities are not added
+together along a shared ray.
+
+On a mesh only the overlap with the grid contributes. Making the mesh smaller
+clips the field. How you apply the grid determines its coordinates.
 
 - On a `Space.combine` part, give the grid in the part's coordinates before placement.
   An edit by that name, `.materials({ ink: { volume: { density } } })`, uses the same
   coordinates. In a nested combination the part that supplied the name sets its frame.
   A grid inherited from a part keeps the frame where it was given.
 - On the combined mesh, `.material({ volume: { density } })` puts one grid across all
-  its parts, in the combination's coordinates. That is why the example places the box
-  first and paints the combination.
+  its parts, in the combination's coordinates.
 - On an unskinned glTF drawn directly, each rigid node uses its own local coordinates,
   including when several nodes share a material. This applies both to `.material`
   and to edits by material name. A skinned primitive uses model coordinates before
@@ -2281,6 +2287,7 @@ Use `corte frame` to read the grid placement. In `corte frame --json`, look unde
 `optics[].volume.density`. In `Movie.inspect`, each item of `layout` can have the same
 `optics` entries. They describe the first shutter sample.
 
+- `boundary` is `"grid"` for free smoke and `"mesh"` for a contained medium.
 - `source` names the producing column or an array. `cells` counts the samples on each
   axis. Look under `computes` for the runs behind the field.
 - `frame` tells you where `low` and `high` were measured. `"object"` means the mesh as
@@ -2294,7 +2301,7 @@ For example, moving a part two units right leaves its grid bounds alone. The fir
 row of `toObject` is then `[1, 0, 0, 2]` for a grid on that part and `[1, 0, 0, 0]`
 for a grid painted over the entire combination, with no other transforms.
 
-These bounds describe the grid before the mesh clips it. Even a transformed bounding
+For a contained medium these bounds describe the grid before the mesh clips it. Even a transformed bounding
 box cannot tell which parts of the mesh a ray crosses. Inspection does not run the
 GPU to check computed values. Render a frame to check those samples.
 

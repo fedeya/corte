@@ -29,7 +29,7 @@ export type PaintedMaterial = Omit<Material, "volume"> & {
     /**
      * A scalar grid from `Space.density` or `Space.field.toGrid`. Its finite non-negative
      * samples multiply absorption and scattering inside the mesh. Density is zero outside
-     * the grid and one without a grid. Use `ior: 1` for smoke in air.
+     * the grid and one without a grid. For smoke in air use `h.volume(grid).medium(medium)`.
      * A named edit follows the part, a whole paint spans a combination, and a rigid glTF
      * node uses its own coordinates. Check the frame and placement in `corte frame`.
      *

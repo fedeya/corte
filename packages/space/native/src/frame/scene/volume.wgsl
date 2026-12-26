@@ -11,6 +11,14 @@ struct Volume {
   extinction: vec3f,
   scattering: vec3f,
   forward: f32,
+  free: bool,
+}
+
+// The low corner's fourth word is set only for a grid with no material surface.
+fn free_volume(in: Lit) -> bool {
+  if (in.extra.z >= -1.5) { return false; }
+  let row = u32(-in.extra.z - 2.0);
+  return (u32(palette[row][3].w + 0.5) & OPTICS_VOLUME) != 0u && palette[row + 1u][2].w > 0.0;
 }
 
 fn volume_of(in: Lit) -> Volume {
@@ -19,6 +27,7 @@ fn volume_of(in: Lit) -> Volume {
   let block = palette[row + 1u];
   volume.extinction = block[0].xyz;
   volume.forward = block[0].w;
+  volume.free = block[2].w > 0.0;
   volume.scattering = block[1].xyz;
   return volume;
 }
@@ -26,6 +35,8 @@ fn volume_of(in: Lit) -> Volume {
 // What crosses the volume a pixel sees through: the share of each color of what's behind it that
 // gets through, and the light it scatters toward the eye on the way.
 struct Medium {
+  // Distance from the near plane to a free grid, for foreground fog.
+  start: f32,
   through: vec3f,
   light: vec3f,
   // Fog between shells has crossed only the material nearer than the gap.
@@ -61,15 +72,18 @@ fn gathered(extinction: vec3f, span: f32) -> vec3f {
 // a Poisson mean of s scatterings that fraction averages to exp(-s * (1 - g)).
 // Only the share lost from the beam can feed the diffuse field.
 fn sent(volume: Volume, n: vec3f, l: vec3f, incident: vec3f, under: f32, back: vec3f, dielectric: f32, ior: f32) -> vec3f {
-  let cos_l = dot(n, l);
-  if (cos_l <= 0.0) {
-    return vec3f(0.0);
+  // Without an interface, light can enter from any direction. Estimate
+  // its distance through the medium by the optical depth toward the eye.
+  var bent = -l;
+  var way = under;
+  var enters = 1.0;
+  if (!volume.free) {
+    let cos_l = dot(n, l);
+    if (cos_l <= 0.0) { return vec3f(0.0); }
+    bent = refract(-l, n, 1.0 / ior);
+    way = under / max(dot(bent, -n), 0.05);
+    enters = (1.0 - (dielectric + (1.0 - dielectric) * glancing(cos_l))) * cos_l;
   }
-  let bent = refract(-l, n, 1.0 / ior);
-  let cos_bent = max(dot(bent, -n), 0.05);
-  // Both shares draw on the same flux through the entry plane.
-  let enters = (1.0 - (dielectric + (1.0 - dielectric) * glancing(cos_l))) * cos_l;
-  let way = under / cos_bent;
   let beam = left_after(volume.scattering * (1.0 - volume.forward), way);
   let phase = phase_toward(volume.forward, bent, back);
   // The directional phase and the isotropic one both average to one over the sphere.
@@ -92,7 +106,8 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
   let taken = select(vec3f(1e12), volume.extinction, volume.scattering > vec3f(0.0));
   let reach = min(path, 12.0 / max(min(taken.x, min(taken.y, taken.z)), 1e-6));
   let back = -ray;
-  let fill = ambient_light(n);
+  var fill = ambient_light(n);
+  if (volume.free) { fill = 0.5 * (fill + ambient_light(-n)); }
   // Space samples logarithmically from the shortest scattering length
   // to the longest. A uniform source should stay uniform across pixels.
   let rates = select(vec3f(0.0), volume.extinction, volume.scattering > vec3f(0.0));
@@ -179,18 +194,38 @@ fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, channel: u32, sa
     out.landing = Landing(in.clip.xy, true, result, layer, sample);
   }
   var entry = 0.0;
+  if (volume.free) {
+    // Clip the straight ray to the far plane and the view's clip plane.
+    let rate = (frame.view_proj * vec4f(ray, 0.0)).z;
+    if (rate < 0.0) { stop = min(stop, -(frame.view_proj * vec4f(in.world, 1.0)).z / rate); }
+    let side = dot(frame.clip, vec4f(in.world, 1.0));
+    let along = dot(frame.clip.xyz, ray);
+    if (along > 0.0) { entry = max(entry, -side / along); }
+    else if (along < 0.0) { stop = min(stop, -side / along); }
+    else if (side < 0.0) { stop = 0.0; }
+    if (entry >= stop) { return out; }
+  }
   loop {
-    let exit = crossing(in.world, ray, entry, true);
+    // A free grid supplies its own exit when density_ray clips the interval.
+    var exit = stop;
+    if (!volume.free) { exit = crossing(in.world, ray, entry, true); }
     var span = min(exit, stop) - entry;
     var density: DensityRay;
     if (SAMPLED_DENSITY && span > 0.0) {
       density = density_ray(in, ray, entry, span);
+      if (volume.free) { out.start = entry + density.start; }
       span = advance_density(&density, 0.0, false);
     }
     if (channel == 0u && any(volume.scattering > vec3f(0.0)) && span > 0.0) {
       out.light += out.through * scattered(in, volume, normal, ray, entry, span, density);
     }
     out.through *= left_after(volume.extinction, span);
+    // A free volume occupies just one interval. Its straight ray sees the
+    // already composited pixel. The opaque hit only limits how far it travels.
+    if (volume.free) {
+      out.landing.solid = false;
+      break;
+    }
     if (exit == NO_HIT || stop <= exit) { break; }
     if (!out.landing.solid) {
       out.landing.pixel = picture_at(in.world + ray * exit);

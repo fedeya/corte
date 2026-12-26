@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import { build } from "@corte/geometry/internal/build"
 import { isLevelSet } from "../isosurface.ts"
 import { gridSamples } from "../query/distance.ts"
 import * as Pass from "../pass.ts"
@@ -41,6 +42,30 @@ const volumeGrid = Effect.fnUntraced(function* (refs: WorldResources, field: unk
     high,
     values: isComputed(values) ? yield* captureComputed(refs, values, here) : refs.column(values),
   } satisfies VolumeGrid
+})
+
+// Only the exit faces provide coverage. The grid stays in its own coordinates:
+// keep the original endpoints even for an asymmetric lattice far from zero.
+export const freeVolume = Effect.fnUntraced(function* (
+  refs: WorldResources,
+  props: ElementNode["props"],
+  here: string,
+) {
+  const { grid: field, medium, ...placement } = props
+  const grid = yield* volumeGrid(refs, field, here)
+  const bounds = build({ kind: "box" })
+  const positions = bounds.positions.map((x, i) => (x < 0 ? grid.low : grid.high)[i % 3] ?? 0)
+  const mesh = yield* refs.ref(
+    new Resource({ kind: "mesh", value: { ...bounds, positions, doubleSided: true } }),
+    "mesh",
+    here,
+  )
+  return {
+    ...placement,
+    mesh,
+    shadow: false,
+    material: { ior: 1, roughness: 0, volume: medium ?? {}, volumeGrid: { ...grid, free: true } },
+  }
 })
 
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string, vertices?: VertexMap) {

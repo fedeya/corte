@@ -256,7 +256,7 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * For `volume.density`, give a `Space.SampledGrid` from `Space.density` or `Space.field.toGrid`.
  * Finite, non-negative corner values multiply absorption and scattering per world unit.
  * They interpolate trilinearly inside the grid and give zero outside. Without a grid the
- * multiplier is 1. For smoke in air set `ior: 1` to avoid bending the view.
+ * multiplier is 1. For smoke in air use `h.volume(grid).medium(medium)`.
  * On a combined mesh, `.material` uses the whole mesh's coordinates and `.materials` the
  * named part's. On a glTF drawn directly, each rigid node has its own grid placement.
  * A skinned part uses model coordinates before fitting. In a boolean, the grid follows
@@ -283,7 +283,7 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
  * ```
  *
- * @also smoke, clouds, fog volume, heterogeneous volume, volume density
+ * @also heterogeneous volume, volume density
  * @category models
  */
 export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>

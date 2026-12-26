@@ -323,6 +323,8 @@ export interface SpatialContents {
        * of four numbers multiply [x, y, z, 1]. This does not measure which cells are visible.
        */
       readonly density?: {
+        /** The grid itself bounds a free medium. A contained grid is clipped by its mesh. */
+        readonly boundary: "grid" | "mesh"
         readonly toObject: ReadonlyArray<number>
         readonly source: string
         readonly cells: Space.Vec3

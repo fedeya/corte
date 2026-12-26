@@ -48,7 +48,7 @@ const densityText = (density: NonNullable<NonNullable<Optics["volume"]>["density
       .slice(start, start + 4)
       .map((n) => Number(n.toPrecision(6)))
       .join(" ")
-  return `density ${source} ${cells.join("×")} in ${label} [${low.join(", ")}] to [${high.join(", ")}] · to object [${row(0)}] [${row(4)}] [${row(8)}]`
+  return `${density.boundary === "grid" ? "free volume · " : ""}density ${source} ${cells.join("×")} in ${label} [${low.join(", ")}] to [${high.join(", ")}] · to object [${row(0)}] [${row(4)}] [${row(8)}]`
 }
 
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
