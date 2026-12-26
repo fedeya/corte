@@ -270,19 +270,24 @@ fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
 
 // Start the same straight ray for the opaque search and the density walk.
 // The projection maps near to z = w. Intersect the exit sample's ray with
-// that plane, including an orthographic camera's fitted depth interval.
+// that plane. An orthographic camera can fit it behind the eye.
 fn free_entry(exit: Lit, front: bool) -> Lit {
   if (front) { discard; }
   let eye = frame.view_proj * vec4f(frame.eye, 1.0);
   let step = frame.view_proj * vec4f(frame.forward, 0.0);
-  let near = max(0.0, (eye.z - eye.w) / (step.w - step.z));
+  let near = (eye.z - eye.w) / (step.w - step.z);
   let z = dot(exit.world - frame.eye, frame.forward);
   if (z <= near) { discard; }
-  let way = select(frame.forward, (exit.world - frame.eye) / z, frame.projection.z > 0.5);
   var entry = exit;
-  entry.world = select(exit.world - way * (z - near), frame.eye + way * near, frame.projection.z > 0.5);
+  if (frame.projection.z > 0.5) {
+    let way = (exit.world - frame.eye) / z;
+    entry.world = frame.eye + way * near;
+    entry.normal = -normalize(way);
+  } else {
+    entry.world = exit.world - frame.forward * (z - near);
+    entry.normal = -frame.forward;
+  }
   entry.color_depth.w = near;
-  entry.normal = -normalize(way);
   return entry;
 }
 

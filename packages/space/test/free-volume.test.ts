@@ -119,7 +119,27 @@ it.effect.skipIf(!spaceReady)("keeps a displaced grid local and measures world l
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!spaceReady)("stays visible as the near plane and camera enter and leave the grid", () =>
+it.effect.skipIf(!spaceReady)("starts density and opaque contacts at the fitted orthographic near plane", () =>
+  Effect.gen(function* () {
+    const eye = { position: [0, 0, 0], target: [0, 0, -1] } as const
+    const projection = { kind: "orthographic", height: 4 } as const
+    const fitted = studio.camera({ ...eye, projection })
+    const behind = smoke.position([0, 0, 2])
+    const clipped = studio.camera({ ...eye, projection: { ...projection, near: 0 } })
+    // Two units transmit 61. An opaque plane or an explicit near plane leaves one unit.
+    for (const [label, scene, expected] of [
+      ["crossing the eye", fitted.children(white, smoke), 61],
+      ["behind the eye", fitted.children(white, behind), 61],
+      ["opaque hit behind the eye", fitted.children(white.position([0, 0, 2]), behind), 128],
+      ["explicit near", clipped.children(white, smoke), 128],
+      ["exit at the eye", fitted.children(white, smoke.position([0, 0, 1])), 61],
+    ] as const) {
+      expect((yield* render(scene)).at(48, 48), label).toEqual([expected, expected, expected])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("clips perspective rays as the near plane and camera enter and leave the grid", () =>
   Effect.gen(function* () {
     for (const [z, distance] of [
       [3, 2],
