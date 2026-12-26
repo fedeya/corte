@@ -201,7 +201,12 @@ it("preserves explicit component counts in stored grid options", () => {
     outputs: { speed: { size: 1 } },
     wgsl: Space.wgsl`output.speed = length(${input.load}(vec3u(0)) + ${frames.load}(0u, vec3u(0)));`,
   })
-  const scalar = Space.grid(new Float32Array(8), { ...layout, size: 1 })
+  const one: { readonly size?: 1 } = { size: 1 }
+  const scalar = Space.grid(new Float32Array(8), { cells: layout.cells, low: origin, high: layout.high, ...one })
+  const scalarShape = { dimensions: 3, ...one } as const
+  expectTypeOf(scalar.size).toEqualTypeOf<1>()
+  expectTypeOf(Space.input.grid("heat", scalarShape).size).toEqualTypeOf<1>()
+  expectTypeOf(Space.input.grids("temperatures", scalarShape).size).toEqualTypeOf<1>()
   program.with({ count: 1, wind, frames: Space.grids([wind]) })
   // @ts-expect-error The vector input requires three components.
   program.with({ count: 1, wind: scalar, frames: Space.grids([wind]) })
