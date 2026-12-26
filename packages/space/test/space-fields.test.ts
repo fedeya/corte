@@ -310,3 +310,19 @@ it.effect.skipIf(!spaceReady)("skips empty spans without renumbering later sourc
     yield* verify(F.toGrid(F.sum(away, ball), box), (x, y, z) => profile(x * x + y * y + z * z))
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps a decimal plane fixed when the defining point slides outside the crop", () =>
+  Effect.gen(function* () {
+    const plane = F.plane({ position: [0.9, 10, 0], normal: [1, 0, 0], radius: 1e-8 })
+    const field = F.toGrid(plane, { cellSize: 0.1, low: origin, high: [1, 1, 1] })
+    yield* verify(field, (x) => (Math.fround(x) === Math.fround(0.9) ? 1 : 0))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("retains the plane intercept when large tangential terms cancel", () =>
+  Effect.gen(function* () {
+    const plane = F.plane({ position: [1e18, 1, -1e18], normal: [1, 1, 1], radius: 0.1 })
+    const field = F.toGrid(plane, { cellSize: 1, low: origin, high: [1, 1, 1] })
+    yield* verify(field, (x, y, z) => (x + y + z === 1 ? 1 : 0))
+  }).pipe(Effect.provide(services)),
+)

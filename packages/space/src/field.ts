@@ -114,7 +114,6 @@ export type Contribution = Box &
     | { readonly kind: "grid"; readonly grid: Scalar }
     | {
         readonly kind: "plane"
-        readonly center: Vec3
         readonly normal: Vec3
         readonly offset: number
         readonly width: number
@@ -137,7 +136,6 @@ const contribution = (source: Source, crop: Crop | undefined): Contribution | st
   const strength = source.strength ?? 1
   if (!finite(strength)) return "give strength a finite GPU number"
   if (!source.position.every(finite)) return "give position three finite GPU coordinates"
-  const center = axes((i) => Math.fround(source.position[i]))
   if (source._tag === "Plane") {
     if (!crop) return "a plane is infinite. Give toGrid low and high corners"
     const length = Math.hypot(...source.normal)
@@ -148,14 +146,22 @@ const contribution = (source: Source, crop: Crop | undefined): Contribution | st
     const scale = 2 ** Math.floor(Math.log2(length))
     const normal = axes((i) => source.normal[i] / scale)
     const width = source.radius * (length / scale)
-    // A plane can be specified arbitrarily far along its face. Translate
-    // the equation to the box before converting the displacement to f32.
-    const anchor = axes((i) => Math.fround(Math.max(crop.low[i], Math.min(crop.high[i], center[i]))))
-    const project = (p: Vec3) => p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2]
-    const offset = center.every((x, i) => x === anchor[i]) ? 0 : project(source.position) - project(anchor)
-    if (!finite(offset)) return "move the plane closer to the sampling box to fit GPU precision"
-    return { kind: "plane", center: anchor, strength, low: crop.low, high: crop.high, normal, offset, width }
+    // Store the implicit equation n·p = offset. A point on an infinite
+    // plane may be arbitrarily far along it. Compensated summation keeps
+    // the small term when two large contributions cancel (Neumaier).
+    let sum = 0
+    let correction = 0
+    for (const i of [0, 1, 2] as const) {
+      const term = source.position[i] * normal[i]
+      const next = sum + term
+      correction += Math.abs(sum) >= Math.abs(term) ? sum - next + term : term - next + sum
+      sum = next
+    }
+    const offset = sum + correction
+    if (!finite(offset)) return "move the plane closer to the origin to fit GPU precision"
+    return { kind: "plane", strength, low: crop.low, high: crop.high, normal, offset, width }
   }
+  const center = axes((i) => Math.fround(source.position[i]))
   const radii = source._tag === "Ball" ? axes(() => source.radius) : source.radii
   if (!radii.every(validRadius)) return "give each radius a positive finite GPU number"
   const rotation = source._tag === "Ellipsoid" ? (source.rotation ?? zero) : zero

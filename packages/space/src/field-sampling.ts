@@ -103,11 +103,11 @@ const accumulate = wgsl`
           total += ${fields.sample}(grid, p);
         }
       } else {
-        let d = p - center.xyz;
         var v: vec3f;
         if (a.w < 0.0) {
-          v = vec3f((dot(a.xyz, d) - b.w) / -a.w, 0.0, 0.0);
+          v = vec3f((dot(a.xyz, p) - b.w) / -a.w, 0.0, 0.0);
         } else {
+          let d = p - center.xyz;
           let c = ${records.load}(base + 3u);
           v = vec3f(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));
         }
@@ -170,13 +170,13 @@ export const sampleSources = (parts: ReadonlyArray<Contribution>, box: Lattice, 
         packed.set(part.high, base + 8)
       }
     } else {
-      packed.set(part.center, base)
       packed[base + 3] = part.strength
       if (part.kind === "plane") {
         packed.set(part.normal, base + 4)
         packed[base + 7] = -part.width
         packed[base + 11] = part.offset
       } else {
+        packed.set(part.center, base)
         for (const [j, row] of part.rows.entries()) packed.set(row, base + 4 * (j + 1))
       }
     }
