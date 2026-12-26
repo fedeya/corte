@@ -596,13 +596,15 @@ const degrees = (radians: number) => (radians * 180) / Math.PI
  * the glow map; one that can't be laid leaves it dark, rather than glowing all over. Its clear coat
  * is its coat, and the coat's textures its coat maps; a coat's texture that can't be laid leaves it
  * uncoated, and a coat roughness's leaves Space's default; its transmission's and thickness's
- * textures are their maps, and one that can't be laid leaves its factor unread. Its anisotropy, iridescence and sheen
- * are their namesakes, the anisotropy's rotation in degrees, and their textures their maps, by the
- * same rules: a strength's or a color's texture that can't be laid leaves it without, a
- * roughness's leaves Space's default, and a thickness's leaves the film its thickest, as glTF has
- * it without one. Its dispersion is its own. Its normal map's `scale` is its `normalScale`, and its
- * `doubleSided` its own. Its alpha mode is its surface's `alpha`: a blended material's base color
- * alpha is its opacity, and a cutout's alpha cutoff is the surface's over its base color's alpha,
+ * textures are their maps, and one that can't be laid leaves its factor unread. Its volume's
+ * attenuation is its volume, where its transmission lets light in and its thickness factor is over
+ * 0. Its anisotropy, iridescence and sheen are their namesakes, the anisotropy's rotation in
+ * degrees, and their textures their maps, by the same rules: a strength's or a color's texture that
+ * can't be laid leaves it without, a roughness's leaves Space's default, and a thickness's leaves
+ * the film its thickest, as glTF has it without one. Its dispersion is its own. Its normal map's
+ * `scale` is its `normalScale`, and its `doubleSided` its own. Its alpha mode is its surface's
+ * `alpha`: a blended material's base color alpha is its opacity, and a cutout's alpha cutoff is the
+ * surface's over its base color's alpha,
  * which Space's cutoff doesn't read. What it says that Space doesn't draw, `unread` lists.
  */
 /** A linear color, as glTF's factors hold them, as the sRGB hex a material's color is said in. */
@@ -687,14 +689,21 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
     volume === null
       ? undefined
       : laid(volume.getThicknessTexture(), volume.getThicknessTextureInfo(), "thickness texture")
-  // What fills it, as its volume's attenuation says: only through a thickness, where glTF has a
-  // thin wall with none, and only where light passes; a distance without end takes nothing.
+  const passes =
+    transmission !== null && (transmission.getTransmissionTexture() === null || transmissionMap !== undefined)
+      ? share(transmission.getTransmissionFactor())
+      : undefined
+  // What fills it, as its volume's attenuation says. Only where light passes: a volume alone lets
+  // it all through in Space, and none in glTF. And only past a thickness factor over 0, its default
+  // and a thin wall's, whatever its texture, which scales the factor. Space measures how deep it
+  // is, so a texture it can't lay takes no volume away. A distance without end takes nothing.
   const attenuationColor = volume?.getAttenuationColor() ?? [1, 1, 1]
   const attenuationDistance = volume?.getAttenuationDistance() ?? Number.POSITIVE_INFINITY
   const filled =
     volume !== null &&
-    transmission !== null &&
-    (volume.getThicknessFactor() > 0 || thicknessMap !== undefined) &&
+    passes !== undefined &&
+    passes > 0 &&
+    volume.getThicknessFactor() > 0 &&
     Number.isFinite(attenuationDistance) &&
     attenuationDistance > 0 &&
     attenuationColor.some((c) => c !== 1)
@@ -746,9 +755,7 @@ const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, 
   const dispersion = material.getExtension<Dispersion>("KHR_materials_dispersion")?.getDispersion() ?? 0
   const made: NonNullable<Surface["material"]> = {
     ...(ior !== undefined && ior >= 1 ? { ior } : {}),
-    ...(transmission !== null && (transmission.getTransmissionTexture() === null || transmissionMap !== undefined)
-      ? { transmission: share(transmission.getTransmissionFactor()) }
-      : {}),
+    ...(passes === undefined ? {} : { transmission: passes }),
     ...(volume !== null && (volume.getThicknessTexture() === null || thicknessMap !== undefined)
       ? { thickness: Math.max(0, volume.getThicknessFactor()) }
       : {}),
