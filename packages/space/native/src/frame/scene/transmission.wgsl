@@ -42,7 +42,7 @@ fn transmitted(in: Lit, shaded: Shaded, ray: vec3f, original: vec4f) -> vec4f {
   let radius = shaded.blur * frame.size.y * 0.06 - 0.5;
   if (radius <= 0.0) {
     if (frame.scatter > 0.0 && all(abs(pixel - in.clip.xy) < vec2f(1e-4))) { return original; }
-    return behind_at(pixel, in.depth, original, volume_light(scene_aux, pixel, in.depth));
+    return behind_at(pixel, in.color_depth.w, original, volume_light(scene_aux, pixel, in.color_depth.w));
   }
   // A golden-angle disk, rotated per pixel to break up repeated edges. Keep
   // the pattern fixed across frames, even when the camera moves.
@@ -53,8 +53,8 @@ fn transmitted(in: Lit, shaded: Shaded, ray: vec3f, original: vec4f) -> vec4f {
   for (var i = 0u; i < 40u; i++) {
     let r = sqrt((f32(i) + 0.5) / 40.0);
     let sample = pixel + axis * r * radius;
-    let air = volume_light(scene_aux, sample, in.depth);
-    sum += behind_at(sample, in.depth, original, air);
+    let air = volume_light(scene_aux, sample, in.color_depth.w);
+    sum += behind_at(sample, in.color_depth.w, original, air);
     axis = turn * axis;
   }
   return sum / 40.0;
@@ -67,7 +67,7 @@ fn transmission_color(in: Lit, front: bool) -> vec4f {
   let layer = composite(in, shaded, alpha);
   if (layer.a <= 0.0) { discard; }
   let original = textureLoad(behind, vec2i(in.clip.xy), 0);
-  let foreground = volume_light(scene_aux, in.clip.xy, in.depth);
+  let foreground = volume_light(scene_aux, in.clip.xy, in.color_depth.w);
   let behind_pane = beyond_pane(original, foreground);
   var back = transmitted(in, shaded, shaded.ray, behind_pane);
   if (shaded.dispersed) {
@@ -79,7 +79,7 @@ fn transmission_color(in: Lit, front: bool) -> vec4f {
   }
   // The background has already travelled through the fog. Only the light
   // contributed here needs the fog from this surface to the camera.
-  let amount = mist(in.depth, in.world.y);
+  let amount = mist(in.color_depth.w, in.world.y);
   let surface = mix(layer.rgb, frame.fog * (1.0 - shaded.through), amount);
   let color = surface + shaded.through * shaded.tint * back.rgb + foreground;
   let coverage = 1.0 - shaded.through * (1.0 - back.a);
