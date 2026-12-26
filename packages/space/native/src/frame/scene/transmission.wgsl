@@ -167,7 +167,6 @@ fn plain_glass(in: Lit, front: bool) -> vec4f {
 
 fn filled_glass(in: Lit, front: bool) -> vec4f {
   var pane = pane_at(in, front);
-  if (shaded_before(in, front)) { discard; }
   var crossed: Medium;
   crossed.through = vec3f(1.0);
   var landings = bent(in, pane.shaded);
@@ -186,6 +185,17 @@ fn filled_glass(in: Lit, front: bool) -> vec4f {
     }
   }
   return transmission_color(in, pane, crossed, landings);
+}
+
+// A volume takes one snapshot of what's behind it, so only its first surface at each sample shades
+// it, whatever the order of its triangles. This draws their depths before `fs_filled` draws the
+// surfaces that have them: it keeps what `pane_at` keeps, or what's cut out would hide the rest.
+@fragment
+fn fs_first(in: Lit, @builtin(front_facing) front: bool) {
+  var alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) * in.color.a;
+  cut(in);
+  // @film-coverage
+  if (alpha <= 0.0) { discard; }
 }
 
 @fragment

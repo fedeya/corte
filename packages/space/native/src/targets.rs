@@ -108,6 +108,8 @@ pub(crate) struct Size {
     /// The padded layers, only when a world drawn on these targets needs occlusion.
     pub(crate) occlusion: Option<LayerSize>,
     pub(crate) scatter: bool,
+    /// Whether there's a volume, whose first surface is found on a copy of the solid depths.
+    pub(crate) fills: bool,
     /// Whether the view bent into a volume looks for what's solid: its depths then keep their levels.
     pub(crate) search: bool,
     /// How many groups reflect what's round them, and the texels on a side of each face they see.
@@ -138,7 +140,8 @@ impl Size {
         let face = u64::from(self.capture_size) * u64::from(self.capture_size);
         let captures = if self.captures == 0 { 0 } else { face * (u64::from(self.captures) * 12 * 8 * 4 / 3 + 68) };
         let levels = if self.search { (1..self.levels()).map(|level| u64::from((self.width >> level).max(1)) * u64::from((self.height >> level).max(1)) * 4).sum() } else { 0 };
-        main + sun + lamp_maps + layers + scattered + captures + levels
+        let first = if self.fills { pixels * samples * 4 } else { 0 };
+        main + sun + lamp_maps + layers + scattered + captures + levels + first
     }
 
     /// How many levels the solid depths have, down to a single texel, when they're searched.
@@ -149,7 +152,7 @@ impl Size {
     /// The set a capture's faces are drawn on: square, one sample a pixel, its shadow maps the frame's.
     fn capture(&self) -> Size {
         let side = self.capture_size;
-        Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, search: self.search, captures: 0, capture_size: 0 }
+        Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, fills: self.fills, search: self.search, captures: 0, capture_size: 0 }
     }
 }
 
@@ -162,6 +165,8 @@ pub(crate) struct Targets {
     pub(crate) drawn_normal: wgpu::TextureView,
     pub(crate) drawn_depth: wgpu::TextureView,
     pub(crate) depth: wgpu::TextureView,
+    /// The same depths with a volume's first surface over them, when there's one.
+    pub(crate) first: Option<wgpu::TextureView>,
     /// A normal and a depth a pixel, for the passes that read their neighbours: those drawn, or
     /// picked from the samples where there are several.
     pub(crate) normal: wgpu::TextureView,
@@ -432,6 +437,7 @@ impl Targets {
         };
         let sun = view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn));
         let lamp_maps = lamp_maps.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let depth = |label: &str, copied| view(sampled(label, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | if size.fills { copied } else { wgpu::TextureUsages::empty() }));
         Self {
             size,
             captures: (size.captures > 0).then(|| Captures::new(device, size, &sun, &lamp_maps)),
@@ -439,7 +445,8 @@ impl Targets {
             color: view(sampled("color", COLOR, drawn)),
             drawn_normal,
             drawn_depth,
-            depth: view(sampled("depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT)),
+            depth: depth("depth", wgpu::TextureUsages::COPY_SRC),
+            first: size.fills.then(|| depth("volume's first surface", wgpu::TextureUsages::COPY_DST)),
             normal,
             depth_view,
             depth_levels: size.search.then_some(levels),
@@ -468,7 +475,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false, search: false, captures: 0, capture_size: 0 }
+        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false, fills: false, search: false, captures: 0, capture_size: 0 }
     }
 
     #[test]
@@ -502,6 +509,15 @@ mod tests {
             assert_eq!(searched.estimated_bytes() - plain.estimated_bytes(), texels * 4);
         }
         assert!(Size { search: true, captures: 1, capture_size: 64, ..size(8, 8) }.capture().search);
+    }
+
+    #[test]
+    fn budgets_a_second_depth_a_sample_only_where_there_is_a_volume() {
+        let plain = size(1279, 719);
+        let filled = Size { fills: true, ..plain };
+        assert!(plain != filled);
+        assert_eq!(filled.estimated_bytes() - plain.estimated_bytes(), 1279 * 719 * 4 * 4);
+        assert!(Size { fills: true, captures: 1, capture_size: 64, ..size(8, 8) }.capture().fills);
     }
 
     #[test]

@@ -128,6 +128,8 @@ pub(super) enum Mode {
     Blend,
     Transmission,
     Boundary,
+    /// The depths of a volume's first surface at each sample, which `Volume` then draws.
+    First,
     Volume,
     ClearDepth,
     Front,
@@ -168,7 +170,7 @@ impl Things {
     }
 
     pub(super) fn volume(&self) -> Volume {
-        Volume { boundary: self.pane(Mode::Boundary), transmission: self.lit(Mode::Volume) }
+        Volume { boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: self.lit(Mode::Volume) }
     }
 
     pub(super) fn layers(&self) -> Layers {
@@ -178,6 +180,7 @@ impl Things {
 
 pub(super) struct Volume {
     boundary: Pane,
+    pub(super) first: Lit,
     pub(super) transmission: Lit,
 }
 
@@ -215,6 +218,7 @@ impl Maker {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
+                Mode::First => "volume's first surface",
                 _ if clear => "clear",
                 _ => "solid",
             }),
@@ -225,7 +229,7 @@ impl Maker {
             depth_stencil: (mode != Mode::Boundary).then_some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
+                depth_compare: Some(if mode == Mode::Volume { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::Greater }),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -237,6 +241,7 @@ impl Maker {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
                     Mode::Boundary => "fs_boundary",
+                    Mode::First => "fs_first",
                     Mode::Volume if counted => "fs_count_volume",
                     Mode::Volume => "fs_filled",
                     Mode::Transmission if counted => "fs_count_transmission",
@@ -250,6 +255,7 @@ impl Maker {
                 compilation_options: Default::default(),
                 targets: match mode {
                     Mode::Boundary => &boundary_targets,
+                    Mode::First => &[],
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
                     Mode::Back => &back_targets,
@@ -348,10 +354,11 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
     (batches, data)
 }
 
-/// Whether some view into a volume among `instances` has something solid to look for.
-pub(super) fn searches(instances: &[Instance]) -> bool {
+/// Whether there's a volume among `instances`, and something solid the view into it looks for.
+pub(super) fn volumes(instances: &[Instance]) -> (bool, bool) {
     let has = |flag| move |row: &Instance| row.flags as u32 & flag != 0;
-    instances.iter().any(has(VOLUME)) && !instances.iter().all(has(CLEAR))
+    let fills = instances.iter().any(has(VOLUME));
+    (fills, fills && !instances.iter().all(has(CLEAR)))
 }
 
 /// Where the captures' rows start in the exposure's palette, a matrix a row: after its own.

@@ -130,15 +130,17 @@ fn solid_at(pixel: vec2i) -> f32 {
 }
 
 // How much the surface's depth at a pixel, `at`, changes in a pixel along one axis, from its
-// neighbors' on both sides, or on one at the picture's edge: 0 where it's at an edge of what's
-// drawn, or a strip a pixel wide.
+// neighbors' on both sides, or on the next two at the picture's edge: 0 where it's at an edge of
+// what's drawn, or a strip a pixel wide.
 fn steady(pixel: vec2i, axis: vec2i, at: f32) -> f32 {
   let index = dot(pixel, axis);
   let last = dot(vec2i(frame.size), axis) - 1;
-  var a = at - solid_at(pixel - axis);
-  var b = solid_at(pixel + axis) - at;
-  if (index <= 0) { a = b; }
-  if (index >= last) { b = a; }
+  let before = solid_at(pixel - axis);
+  let after = solid_at(pixel + axis);
+  var a = at - before;
+  var b = after - at;
+  if (index <= 0) { a = solid_at(pixel + 2 * axis) - after; }
+  if (index >= last) { b = before - solid_at(pixel - 2 * axis); }
   return select(0.0, select(b, a, abs(a) < abs(b)), (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0));
 }
 
@@ -178,19 +180,14 @@ struct Contact {
   short: f32,
 }
 
-// The way of a ray across the picture, followed a column of pixels at a time, or a row if it's
-// steeper: in each it's at the pixel halfway along its part there. Columns count from the one it
-// starts in, 0, to `last`. Its pixels are told along the way first, then aside, as `aligned` turns
-// the picture's.
+// The way of a ray across the picture: every pixel it crosses, or every texel of the depths' levels,
+// one after another. A share of it is how far along the picture it is, from 0 to 1.
 struct Course {
   origin: vec2f,
   travel: vec2f,
-  size: vec2i,
-  steeper: bool,
-  // How much of the way takes it out of its first column, and what share of it a column is.
-  edge: f32,
-  inverse: f32,
-  last: i32,
+  // Which way it goes on each axis, and how much of it a pixel of that axis is.
+  forward: vec2<bool>,
+  inverse: vec2f,
   // Where it starts along the ray, how far it goes, and how far in front of the camera it starts
   // and ends, in perspective.
   start_at: f32,
@@ -199,22 +196,14 @@ struct Course {
   end: f32,
 }
 
-fn aligned(steeper: bool, pixel: vec2i) -> vec2i {
-  return select(pixel, pixel.yx, steeper);
-}
-
 fn course_of(origin: vec3f, way: vec3f, start_at: f32, limit: f32) -> Course {
   var out: Course;
   let starts = picture_at(origin + way * start_at);
-  let travel = picture_at(origin + way * limit) - starts;
-  out.steeper = abs(travel.y) > abs(travel.x);
-  out.origin = select(starts, starts.yx, out.steeper);
-  out.travel = select(travel, travel.yx, out.steeper);
-  out.size = aligned(out.steeper, vec2i(frame.size));
-  let offset = fract(out.origin.x);
-  out.edge = select(offset, 1.0 - offset, out.travel.x > 0.0);
-  out.inverse = 1.0 / max(abs(out.travel.x), 1e-6);
-  out.last = max(i32(ceil(abs(out.travel.x) - out.edge)), 0);
+  out.origin = starts;
+  out.travel = picture_at(origin + way * limit) - starts;
+  out.forward = out.travel >= vec2f(0.0);
+  let still = abs(out.travel) < vec2f(1e-6);
+  out.inverse = select(1.0 / select(out.travel, vec2f(1.0), still), vec2f(0.0), still);
   out.start_at = start_at;
   out.reach = limit - start_at;
   out.first = (frame.view_proj * vec4f(origin + way * start_at, 1.0)).w;
@@ -222,50 +211,25 @@ fn course_of(origin: vec3f, way: vec3f, start_at: f32, limit: f32) -> Course {
   return out;
 }
 
-// What share of the course is behind where it comes into `column`, after the first.
-fn share_at(course: Course, column: i32) -> f32 {
-  return select(min((course.edge + f32(column - 1)) * course.inverse, 1.0), 1.0, column > course.last);
+// What share of the course is behind where it comes to a column's edge and to a row's: past its end
+// on an axis it doesn't move along.
+fn share_at(course: Course, edges: vec2i) -> vec2f {
+  return select((vec2f(edges) - course.origin) * course.inverse, vec2f(2.0), course.inverse == vec2f(0.0));
 }
 
-// How far along the ray that is: even steps across the picture aren't even along it in perspective.
+// How far along the ray a share of it is: even steps across the picture aren't even along it in perspective.
 fn along_at(course: Course, share: f32) -> f32 {
   return course.start_at + course.reach * share * course.first / mix(course.end, course.first, share);
-}
-
-// The pixel halfway along the part of the course from one share of it to another. It ends right on
-// the picture's edge where it leaves the view.
-fn pixel_between(course: Course, share: f32, to: f32) -> vec2i {
-  return clamp(vec2i(floor(course.origin + course.travel * 0.5 * (share + to))), vec2i(0), course.size - 1);
-}
-
-// The last column whose pixel is sure to be in the same texel of `level` as `pixel`, `column`'s. The
-// last texels of a level go on to the picture's edge, as pyramid.wgsl fills them. Short by a
-// hundredth of a pixel, more than rounding moves a pixel in the largest picture.
-fn leaves_texel(course: Course, column: i32, pixel: vec2i, texel: vec2i, level: u32) -> i32 {
-  let final_texel = texel + 1 >= max(course.size >> vec2u(level), vec2i(1));
-  let low = texel << vec2u(level);
-  let high = select(low + (1 << level), course.size, final_texel);
-  let columns = select(pixel.x - low.x, high.x - 1 - pixel.x, course.travel.x > 0.0);
-  let rate = course.travel.y * course.inverse;
-  var until = 1e6;
-  if (rate > 0.0 && !final_texel.y) {
-    until = (f32(high.y) - 0.01 - course.origin.y) / rate;
-  } else if (rate < 0.0 && texel.y > 0) {
-    until = (f32(low.y) + 0.01 - course.origin.y) / rate;
-  }
-  let sideways = i32(floor(clamp(until + 0.5 - course.edge, 0.0, 1e6)));
-  return clamp(min(column + columns, sideways), column, course.last);
 }
 
 // The first of what's solid that the view, bent into a volume at `in.world` along `way`, meets from
 // `start_at` to `limit`, which the camera sees all of. Where it goes in behind something nearer, it
 // passes behind it and goes on. `leaves_view` where the picture ends at `limit`.
 //
-// It meets a surface only in a column whose pixel's depth it reaches, so it passes over all of a
-// texel of the depths' levels at once when the nearest thing in it is beyond wherever the view
-// gets to there. Otherwise it looks at the texels inside it, down to each pixel. Close to a bed
-// the wider ones mostly don't let it over: each time one doesn't, it passes twice as many before
-// trying again.
+// It meets a surface only in a pixel whose depth it reaches, so it passes over all of a texel of
+// the depths' levels at once when the nearest thing in it is beyond wherever the view gets to
+// there. Otherwise it looks at the texels inside it, down to each pixel. Close to a bed the wider
+// ones mostly don't let it over: each time one doesn't, it passes twice as many before trying again.
 const LONGEST_WAIT = 16;
 
 fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32, leaves_view: bool) -> Contact {
@@ -274,28 +238,30 @@ fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32, leaves_view: bool
   let course = course_of(in.world, way, start_at, limit);
   let depth = (frame.view * vec4f(in.world, 1.0)).z;
   let deeper = (frame.view * vec4f(way, 0.0)).z;
+  let size = vec2i(frame.size);
   let top = textureNumLevels(scene_depth) - 1u;
-  var column = 0;
   var share = 0.0;
   var near = start_at;
-  var to = share_at(course, 1);
-  var pixel = pixel_between(course, share, to);
+  // Right on an edge between two pixels, it's in the one it goes into, and it ends in the one it comes from.
+  let starts = course.origin;
+  let stops = course.origin + course.travel;
+  var pixel = clamp(vec2i(select(ceil(starts) - 1.0, floor(starts), course.forward)), vec2i(0), size - 1);
+  let ends = clamp(vec2i(select(floor(stops), ceil(stops) - 1.0, course.forward)), vec2i(0), size - 1);
   var level = 0u;
   // How many texels to pass before trying a wider one, and how many after the next that fails.
   var wait = 0;
   var longer = 1;
   var climbed = false;
   loop {
-    let texel = select(pixel, min(pixel >> vec2u(level), max(course.size >> vec2u(level), vec2i(1)) - 1), level > 0u);
-    let solid = textureLoad(scene_depth, aligned(course.steeper, texel), level).r;
-    var until = column;
-    var leaving = to;
-    if (level > 0u) {
-      until = leaves_texel(course, column, pixel, texel, level);
-      leaving = share_at(course, until + 1);
-    }
+    // The last texels of a level go on to the picture's edge, as pyramid.wgsl fills them.
+    let final_texel = max(size >> vec2u(level), vec2i(1)) - 1;
+    let texel = min(pixel >> vec2u(level), final_texel);
+    let low = texel << vec2u(level);
+    let high = select(low + (1 << level), size, texel == final_texel);
+    let edges = share_at(course, select(low, high, course.forward));
+    let leaving = clamp(min(edges.x, edges.y), share, 1.0);
     let far = along_at(course, leaving);
-    if (solid <= depth + deeper * select(near, far, deeper > 0.0)) {
+    if (textureLoad(scene_depth, texel, level).r <= depth + deeper * select(near, far, deeper > 0.0)) {
       if (level > 0u) {
         level--;
         longer = select(1, min(longer * 2, LONGEST_WAIT), climbed);
@@ -303,32 +269,43 @@ fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32, leaves_view: bool
         climbed = false;
         continue;
       }
-      if (solid >= in.depth) {
+      let surface = patch_at(pixel);
+      if (surface.depth >= in.depth) {
         // The surface as a plane through that pixel, and how far behind it the ray comes in and goes out.
-        let surface = patch_at(aligned(course.steeper, pixel));
         let middle = vec2f(pixel) + 0.5;
-        let slope = select(surface.slope, surface.slope.yx, course.steeper);
-        let enters = depth + deeper * near - surface.depth - dot(slope, course.origin + course.travel * share - middle);
-        let leaves = depth + deeper * far - surface.depth - dot(slope, course.origin + course.travel * to - middle);
+        let enters = depth + deeper * near - surface.depth - dot(surface.slope, course.origin + course.travel * share - middle);
+        let leaves = depth + deeper * far - surface.depth - dot(surface.slope, course.origin + course.travel * leaving - middle);
         if (enters <= surface.slack && leaves >= 0.0) {
           var along = near;
           if (enters < 0.0) {
             along = mix(near, far, enters / (enters - leaves));
-          } else if (any(slope != vec2f(0.0)) && leaves > enters) {
-            // It crossed the plane just before it came into this pixel.
-            along = max(start_at, near - (far - near) * min(enters / (leaves - enters), 1.0));
+          } else if (any(surface.slope != vec2f(0.0))) {
+            // It crossed the plane just before it came into this pixel: look a pixel of its way back,
+            // however little of this one it crosses.
+            let before = max(share - 1.0 / max(max(abs(course.travel.x), abs(course.travel.y)), 1.0), 0.0);
+            let earlier = along_at(course, before);
+            let gap = depth + deeper * earlier - surface.depth - dot(surface.slope, course.origin + course.travel * before - middle);
+            along = select(earlier, mix(earlier, near, gap / (gap - enters)), gap < 0.0);
           }
           let at = picture_at(in.world + way * along);
-          return Contact(along, select(vec2f(surface.pixel) + 0.5, at, on_patch(surface, vec2i(floor(at)))), false, 0.0);
+          return Contact(along, select(vec2f(pixel) + 0.5, at, on_patch(surface, vec2i(floor(at)))), false, 0.0);
         }
       }
     }
-    if (until >= course.last) { break; }
-    column = until + 1;
+    if (leaving >= 1.0) { break; }
+    // Into the texel past the edge it comes to first. Along the other axis it's still in this one: a
+    // hundredth of a pixel behind, more than rounding moves it in the largest picture, so that no
+    // pixel is passed over, nor one it touches at a corner, where a thin line may be all there is.
+    let at = vec2i(floor(course.origin + course.travel * leaving - 0.01 * sign(course.travel)));
+    var next = clamp(at, select(low, pixel, course.forward), select(pixel, high - 1, course.forward));
+    if (edges.x <= edges.y) {
+      next.x = select(low.x - 1, high.x, course.forward.x);
+    } else {
+      next.y = select(low.y - 1, high.y, course.forward.y);
+    }
+    if (any(next < vec2i(0)) || any(next >= size)) { break; }
     share = leaving;
     near = far;
-    to = share_at(course, column + 1);
-    let next = pixel_between(course, share, to);
     if (climbed) { longer = 1; }
     climbed = wait <= 0 && level < top && any((next >> vec2u(level + 1u)) != (pixel >> vec2u(level + 1u)));
     if (climbed) { level++; }
@@ -336,7 +313,6 @@ fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32, leaves_view: bool
     pixel = next;
   }
   // What's drawn where it ends says whether it's behind something there or still before it.
-  let ends = aligned(course.steeper, pixel_between(course, select(share_at(course, course.last), 0.0, course.last == 0), 1.0));
   let beyond = solid_at(ends);
   if (beyond < depth + deeper * limit) { return Contact(-1.0, in.clip.xy, true, 0.0); }
   return Contact(-1.0, vec2f(ends) + 0.5, leaves_view && beyond < NO_HIT, limit);
@@ -485,17 +461,4 @@ fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, scatter: bool) -
     if (entry == NO_HIT) { break; }
   }
   return out;
-}
-
-// Whether another surface of the mesh already stands for it at this pixel: one snapshot a pane,
-// so only the first surface drawn there shades it, whatever the order of its triangles. What's
-// before the near plane isn't drawn, so it doesn't count.
-fn shaded_before(in: Lit, front: bool) -> bool {
-  let eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let near = camera_span(in.world, eye).y;
-  // An earlier surface faces the other way, including the front of a double-sided shell.
-  let earlier = crossing(in.world, eye, 0.0, !front);
-  if (earlier >= near) { return false; }
-  // The far side of a shell the near plane opens is drawn only when both sides are.
-  return !front || drawn_with(TWO_SIDED) || crossing(in.world, eye, earlier * 0.9999, true) < near;
 }

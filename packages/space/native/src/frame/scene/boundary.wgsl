@@ -26,9 +26,8 @@ fn fs_boundary(point: BoundaryPoint) -> @location(0) vec4f {
 const NO_HIT = 1e30;
 
 // How the volume was drawn, as boundary.rs tells it.
-const TWO_SIDED = 1u;
-const BLENDED_EDGES = 2u;
-const SOLIDS = 4u;
+const BLENDED_EDGES = 1u;
+const SOLIDS = 2u;
 
 fn drawn_with(flag: u32) -> bool {
   return (u32(boundary[0].w) & flag) != 0u;
