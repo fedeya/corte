@@ -1417,8 +1417,8 @@ it("rejects contradictory edits at end even when a saved clip also claims to loo
   const codec = Schema.toCodecJson(Footage.Clip)
   const original = Schema.encodeSync(codec)(clip)
   expect(Schema.decodeSync(codec)(original)).toEqual(clip)
-  if (typeof original !== "object" || original === null) return expect.fail("missing saved clip")
-  const stale = { ...original, rate: 1 }
+  const stored = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(original)
+  const stale = { ...stored, rate: 1 }
   const read = Schema.decodeUnknownSync(codec)
   expect(() => read(stale)).toThrow(/Expected end at 3528000000 flicks.*received 705600000.*Footage\.play/)
   expect(() => read(stale)).toThrow(/\["end"\]/)
@@ -1426,6 +1426,9 @@ it("rejects contradictory edits at end even when a saved clip also claims to loo
   expect(Schema.is(Footage.Clip)({ ...clip, rate: 1, loop: true })).toBe(false)
   expect(Schema.is(Footage.Clip)({ ...clip, end: Moment.zero })).toBe(false)
   // A counted end may be clamped at the source end by at most one microsecond.
+  const decodeAll = Schema.decodeUnknownResult(Footage.Clip, { errors: "all" })
+  expect(decodeAll({ ...clip, to: Duration.infinity })._tag).toBe("Failure")
+  expect(decodeAll({ ...clip, from: Duration.negativeInfinity })._tag).toBe("Failure")
   const valid = Schema.is(Footage.Clip)
   expect(valid({ ...clip, to: Duration.nanos(4_999_999_000n) })).toBe(true)
   expect(valid({ ...clip, to: Duration.nanos(4_999_998_999n) })).toBe(false)
@@ -1440,11 +1443,11 @@ it.effect(
       const silent = Assets.video("Silent", (yield* recording(directory, "silent", { rate: "30", silent: true })).file)
       const heard = Assets.video("Heard", (yield* recording(directory, "heard", { rate: "30" })).file)
       const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
-      const codec = Schema.toCodecJson(Footage.Clip)
+      const codec = Schema.fromJsonString(Schema.toCodecJson(Footage.Clip))
       const verify = Effect.fnUntraced(function* (clip: Footage.Playing) {
         yield* clip.stop
         const encoded = yield* Schema.encodeEffect(codec)(clip)
-        const decoded = yield* Schema.decodeUnknownEffect(codec)(JSON.parse(JSON.stringify(encoded)))
+        const decoded = yield* Schema.decodeEffect(codec)(encoded)
         expect(decoded).toMatchObject({ start: clip.start, end: clip.end, rate: clip.rate })
         expect(Duration.toNanosUnsafe(decoded.to)).toBe(Duration.toNanosUnsafe(clip.to))
         expect(clip.at(clip.to)).toEqual(clip.end)

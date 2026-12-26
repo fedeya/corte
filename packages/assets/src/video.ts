@@ -50,17 +50,18 @@ export const readVideo = Effect.fnUntraced(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const unreadable = (cause: unknown) => new VideoUnreadableError({ asset: id, path: file, cause })
-  const { picture, seconds, audio, container } = yield* probe(file).pipe(
+  const { picture, seconds, audio, container, clock } = yield* probe(file).pipe(
     Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? error : unreadable(error))),
   )
   if (picture === undefined) return yield* new NoFramesError({ asset: id, path: file })
   if (seconds === undefined) return yield* unreadable("The file has no duration")
+  if (clock === undefined) return yield* unreadable("The file has no video time base")
   const samples = container.split(",").includes("mp4") && (picture.codec === "h264" || picture.codec === "hevc")
   const {
     ticks,
     start: secondsOf,
     indexAt,
-  } = yield* presentation(file, samples).pipe(
+  } = yield* presentation(file, samples, clock).pipe(
     Effect.mapError((error) => (error instanceof FfmpegUnavailableError ? error : unreadable(error))),
   )
   const frames = ticks.length

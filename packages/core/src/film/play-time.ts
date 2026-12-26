@@ -36,6 +36,7 @@ interface Interval {
 }
 
 export const validEnd = ({ start, end, from, to, rate }: Interval) => {
+  if (!Duration.isFinite(from) || !Duration.isFinite(to)) return false
   const first = Duration.toSeconds(from)
   const length = elapsed(first, Duration.toSeconds(to), rate)
   const expected = Span.flicksOf(length)

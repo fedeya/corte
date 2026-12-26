@@ -26,10 +26,7 @@ export interface Media {
   readonly file: string
   readonly kind: "image" | "video"
   readonly hasSound: boolean
-  /** File start in seconds on the original stream clock. */
-  readonly origin: number
-  readonly unit: number | undefined
-  readonly durationTicks: number | undefined
+  readonly clock: Metadata.StreamClock | undefined
   /** Its size in the pixels it's stored in, upright: what a region of it is measured in. */
   readonly width: number
   readonly height: number
@@ -51,7 +48,7 @@ const unavailable = (file: string) =>
 
 /** What the file is: a picture or a video, its size, length and the rate its header gives. */
 export const probe = Effect.fn("Media.probe")(function* (file: string) {
-  const { picture, seconds, audio, origin } = yield* Metadata.probe(file).pipe(
+  const { picture, seconds, audio, clock } = yield* Metadata.probe(file).pipe(
     Effect.mapError((error) =>
       error._tag === "FfmpegUnavailableError"
         ? unavailable(file)
@@ -67,9 +64,7 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
     height,
     shown,
     hasSound: audio !== undefined,
-    origin,
-    unit: picture.unit,
-    durationTicks: picture.durationTicks,
+    clock,
     ...(still
       ? {}
       : { seconds, exactRate, headerRate: exactRate === undefined ? undefined : Math.round(exactRate * 1000) / 1000 }),
@@ -88,8 +83,6 @@ const Packets = Schema.Struct({
       }),
     ),
   ),
-  streams: Schema.optional(Schema.Array(Schema.Struct({ time_base: Schema.optional(Schema.String) }))),
-  format: Schema.optional(Schema.Struct({ start_time: Schema.optional(Schema.String) })),
 })
 const decodePackets = Schema.decodeEffect(Schema.fromJsonString(Packets))
 
@@ -101,6 +94,18 @@ export interface Timeline {
   readonly end: number
 }
 
+// The video can end before the sound. Without an exact duration, use
+// the last packet's length or the previous interval, capped at the file end.
+const pictureEnd = (media: Media, times: ReadonlyArray<number>, duration?: number) => {
+  const last = times.at(-1)
+  if (last === undefined) return undefined
+  const end = media.clock?.end
+  if (end !== undefined && end > last) return end
+  const before = times.at(-2)
+  const interval = duration !== undefined && duration > 0 ? duration : before === undefined ? undefined : last - before
+  return interval === undefined ? media.seconds : Math.min(last + interval, media.seconds ?? Infinity)
+}
+
 /**
  * When each frame of the picture shows, in seconds from the file's start: its packets read
  * through, none decoded. A file's frames may come unevenly, as a screen recording's or a GIF's do,
@@ -109,29 +114,24 @@ export interface Timeline {
  * file marks to be dropped, as an edit list does, isn't shown, so isn't counted. The last frame
  * shows for as long as its packet says, a GIF's held one included, or as long as the one before.
  */
-export const times = Effect.fn("Media.times")(function* (file: string) {
+export const times = Effect.fn("Media.times")(function* (media: Media) {
+  const { file, clock } = media
   const failed = (reason: string) => new MediaError({ file, reason })
-  const json = yield* Ffmpeg.read(file, "packet=pts,dts,duration,flags:stream=time_base:format=start_time", [
-    "-select_streams",
-    "v:0",
-  ]).pipe(Effect.mapError(() => unavailable(file)))
+  const json = yield* Ffmpeg.read(file, "packet=pts,dts,duration,flags", ["-select_streams", "v:0"]).pipe(
+    Effect.mapError(() => unavailable(file)),
+  )
   const read = yield* decodePackets(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
-  const base = Metadata.ratio(read.streams?.[0]?.time_base)
-  if (base === undefined) return yield* failed("its picture has no time base")
-  const from = Metadata.startOf(read.format?.start_time)
+  if (clock === undefined) return yield* failed("its picture has no time base")
   const frames = (read.packets ?? [])
     .flatMap(({ pts, dts, duration, flags }) => {
       const at = pts ?? dts
       return at === undefined || (flags ?? "").includes("D")
         ? []
-        : [{ at: at * base - from, lasting: (duration ?? 0) * base }]
+        : [{ at: clock.time(at), lasting: (duration ?? 0) * clock.unit }]
     })
     .sort((one, other) => one.at - other.at)
-  const last = frames.at(-1)
-  const before = frames.at(-2)
-  const lasting =
-    last === undefined ? 0 : last.lasting > 0 ? last.lasting : before === undefined ? 0 : last.at - before.at
-  const timeline: Timeline = { times: frames.map(({ at }) => at), end: (last?.at ?? 0) + lasting }
+  const times = frames.map(({ at }) => at)
+  const timeline: Timeline = { times, end: pictureEnd(media, times, frames.at(-1)?.lasting) ?? 0 }
   return timeline
 })
 
@@ -165,8 +165,8 @@ export interface Scanned {
 export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Find.Box) {
   const { width, height } = scanOf(region)
   const size = width * height
-  const unit = media.unit
-  if (unit === undefined) return yield* new MediaError({ file: media.file, reason: "its picture has no time base" })
+  const clock = media.clock
+  if (clock === undefined) return yield* new MediaError({ file: media.file, reason: "its picture has no time base" })
   const child = yield* Ffmpeg.spawn([
     "-loglevel",
     "error",
@@ -229,7 +229,7 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
   const times: Array<number> = []
   for (const line of log.split("\n")) {
     const tick = Metadata.reportedPts(line)
-    if (tick !== undefined) times.push(tick * unit - media.origin)
+    if (tick !== undefined) times.push(clock.time(tick))
   }
   if (times.length !== steps.length || times.some((time) => !Number.isFinite(time))) {
     return yield* new MediaError({
@@ -237,24 +237,7 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
       reason: `ffmpeg gave ${steps.length} frames and ${times.length} times for them`,
     })
   }
-  // The video stream can finish before the sound. Without a duration in
-  // its own clock, estimate the last interval from the one before it.
-  const last = times.at(-1)
-  const before = times.at(-2)
-  const end = media.durationTicks === undefined ? undefined : (times[0] ?? 0) + media.durationTicks * unit
-  const estimate =
-    last === undefined
-      ? undefined
-      : end !== undefined && end > last
-        ? end
-        : before === undefined
-          ? undefined
-          : last + (last - before)
-  const scanned: Scanned = {
-    times,
-    steps,
-    end: estimate === undefined || media.seconds === undefined ? estimate : Math.min(estimate, media.seconds),
-  }
+  const scanned: Scanned = { times, steps, end: pictureEnd(media, times) }
   return scanned
 }, Effect.scoped)
 

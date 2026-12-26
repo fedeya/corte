@@ -381,6 +381,87 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
     120_000,
   )
 
+  it.live(
+    "uses the stream clock for a copied final picture, a whole clip and a nonzero transport origin",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const folder = yield* fs.makeTempDirectoryScoped()
+        const Screen = Video.view({
+          name: "Screen",
+          props: Schema.Struct({ clip: Footage.Clip }),
+          reads: { time: Video.Time },
+          view: (h) => h.video.clip(h.props.clip, h.reads.time),
+        })
+        const blank = Video.view({ name: "Blank", view: (h) => h.group() })
+        for (const count of [31, 20, 120]) {
+          const transport = count === 120
+          const fps = transport ? 120 : 30
+          const name = transport ? "high.ts" : `${count}.mp4`
+          yield* ffmpeg(folder, [
+            "-f",
+            "lavfi",
+            "-i",
+            `testsrc2=s=64x36:r=${fps}:d=2`,
+            "-frames:v",
+            String(count),
+            "-an",
+            "-c:v",
+            "libx264",
+            "-bf",
+            "2",
+            ...(transport ? ["-f", "mpegts"] : ["-movie_timescale", "90000"]),
+            name,
+          ])
+          const path = `${folder}/${name}`
+          const media = yield* Media.probe(path)
+          const scan = yield* Media.scan(media, { left: 0, top: 0, right: 64, bottom: 36 })
+          expect(scan.times[0]).toBe(0)
+          expect(scan.times[1]).toBeCloseTo(1 / fps, 12)
+          expect(scan.end).toBeCloseTo(count / fps, 12)
+          expect(media.seconds).toBeCloseTo(count / fps, 12)
+          const file = Assets.video("Dial", path)
+          const prepared = yield* Film.prepare(
+            Film.make({
+              video: { width: 64, height: 36, fps: 30 },
+              defaultFont,
+              timeline: () =>
+                Effect.gen(function* () {
+                  yield* Film.shot(
+                    Screen,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(file, {
+                        from: count === 31 ? "1 second" : "0 seconds",
+                        rate: transport ? 0.25 : 1,
+                      })
+                      expect(Duration.toNanosUnsafe(clip.to)).toBe(
+                        Duration.toNanosUnsafe(Duration.seconds(count / fps)),
+                      )
+                      yield* Film.until(clip.end)
+                      return { clip }
+                    }),
+                  )
+                  if (count === 31) yield* Film.shot(blank, { length: "1 frame" })
+                }),
+            }),
+            undefined,
+          )
+          expect(prepared.video.durationInFrames).toBe(count === 31 ? 2 : count)
+          if (count === 31) expect(prepared.shots[1]?.startFrame).toBe(1)
+          const [video] = prepared.assets.videos.values()
+          if (video?.kind !== "raster") return expect.fail("missing recording")
+          expect(video.seconds).toBe(media.seconds)
+          if (transport) {
+            const first = yield* video.frameAt(Duration.zero)
+            expect(Duration.toNanosUnsafe(first.start)).toBe(0n)
+            expect((yield* video.frameAt(Duration.nanos(8_333_332n))).index).toBe(0)
+            expect((yield* video.frameAt(Duration.nanos(8_333_333n))).index).toBe(1)
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
   it.live("bounds a final VFR occurrence by the file end after a long gap", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
