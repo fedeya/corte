@@ -948,7 +948,7 @@ describe("Footage", () => {
                 yield* Film.until(heard.end)
                 const muted = yield* Footage.play(Demo, { from: "0.5 seconds", to: "1.5 seconds", gain: 0 })
                 yield* Film.until(muted.end)
-                return { clip: { ...heard, end: muted.end }, title: "muted after" }
+                return { clip: { ...heard, end: muted.end, to: muted.to }, title: "muted after" }
               }),
               { key: "muted after" },
             )
@@ -1417,6 +1417,7 @@ it("rejects contradictory edits at end even when a saved clip also claims to loo
   const codec = Schema.toCodecJson(Footage.Clip)
   const original = Schema.encodeSync(codec)(clip)
   expect(Schema.decodeSync(codec)(original)).toEqual(clip)
+  if (typeof original !== "object" || original === null) return expect.fail("missing saved clip")
   const stale = { ...original, rate: 1 }
   const read = Schema.decodeUnknownSync(codec)
   expect(() => read(stale)).toThrow(/Expected end at 3528000000 flicks.*received 705600000.*Footage\.play/)
