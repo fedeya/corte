@@ -1,7 +1,7 @@
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Space } from "corte-video"
+import { Effect, Schema } from "effect"
+import { Space, Video, VideoUI } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady, shutter } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
@@ -153,14 +153,83 @@ it.effect.skipIf(!spaceReady)("shows colors through a curve as its docs say, and
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("captures a flash only at the shutter times inside it", () =>
+  Effect.gen(function* () {
+    const Storm = Space.view({
+      name: "Storm",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const t = h.reads.time.age
+        const exposure = t >= 1 + 1 / 96 && t < 1 + 1 / 48 ? 4 : 0
+        return h.world.camera(camera).environment({ tone: "agx", exposure }).children(h.box)
+      },
+    })
+    const Shot = Video.view({
+      name: "Strike",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h) =>
+        Video.at(h, { now: Video.makeNow({ age: 1, fps: 24, length: "2 seconds" }) }, () =>
+          h.space(Storm(h, {})).shutter({ samples: 4, open: h.props.open }),
+        ),
+    })
+    const stops = Effect.fnUntraced(function* (open: number) {
+      const { scene } = yield* VideoUI.prerender(Shot, { open }, { width: 4, height: 4 })
+      const screen = scene.root.children[0]
+      if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+      const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)(screen.params)
+      return exposures.map((sample) => sample.exposure)
+    })
+    expect(yield* stops(1)).toEqual([0, 0, 0, 4])
+    expect(yield* stops(0.5)).toEqual([0, 0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("exposes each moment in linear light before the shutter's one curve", () =>
+  Effect.gen(function* () {
+    const source = yield* World[PrepareId]
+    const pixel = (shot: Space.World | Space.Exposures) =>
+      Effect.gen(function* () {
+        const canvas = { width: 4, height: 4, rgba: new Uint8Array(64) }
+        yield* source.fill(canvas, shot)
+        return [...canvas.rgba.subarray(0, 4)]
+      })
+    const white = { camera, things: [], background: "#FFFFFF" }
+    // Red at half strength, then green at full strength. Both cover the pixel.
+    // Averaged in linear light that's (0.25, 0.5, 0), shown as (137, 188, 0).
+    const red = { ...white, background: "#FF0000", exposure: -1 }
+    const green = { ...white, background: "#00FF00" }
+    for (const exposures of [
+      [red, green],
+      [green, red],
+    ] as const) {
+      expect(yield* pixel({ exposures })).toEqual([137, 188, 0, 255])
+    }
+    // Only one moment covers the pixel. Its gain must not change coverage.
+    expect(yield* pixel({ exposures: [red, { camera, things: [] }] })).toEqual([188, 0, 0, 128])
+    for (const tone of ["agx", "neutral"] as const) {
+      const still = { ...white, tone, exposure: -2 }
+      const flash = { ...still, exposure: 2 }
+      // Four stops more light for the last quarter of the shutter. Preserve the
+      // above-white contribution until the average has passed through the curve.
+      const reference = yield* pixel({ ...still, exposure: -2 + Math.log2(19 / 4) })
+      const exposed = yield* pixel({ exposures: [still, still, still, flash] })
+      expect(exposed).toEqual(reference)
+      expect(yield* pixel({ exposures: [still, still] })).toEqual(yield* pixel(still))
+      expect(yield* pixel({ exposures: [flash] })).toEqual(yield* pixel(flash))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("refuses a shutter whose moments ask for different curves", () =>
   Effect.gen(function* () {
     const canvas = { width: 4, height: 4, rgba: new Uint8Array(64) }
     const source = yield* World[PrepareId]
-    for (const look of [{ tone: "agx" as const }, { exposure: 1 }]) {
-      const mixed = shutter({ samples: 2 }, (offset) => ({ camera, things: [], ...(offset > 0 ? look : {}) }))
-      const refused = yield* Effect.flip(source.fill(canvas, mixed))
-      expect(refused.message).toContain("same tone and exposure")
-    }
+    const mixed = shutter({ samples: 2 }, (offset) => ({
+      camera,
+      things: [],
+      ...(offset > 0 ? { tone: "agx" as const } : {}),
+    }))
+    const refused = yield* Effect.flip(source.fill(canvas, mixed))
+    expect(refused.message).toContain("from none to agx")
   }).pipe(Effect.provide(services)),
 )

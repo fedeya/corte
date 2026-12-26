@@ -1020,7 +1020,8 @@ export const World = Schema.Struct({
   /**
    * How much brighter the picture's light is before its `tone`, in stops, as a camera's
    * exposure: 1 doubles it, -1 halves it, 0 by default, from -16 to 16. Bloom sees the light
-   * before it.
+   * before it. With `h.space(...).shutter(...)`, each sample scales its own light before averaging.
+   * An enclosing `Video.shutter` averages finished pictures, after their tone curves.
    */
   exposure: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -16, maximum: 16 }))),
 }).check(
@@ -1054,8 +1055,8 @@ export type World<Names extends string = string, Panoramas extends string = neve
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
- * Its moments draw their edges alike, smooth in all of them or hard in all, and share one `tone`
- * and `exposure`.
+ * Each moment applies its own `exposure` to linear light, leaving opacity unchanged.
+ * All moments share one `antialias` setting and one `tone` curve, applied to the average.
  *
  * @category motion blur
  */
@@ -1065,11 +1066,14 @@ export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) 
       new Set(exposures.map((world) => world.antialias ?? true)).size === 1 ||
       "A shutter's worlds must all have the same antialias: its moments are averaged into one picture",
   ),
-  Schema.makeFilter(
-    ({ exposures }) =>
-      new Set(exposures.map((world) => `${world.tone} ${world.exposure ?? 0}`)).size === 1 ||
-      "A shutter's worlds must all have the same tone and exposure: its moments are averaged into one picture, shown through one curve",
-  ),
+  Schema.makeFilter(({ exposures }) => {
+    const first = exposures[0].tone
+    const other = exposures.find((world) => world.tone !== first)
+    return (
+      other === undefined ||
+      `A shutter's worlds must all have the same tone. It changed from ${first ?? "none"} to ${other.tone ?? "none"}. Choose one curve for the whole picture.`
+    )
+  }),
 )
 /** A world for a source whose meshes are `Names` and whose panoramas are `Panoramas`, seen at several moments. */
 export interface Exposures<Names extends string = string, Panoramas extends string = never> {

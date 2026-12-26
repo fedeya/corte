@@ -218,7 +218,7 @@ impl Stage {
             height,
             &exposures,
             frame_textures,
-            |gpu, targets, scope| {
+            |gpu, targets, shutter, scope| {
                 let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Space for Skia"),
                     size: wgpu::Extent3d {
@@ -255,7 +255,7 @@ impl Stage {
                 let encoder = gpu
                     .passes
                     .straight
-                    .encode_premul(gpu, targets, &exposures, &view);
+                    .encode_premul(gpu, targets, shutter, &view);
                 straight::submit(gpu, encoder, scope)?;
                 // Non-blocking poll so wgpu-core reaps completed submissions and frees dropped
                 // per-frame textures/buffers instead of letting GPU memory climb across frames.
