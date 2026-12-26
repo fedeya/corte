@@ -196,24 +196,89 @@ pub(super) struct Caster<'a> {
     geometry: &'a Geometry,
 }
 
-/// What the panels' rays can meet in this exposure: nothing when no panel casts shadows.
-pub(super) fn casters<'a>(exposure: &'a Exposure, meshes: &'a [Mesh]) -> Result<Vec<Caster<'a>>> {
-    let mut casters = Vec::new();
-    if !exposure.world.area_lights.iter().any(|light| light.shadow) {
-        return Ok(casters);
-    }
-    for row in &exposure.instances {
-        if row.flags as u32 & CASTS_SHADOW == 0 {
-            continue;
+/// One partition for sizing the atlas, building the index and drawing the shadow passes.
+/// Keep row indices so a copied template still addresses the original run of GPU instances.
+#[derive(Default)]
+pub(super) struct PanelCasters {
+    traced: Vec<usize>,
+    pub(super) mapped: Vec<usize>,
+    /// None if even one mapped object has no conservative world bounds.
+    pub(super) bounds: Option<Vec<crate::world::Matrix>>,
+}
+
+impl PanelCasters {
+    pub(super) fn new(
+        exposure: &Exposure,
+        meshes: &[Mesh],
+        materials: &[crate::store::Material],
+        programs: &[std::sync::Arc<super::program::Program>],
+    ) -> Result<Self> {
+        let mut plan = Self::default();
+        if !exposure.world.area_lights.iter().any(|light| light.shadow) {
+            return Ok(plan);
         }
+        let mut fixed = Vec::new();
+        for (i, row) in exposure.instances.iter().enumerate() {
+            if row.flags as u32 & CASTS_SHADOW == 0 {
+                continue;
+            }
+            if row.mesh < 0.0 || row.skin != -1.0 || row.points >= 0.0 || row.copies >= 0.0 {
+                plan.mapped.push(i);
+                continue;
+            }
+            let caster = Caster::new(row, meshes)?;
+            if caster.mesh.count == 0 {
+                continue;
+            }
+            // A surface-only program cannot change what the shadow pass draws.
+            // Use the texture actually bound to that pass, including for a shader.
+            let (cut, texture) = if let Some(index) = (row.shader as usize).checked_sub(1) {
+                let call = exposure.world.shaders.get(index).ok_or_else(|| failure("missing shader call"))?;
+                let Some(super::program::Pipeline::Surface(surface)) =
+                    programs.get(call.program as usize).map(|p| &p.pipeline)
+                else {
+                    return Err(failure("expected a surface shader on a panel caster"));
+                };
+                if surface.moves {
+                    plan.mapped.push(i);
+                    continue;
+                }
+                (surface.cuts, call.texture)
+            } else {
+                (false, row.texture as i32)
+            };
+            // Only uploaded pictures have a proof of opacity. Frame textures may change.
+            let alpha = caster.geometry.reads_alpha && texture >= 0
+                && !materials.get(texture as usize).is_some_and(|m| m.opaque);
+            if cut || caster.geometry.cutout || alpha {
+                plan.mapped.push(i);
+                fixed.push(caster);
+            } else {
+                plan.traced.push(i);
+            }
+        }
+        if fixed.len() == plan.mapped.len() {
+            plan.bounds = Some(boxes(&fixed));
+        }
+        Ok(plan)
+    }
+
+    pub(super) fn maps(&self, lamp: &crate::world::AreaLamp) -> bool {
+        lamp.shadow && !self.mapped.is_empty()
+            && self.bounds.as_ref().is_none_or(|boxes| boxes.iter().any(|b| super::area::reaches(lamp, b)))
+    }
+
+    pub(super) fn traced<'a>(&self, exposure: &'a Exposure, meshes: &'a [Mesh]) -> Result<Vec<Caster<'a>>> {
+        self.traced.iter().map(|&i| Caster::new(&exposure.instances[i], meshes)).collect()
+    }
+}
+
+impl<'a> Caster<'a> {
+    fn new(row: &'a crate::layout::Instance, meshes: &'a [Mesh]) -> Result<Self> {
         let mesh = meshes.get(row.mesh as usize).ok_or_else(|| failure("missing panel caster mesh"))?;
-        if mesh.count == 0 {
-            continue;
-        }
         let geometry = mesh.geometry.as_ref().ok_or_else(|| failure("missing panel geometry"))?;
-        casters.push(Caster { row, mesh, geometry });
+        Ok(Self { row, mesh, geometry })
     }
-    Ok(casters)
 }
 
 #[derive(Clone)]
@@ -286,34 +351,5 @@ impl Index {
                 Self::Portable(buffer) => buffer.as_entire_binding(),
             },
         }
-    }
-}
-
-// These casters get their final vertices or coverage in the raster pipeline.
-// Use its actual shadow pass across the emitter rather than tracing rest poses.
-pub(super) fn mapped_panels(exposure: &Exposure, meshes: &[Mesh]) -> u32 {
-    let panels = exposure
-        .world
-        .area_lights
-        .iter()
-        .filter(|light| light.shadow)
-        .count() as u32;
-    if panels > 0
-        && exposure.instances.iter().any(|row| {
-            row.flags as u32 & CASTS_SHADOW != 0
-                && (row.mesh < 0.0
-                    || row.skin != -1.0
-                    || row.points >= 0.0
-                    || row.copies >= 0.0
-                    || row.shader > 0.0
-                    || meshes
-                        .get(row.mesh as usize)
-                        .and_then(|m| m.geometry.as_ref())
-                        .is_some_and(|g| g.cutout || (g.reads_alpha && row.texture >= 0.0)))
-        })
-    {
-        panels
-    } else {
-        0
     }
 }

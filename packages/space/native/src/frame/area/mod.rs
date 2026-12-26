@@ -57,7 +57,7 @@ pub(super) fn layers(panels: u32, side: u32) -> u32 {
 }
 
 /// Whether any of a caster's box is in front of a panel's face, where its light goes.
-fn reaches(lamp: &crate::world::AreaLamp, b: &crate::world::Matrix) -> bool {
+pub(super) fn reaches(lamp: &crate::world::AreaLamp, b: &crate::world::Matrix) -> bool {
     let ([rx, ry, rz], [tx, ty, tz]) = (lamp.right, lamp.top);
     let face = [ry * tz - rz * ty, rz * tx - rx * tz, rx * ty - ry * tx];
     let along = |column: usize, from: [f32; 3]| (0..3).map(|i| face[i] * (b[column * 4 + i] - from[i])).sum::<f32>();
@@ -84,35 +84,37 @@ fn cube(center: [f32; 3], near: f32) -> [crate::world::Matrix; 6] {
     })
 }
 
-/// The panels as the shaders read them, and the matrices they read after the `first`: when `mapped`,
-/// the views of their shadow maps, and otherwise the boxes round what casts, `boxes`.
-pub(super) fn lights(world: &World, mapped: bool, side: u32, first: usize, boxes: &[crate::world::Matrix]) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
+/// After the ordinary lights' matrices come the boxes of the traced casters, the
+/// boxes of the mapped casters (when known), then the panels' depth views.
+pub(super) fn lights(world: &World, plan: &super::visibility::PanelCasters, side: u32, first: usize, boxes: &[crate::world::Matrix]) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
+    let first_map = first + boxes.len();
+    let map_count = plan.bounds.as_ref().map_or(0, Vec::len);
     let layer: u32 = world.lights.iter().filter_map(|l| l.shadow.as_ref()).map(|s| s.layers(side)).sum();
     let mut views = Vec::new();
     let lights = world
         .area_lights
         .iter()
         .map(|lamp| {
+            let traced = lamp.shadow && boxes.iter().any(|b| reaches(lamp, b));
+            let mapped = plan.maps(lamp);
             let mut light = AreaUniform {
                 center: lamp.center,
                 scatter: lamp.scatter,
                 right: lamp.right,
                 top: lamp.top,
                 color: lamp.color,
-                shadow: u8::from(lamp.shadow) as f32,
-                first_view: first as f32,
-                layer: layer as f32,
+                shadow: u8::from(traced || mapped) as f32,
+                first_ray: first as f32,
+                ray_count: if traced { boxes.len() as f32 } else { 0.0 },
+                first_map: first_map as f32,
+                map_count: map_count as f32,
+                first_view: -1.0,
+                layer: 0.0,
             };
-            if !mapped && lamp.shadow {
-                // Nothing blocks a panel with every caster behind its face.
-                light.shadow = u8::from(boxes.iter().any(|b| reaches(lamp, b))) as f32;
-                light.layer = boxes.len() as f32;
-            }
-            if mapped && lamp.shadow {
-                light.shadow = 2.0;
+            if mapped {
                 // Tiles are packed across panels, starting after the ordinary lamps.
                 light.layer = (layer * (side / SIDE).pow(2) + views.len() as u32) as f32;
-                light.first_view += views.len() as f32;
+                light.first_view = (first_map + map_count + views.len()) as f32;
                 let near = lamp.right.iter().chain(&lamp.top).map(|x| x.abs()).fold(0.0, f32::max) * 0.001;
                 for i in 0..VIEWS {
                     let [u, v] = view_spot(i);

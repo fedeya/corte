@@ -105,6 +105,8 @@ enum Alpha {
 pub(super) struct Surface {
     /// Whether it can cut pixels away.
     pub(super) cuts: bool,
+    /// A vertex block invalidates the bounds of the uploaded mesh.
+    pub(super) moves: bool,
     pub(super) solid: scene::Lit,
     pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
@@ -756,6 +758,7 @@ impl Stage {
                 solid.get(scene::Way { many: true, double_sided: false, mirrored: false, traces: false, cuts });
                 Pipeline::Surface(Box::new(Surface {
                     cuts,
+                    moves: def.vertex.is_some(),
                     solid,
                     layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),

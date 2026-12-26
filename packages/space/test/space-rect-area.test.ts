@@ -598,6 +598,8 @@ it("takes its place, aim and style before it's a light, with boolean shadows", (
 const studio = spaceSource("Flag", {
   meshes: { sheet: Space.plane({ width: 2, height: 2 }), ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) },
   textures: {
+    // Passes the cutoff, but cannot use the all-opaque texture proof.
+    mask: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 254]) },
     hole: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 0]) },
     solid: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]) },
   },
@@ -712,8 +714,8 @@ it.effect.skipIf(!spaceReady)(
           const [low, high] = [(middle - width / 2) / 2, (middle + width / 2) / 2]
           const right = { mesh: "sheet", rotation: [90, 0, 0], color: "#000000", ...plate(high, high + 3) } as const
           const clear = yield* draw({ x: 0, metal, rotation, light: { ...light, shadow: false } })
-          for (const texture of [undefined, "solid"] as const) {
-            // An opaque texture an alpha could cut sends the scene to the depth maps. Only a few of
+          for (const texture of [undefined, "mask"] as const) {
+            // A texture with alpha exercises the depth maps for these plates. Only a few of
             // their fixed views are near what a narrow lobe reflects, so check both the worst case
             // and the mean error as the strip moves across the panel.
             const by = texture === undefined ? {} : { texture }
@@ -724,7 +726,7 @@ it.effect.skipIf(!spaceReady)(
               rotation,
               light,
               flag: { ...plate(low - 3, low), ...by },
-              others: [right],
+              others: [{ ...right, ...by }],
             })
             const bar = yield* draw({ x: 0, metal, rotation, light, flag: { ...plate(low, high), ...by } })
             const shut = yield* draw({
@@ -733,7 +735,7 @@ it.effect.skipIf(!spaceReady)(
               rotation,
               light,
               flag: { ...plate(low - 3, high), ...by },
-              others: [right],
+              others: [{ ...right, ...by }],
             })
             const said = JSON.stringify({ metal, middle, texture, through })
             const errors = [
@@ -831,11 +833,9 @@ const prepareShare = Effect.gen(function* () {
     readonly method: "rays" | "maps"
   }) {
     const { at, from, light, receiver, blockers, method } = options
-    // An opaque texture an alpha could cut sends the scene to the depth maps.
-    const by = method === "maps" ? { texture: "solid" } : {}
+    // A texture with alpha exercises the depth maps for these plates.
+    const by = method === "maps" ? { texture: "mask" } : {}
     const plates = blockers.map((blocker) => ({ mesh: "sheet", color: "#000000", ...by, ...blocker }) as const)
-    // With nothing in the way, a speck behind the panel still says which method draws it.
-    const speck = { mesh: "sheet", scale: 0.001, position: [0, 500, 0], ...by } as const
     const mean = Effect.fnUntraced(function* (shadow: boolean) {
       const rgba = new Uint8Array(side * side * 4)
       yield* fill(
@@ -844,7 +844,7 @@ const prepareShare = Effect.gen(function* () {
           camera: { position: add(at, from), target: at, projection: { kind: "orthographic", height: 0.0005 } },
           light: dark,
           lights: [{ ...light, shadow }],
-          things: [receiver, speck, ...(shadow ? plates : [])],
+          things: [receiver, ...(shadow ? plates : [])],
         },
       )
       let sum = 0
@@ -1095,6 +1095,119 @@ it.effect.skipIf(!spaceReady)("keeps a close blocker between the receiver and th
     const close = { x: 0, rotation: [-90, 0, 0], height: 0.00005, flag: { scale: 0.0001 }, viewHeight: 0.001 } as const
     expect((yield* draw({ ...close, flag: { ...close.flag, shadow: { cast: false } } })).value).toBeGreaterThan(0.01)
     expect((yield* draw(close)).value).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("combines cutouts and rigid shadows on the same segment to the panel", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    const matte = { rotation: [-90, 0, 0], light: { ...overhead, intensity: 0.9 } } as const
+    const clear = yield* draw({ ...matte, x: 4 })
+    const mapped = { mesh: "sheet", rotation: [90, 0, 0], position: [1, 2, 0], texture: "mask" } as const
+    // Two flags on the right still leave half the panel. Opposite halves close it.
+    const same = yield* draw({ ...matte, x: 1, others: [mapped] })
+    const opposite = yield* draw({ ...matte, x: -1, others: [mapped] })
+    expect(same.value / clear.value).toBeCloseTo(0.5, 1)
+    expect(opposite.value / clear.value).toBeLessThan(0.03)
+    // A hole exposes the rigid flag. Here the map covers the entire panel's projection.
+    const hole = { ...mapped, position: [0, 2, 0], texture: "hole" } as const
+    const close = { ...matte, x: 0, height: 0.00005, flag: { scale: 0.0001 }, viewHeight: 0.001 } as const
+    expect((yield* draw({ ...close, others: [hole] })).value).toBe(0)
+    expect((yield* draw({ ...close, flag: { ...close.flag, texture: "solid" } })).value).toBe(0)
+    // A cutout in front of the panel but outside the pyramid must leave the
+    // moving pixel samples for a narrow reflection alone.
+    const flag = { x: 0.85, metal: true }
+    const alone = yield* draw(flag)
+    const aside = { ...mapped, position: [3, 2, 0] } as const
+    const together = yield* draw({ ...flag, others: [aside] })
+    expect(together.rgba).toEqual(alone.rgba)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps the point light's full caster set beside a mixed panel", () =>
+  Effect.gen(function* () {
+    const { fill } = yield* studio[PrepareId]
+    const point: Space.PointLight = {
+      kind: "point",
+      position: [2, 4, -1],
+      color: "#ff0000",
+      range: 8,
+      intensity: 2,
+      shadow: { resolution: 256, softness: 0 },
+    }
+    const panel: Space.RectAreaLight = {
+      ...overhead,
+      position: [-2, 4, -1],
+      width: 1,
+      height: 1,
+      color: "#00ff00",
+      intensity: 0.5,
+    }
+    const draw = Effect.fnUntraced(function* (...lights: Array<Space.PointLight | Space.RectAreaLight>) {
+      const rgba = new Uint8Array(65 * 65 * 4)
+      yield* fill(
+        { width: 65, height: 65, rgba },
+        {
+          camera: { position: [0, 4, 2], target: [0, 0, 0], projection: { kind: "orthographic", height: 3 } },
+          light: dark,
+          lights,
+          things: [
+            { mesh: "sheet", scale: 4, rotation: [-90, 0, 0] },
+            { mesh: "sheet", rotation: [90, 0, 0], position: [-0.32, 1, -0.1], scale: [0.24, 0.75, 1] },
+            { mesh: "sheet", rotation: [90, 0, 0], position: [0.32, 1, -0.1], scale: [0.24, 0.75, 1], texture: "mask" },
+          ],
+        },
+      )
+      return rgba
+    })
+    const both = yield* draw(panel, point)
+    for (const [channel, light] of [point, panel].entries()) {
+      const alone = yield* draw(light)
+      const clear = yield* draw({ ...light, shadow: false })
+      const pick = (_: number, index: number) => index % 4 === channel
+      expect(both.filter(pick)).toEqual(alone.filter(pick))
+      expect(
+        alone.some((v, j) => pick(v, j) && v === 0 && (clear[j] ?? 0) > 0),
+        light.kind,
+      ).toBe(true)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("occludes scattering with both the mapped and traced halves of a screen", () =>
+  Effect.gen(function* () {
+    const { fill } = yield* studio[PrepareId]
+    const draw = Effect.fnUntraced(function* (left: boolean, right: boolean) {
+      const rgba = new Uint8Array(33 * 33 * 4)
+      yield* fill(
+        { width: 33, height: 33, rgba },
+        {
+          camera: { position: [0, 0, 4], target: [0, 0, 0], projection: { kind: "orthographic", height: 0.1 } },
+          light: dark,
+          background: "black",
+          fog: { color: "black", near: 0, far: 8, scatter: { strength: 1 } },
+          lights: [{ ...overhead, intensity: 0.075 }],
+          things: [
+            { mesh: "sheet", rotation: [90, 0, 0], position: [-1, 2, 0], scale: [1, 6, 1], shadow: { cast: left } },
+            {
+              mesh: "sheet",
+              rotation: [90, 0, 0],
+              position: [1, 2, 0],
+              scale: [1, 6, 1],
+              texture: right ? "mask" : "hole",
+            },
+          ],
+        },
+      )
+      return rgba[4 * (16 * 33 + 16)] ?? 0
+    })
+    const clear = yield* draw(false, false)
+    const shut = yield* draw(true, true)
+    for (const half of [yield* draw(true, false), yield* draw(false, true)]) {
+      expect(half).toBeLessThan(clear)
+      expect(half).toBeGreaterThan(shut)
+    }
+    expect(shut).toBeLessThan(clear / 4)
   }).pipe(Effect.provide(services)),
 )
 

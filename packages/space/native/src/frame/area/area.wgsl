@@ -15,12 +15,17 @@ struct AreaLight {
   right: vec3f,
   shadow: f32,
   top: vec3f,
-  // Mapped, the first of its shadow maps' views in `lamp_matrices`. Traced, the first of the
-  // boxes round what casts, `layer` of them.
+  // First depth view in lamp_matrices, or -1 if all its blockers can be traced.
   first_view: f32,
   // The light its face sends: its color times its intensity, in linear light.
   color: vec3f,
   layer: f32,
+  // Two ranges of caster boxes in lamp_matrices. A mapped panel with no
+  // map boxes has a GPU pose that can move outside its uploaded bounds.
+  first_ray: f32,
+  ray_count: f32,
+  first_map: f32,
+  map_count: f32,
 }
 
 @group(0) @binding(16) var<storage, read> area_lights: array<AreaLight>;
@@ -229,8 +234,12 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, norma
     if (coat > 0.0) { coat_share = area_covered_by(lacquer, a, b, c, d); }
     if (receives && lamp.shadow > 0.0 && matte + specular_share + coat_share > 0.0) {
       let origin = receiver + surface * (0.000005 * max(length(receiver), length(middle)));
-      if (!panel_open(lamp, origin)) {
-        visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer, specular_share, coat_share);
+      // Keep the adaptive ray samples wherever the raster casters cannot
+      // intervene. Else both sets must test the same fixed panel positions.
+      let rays = PANEL_RAYS && lamp.ray_count > 0.0 && !panel_open(lamp, origin, u32(lamp.first_ray), u32(lamp.ray_count));
+      let maps = lamp.first_view >= 0.0 && (lamp.map_count == 0.0 || !panel_open(lamp, origin, u32(lamp.first_map), u32(lamp.map_count)));
+      if (rays || maps) {
+        visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer, specular_share, coat_share, rays, maps);
       }
     }
     out.blocked += lamp.color * matte * (1.0 - visibility.x);
@@ -288,10 +297,11 @@ fn panel_point(lamp: AreaLight, uv: vec2f) -> vec3f {
   return lamp.center + lamp.right * uv.x + lamp.top * uv.y;
 }
 
-fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f) -> f32 {
-  if (lamp.shadow < 1.5) {
-    return select(0.0, 1.0, !PANEL_RAYS || visible_segment(origin, point-origin));
-  }
+// A segment blocked by a rigid triangle contributes zero regardless of
+// the coverage in its map. Combine before weighting any of the lobes.
+fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f, rays: bool, maps: bool) -> f32 {
+  if (PANEL_RAYS && rays && !visible_segment(origin, point-origin)) { return 0.0; }
+  if (!maps) { return 1.0; }
   let side = 256u;
   let dim = textureDimensions(lamp_maps).x;
   let columns = dim / side;
@@ -306,11 +316,10 @@ fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: 
   return textureSampleCompareLevel(lamp_maps,shadow_sampler,pixel/f32(dim),i32(tile/(columns*columns)),ndc.z-0.002*(1.0-ndc.z));
 }
 
-// Whether nothing stands between `origin` and any point of a traced panel: no caster's box touches
+// Whether nothing in a set stands between `origin` and any point of the panel: no caster's box touches
 // the pyramid from the point to the panel. It says so only where a plane parts them, one of the
 // pyramid's faces or one of the box's. The rays decide the rest.
-fn panel_open(lamp: AreaLight, origin: vec3f) -> bool {
-  if (!PANEL_RAYS || lamp.shadow > 1.5) { return false; }
+fn panel_open(lamp: AreaLight, origin: vec3f, first: u32, count: u32) -> bool {
   let middle = lamp.center - origin;
   let a = middle - lamp.right - lamp.top;
   let b = middle + lamp.right - lamp.top;
@@ -322,8 +331,7 @@ fn panel_open(lamp: AreaLight, origin: vec3f) -> bool {
   let out = -sign(dot(cross(a, b), middle));
   let sides = transpose(mat4x3f(outward(a, b, out), outward(b, c, out), outward(c, d, out), outward(d, a, out)));
   let front = dot(face, middle);
-  let first = u32(lamp.first_view);
-  for (var i = first; i < first + u32(lamp.layer); i++) {
+  for (var i = first; i < first + count; i++) {
     let m = lamp_matrices[i];
     let at = m[3].xyz - origin;
     // How far it is past each face, against the ball round the box, then the box itself.
@@ -371,10 +379,10 @@ fn panel_shift(pixel: vec2f) -> vec2f {
 // others. A reflection narrower than the panel gets more, spread as its own light is. Each sample
 // counts by how often any set would take it, so where one set misses, another still tells,
 // and nothing switches from one to another at a line across the picture.
-fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f, gloss_share: f32, coat_share: f32) -> vec3f {
+fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f, gloss_share: f32, coat_share: f32, rays: bool, maps: bool) -> vec3f {
   var total = vec3f(0.0);
   var seen = vec3f(0.0);
-  let traced = PANEL_RAYS && lamp.shadow < 1.5;
+  let traced = PANEL_RAYS && !maps;
   var shift = vec2f(0.0);
   var cut: PanelCut;
   var gloss_aim: PanelAim;
@@ -421,7 +429,7 @@ fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, sur
       weight *= part;
     }
     total += weight;
-    seen += weight * panel_visible(lamp,i,point,origin,surface);
+    seen += weight * panel_visible(lamp,i,point,origin,surface,rays,maps);
   }
   if (gloss_aim.part > 0.0) {
     let more = aimed_visibility(lamp,gloss_aim,cut,at,origin,gloss,shift);

@@ -409,6 +409,10 @@ laid_out! {
         first_view: f32,
         color: Vec3,
         layer: f32,
+        first_ray: f32,
+        ray_count: f32,
+        first_map: f32,
+        map_count: f32,
     }
 }
 

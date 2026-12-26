@@ -453,6 +453,7 @@ pub(super) struct Scene<'a> {
     lamp_matrices: wgpu::Buffer,
     /// What casts shadows, what's solid, and what's clear, back to front.
     pub(super) casters: Instances,
+    pub(super) panel_casters: Option<Instances>,
     pub(super) solids: Instances,
     pub(super) clears: Instances,
     /// Transparent rows paired with their posed centers, only for secondary views.
@@ -484,7 +485,7 @@ impl View {
 const CAMERA: u32 = 1;
 
 impl<'a> Scene<'a> {
-    pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound], targets: &Targets) -> Result<Self> {
+    pub(super) fn new(gpu: &'static Gpu, exposure: &'a Exposure, plan: &super::visibility::PanelCasters, meshes: &'a [Mesh], materials: &'a [Material], frame_materials: &'a [Material], sky: &'a SkyResources, calls: &'a [Bound], targets: &Targets) -> Result<Self> {
         let columns = &targets.attributes;
         let device = &gpu.device;
         let (world, instances) = (&exposure.world, &exposure.instances);
@@ -545,12 +546,18 @@ impl<'a> Scene<'a> {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
-        let mapped = super::visibility::mapped_panels(exposure, meshes) > 0;
-        let mut blockers = if mapped { Vec::new() } else { super::visibility::casters(exposure, meshes)? };
+        let ordinary = world.shadow.is_some() || !lamp_matrices.is_empty();
+        let mut blockers = plan.traced(exposure, meshes)?;
         let boxes = super::visibility::boxes(&blockers);
-        let (panels, panel_views) = super::area::lights(world, mapped, targets.size.lamp_size, lamp_matrices.len()/16, &boxes);
-        lamp_matrices.extend(panel_views.iter().chain(&boxes).flatten());
-        let traces = panels.iter().any(|panel| panel.shadow == 1.0);
+        let (panels, panel_views) = super::area::lights(world, plan, targets.size.lamp_size, lamp_matrices.len()/16, &boxes);
+        lamp_matrices.extend(boxes.iter().flatten());
+        let panel_casters = (!panel_views.is_empty()).then(|| {
+            lamp_matrices.extend(plan.bounds.as_deref().unwrap_or_default().iter().flatten());
+            lamp_matrices.extend(panel_views.iter().flatten());
+            let rows = plan.mapped.iter().map(|&i| (&instances[i], copied[i])).collect();
+            Instances::from_rows(gpu, rows, false)
+        });
+        let traces = panels.iter().any(|panel| panel.ray_count > 0.0);
         if !traces {
             blockers.clear();
         }
@@ -571,10 +578,11 @@ impl<'a> Scene<'a> {
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
             visibility: super::visibility::Index::new(gpu, &blockers)?,
             traces,
+            panel_casters,
             panel_views,
             area_lights: storage(device, "area lights", bytemuck::cast_slice(&panels), std::mem::size_of::<crate::layout::AreaUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
-            casters: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CASTS_SHADOW != 0, false),
+            casters: Instances::new(gpu, instances, &copied, |row| ordinary && row.flags as u32 & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR == 0, false),
             clears: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR != 0, true),
             clear_rows,

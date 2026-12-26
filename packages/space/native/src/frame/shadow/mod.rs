@@ -5,7 +5,7 @@ use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
 use super::program::Sources;
-use super::scene::{SKIN, Scene, buffers};
+use super::scene::{Instances, SKIN, Scene, buffers};
 use crate::failure;
 use crate::gpu::{DEPTH, Layouts};
 use crate::layout::{instance_attributes, vertex_attributes};
@@ -74,7 +74,7 @@ impl Shadow {
     /// Render the same packing that the lamp uniforms describe, one pass per layer.
     pub(super) fn run(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, targets: &Targets) -> Result<()> {
         if let Some(shadow) = scene.world.shadow.as_ref() {
-            self.cast(scene, encoder, std::slice::from_ref(&shadow.view_proj), &targets.sun, shadow.size, 1)?;
+            self.cast(scene, &scene.casters, encoder, std::slice::from_ref(&shadow.view_proj), &targets.sun, (shadow.size, 1))?;
         }
         let mut layers = targets.lamp_layers.iter();
         for lamp in &scene.world.lights {
@@ -85,14 +85,14 @@ impl Shadow {
             let columns = map.columns(targets.size.lamp_size);
             for views in map.views.chunks(columns.pow(2) as usize) {
                 let target = layers.next().ok_or_else(|| failure("no lamp shadow layer"))?;
-                self.cast(scene, encoder, views, target, map.size, columns)?;
+                self.cast(scene, &scene.casters, encoder, views, target, (map.size, columns))?;
             }
         }
-        let columns = targets.size.lamp_size / super::area::SIDE;
-        if columns > 0 {
+        if let Some(casters) = &scene.panel_casters {
+            let columns = targets.size.lamp_size / super::area::SIDE;
             for views in scene.panel_views.chunks(columns.pow(2) as usize) {
                 let target = layers.next().ok_or_else(|| failure("no panel shadow layer"))?;
-                self.cast(scene, encoder, views, target, super::area::SIDE, columns)?;
+                self.cast(scene, casters, encoder, views, target, (super::area::SIDE, columns))?;
             }
         }
         Ok(())
@@ -100,7 +100,7 @@ impl Shadow {
 
     /// Draws the depth of the scene's casters seen through `views` into `target`, bent by the
     /// joints of their skins.
-    fn cast(&self, scene: &Scene, encoder: &mut wgpu::CommandEncoder, views: &[Matrix], target: &wgpu::TextureView, side: u32, columns: u32) -> Result<()> {
+    fn cast(&self, scene: &Scene, casters: &Instances, encoder: &mut wgpu::CommandEncoder, views: &[Matrix], target: &wgpu::TextureView, (side, columns): (u32, u32)) -> Result<()> {
         let gpu = scene.gpu;
         let timed = crate::frame::timing::slot();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -126,7 +126,7 @@ impl Shadow {
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: scene.palette.as_entire_binding() }],
             });
             pass.set_bind_group(0, &group, &[]);
-            scene.draw(&mut pass, &scene.casters, None, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))?;
+            scene.draw(&mut pass, casters, None, |_, shader| shader.map_or(&self.pipeline, |s| &s.shadow.pipeline))?;
         }
         Ok(())
     }
