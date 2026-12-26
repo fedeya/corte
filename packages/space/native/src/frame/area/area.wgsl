@@ -230,17 +230,7 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, norma
     if (receives && lamp.shadow > 0.0 && matte + specular_share + coat_share > 0.0) {
       let origin = receiver + surface * (0.000005 * max(length(receiver), length(middle)));
       if (!panel_open(lamp, origin)) {
-        visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer);
-        // When the lobe is narrower than the panel, uniform samples can all
-        // miss its peak. Concentrate a second set on just that reflection.
-        if (PANEL_RAYS && lamp.shadow < 1.5) {
-          if (specular_share > 0.1) {
-            visibility.y = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, gloss, visibility.y);
-          }
-          if (coat_share > 0.1) {
-            visibility.z = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, lacquer, visibility.z);
-          }
-        }
+        visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer, specular_share, coat_share);
       }
     }
     out.blocked += lamp.color * matte * (1.0 - visibility.x);
@@ -267,8 +257,11 @@ fn panel_weight(p: vec3f) -> f32 {
 }
 
 // The raster fallback uses exactly the same lattice in area/mod.rs.
+fn panel_uv(i: u32, jitter: vec2f) -> vec2f {
+  return (vec2f(f32(i), f32((i*13u)%32u)) + jitter) / 16.0 - 1.0;
+}
 fn panel_sample(lamp: AreaLight, i: u32, jitter: vec2f) -> vec3f {
-  let uv = (vec2f(f32(i), f32((i*13u)%32u)) + jitter) / 16.0 - 1.0;
+  let uv = panel_uv(i, jitter);
   return lamp.center + lamp.right * uv.x + lamp.top * uv.y;
 }
 
@@ -350,59 +343,122 @@ fn panel_jitter(pixel: vec2f) -> vec2f {
   return fract(52.9829189 * fract(mat2x2f(0.06711056,0.00583715,0.00583715,0.06711056)*floor(pixel)));
 }
 
-fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f) -> vec3f {
+// How much of the panel's light each of three lobes gets: the matte, the glossy and the coat's.
+// The lattice's samples stand evenly over the panel, for the matte light and the tails of the
+// others. A reflection narrower than the panel gets more, spread as its own light is. Each sample
+// counts by how often either set would take it, so where one set misses, the other still tells,
+// and nothing switches from one to the other at a line across the picture.
+fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f, gloss_share: f32, coat_share: f32) -> vec3f {
   var total = vec3f(0.0);
   var seen = vec3f(0.0);
-  // Visit the strata at both extremes of each axis and across the
-  // interior first. Refine mixed visibility with the rest of the lattice.
-  const order = array<u32,32>(0,2,9,13,16,20,27,31, 1,3,4,5,6,7,8,10,11,12,14,15,17,18,19,21,22,23,24,25,26,28,29,30);
-  var count = 0.0;
+  let traced = PANEL_RAYS && lamp.shadow < 1.5;
+  var gloss_aim: PanelAim;
+  var coat_aim: PanelAim;
+  if (traced && gloss_share > 0.0) { gloss_aim = panel_aim(lamp,at,gloss); }
+  if (traced && coat_share > 0.0) { coat_aim = panel_aim(lamp,at,coat); }
+  // Every sample counts. A few that agree say nothing of the columns between them, where a strip
+  // can open or block a fifth of the panel, or all that a narrow lobe reflects.
   let jitter = select(panel_jitter(pixel),vec2f(0.5),lamp.shadow > 1.5);
-  for (var j = 0u; j < 32u; j++) {
-    let i = order[j];
+  for (var i = 0u; i < 32u; i++) {
     let point = panel_sample(lamp, i, jitter);
     let d = point-at;
-    let weight = vec3f(panel_weight(matte*d), panel_weight(gloss*d), panel_weight(coat*d));
+    var weight = vec3f(panel_weight(matte*d), panel_weight(gloss*d), panel_weight(coat*d));
+    if (gloss_aim.scale.x > 0.0) { weight.y /= samples_round(gloss_aim,panel_uv(i,jitter)); }
+    if (coat_aim.scale.x > 0.0) { weight.z /= samples_round(coat_aim,panel_uv(i,jitter)); }
     total += weight;
-    let visible = panel_visible(lamp,i,point,origin,surface);
-    seen += weight * visible;
-    count += visible;
-    if (j == 7u && (count == 0.0 || count == 8.0)) {
-      return vec3f(count / 8.0);
-    }
+    seen += weight * panel_visible(lamp,i,point,origin,surface);
+  }
+  if (gloss_aim.scale.x > 0.0) {
+    let more = aimed_visibility(lamp,gloss_aim,at,origin,gloss);
+    seen.y += more.x;
+    total.y += more.y;
+  }
+  if (coat_aim.scale.x > 0.0) {
+    let more = aimed_visibility(lamp,coat_aim,at,origin,coat);
+    seen.z += more.x;
+    total.z += more.y;
   }
   return seen / max(total, vec3f(1e-30));
 }
 
-// On the plane in transformed space the lobe peaks near the projection
-// of the origin. Sample a truncated Cauchy along each panel axis about
-// that point. The tangent Jacobian corrects for the change of variables.
-fn focused_visibility(light_center: vec3f, right: vec3f, top: vec3f, at: vec3f, origin: vec3f, transform: mat3x3f, fallback: f32) -> f32 {
-  let a = transform * (light_center-at);
+// Where on a panel a glossy lobe shines, seen where the lobe is round. On the panel's plane its
+// light falls off as 1 / (distance² + across²)² from the point nearest the origin. All of a column
+// adds up to a power of its own distance, which says how often to take that column, and up it the
+// light falls off from a middle that a slanted panel moves.
+struct PanelAim {
+  // The nearest point, in halves of the panel's sides from its middle.
+  center: vec2f,
+  // How far off the light falls along each. Zero for a lobe that gets no samples of its own.
+  scale: vec2f,
+  // The panel's left and right edges, packed by `lobe_pack`.
+  columns: vec2f,
+  slant: f32,
+}
+
+fn panel_aim(lamp: AreaLight, at: vec3f, transform: mat3x3f) -> PanelAim {
+  var aim: PanelAim;
+  let middle = lamp.center-at;
+  let right = lamp.right;
+  let top = lamp.top;
+  let a = transform * middle;
   let u = transform * right;
   let v = transform * top;
   let n = cross(u,v);
   let nn = dot(n,n);
-  if (nn < 1e-30) { return fallback; }
-  let center = vec2f(dot(cross(v,a),n),dot(cross(a,u),n))/nn;
-  let distance = length(a+center.x*u+center.y*v);
-  let scale = max(vec2f(0.00001),distance / vec2f(length(u),length(v)));
-  if (all(scale > vec2f(0.8)) || any(abs(center) > 1.0+scale)) { return fallback; }
-  let low = atan((-1.0-center)/scale);
-  let high = atan((1.0-center)/scale);
-  var seen = 0.0;
-  var sum = 0.0;
-  for (var i = 0u; i < 16u; i++) {
+  if (nn < 1e-30) { return aim; }
+  let vv = dot(v,v);
+  let scale = max(abs(dot(a,n))/sqrt(nn),1e-20)*sqrt(vec2f(vv/nn,1.0/vv));
+  aim.center = vec2f(dot(cross(v,a),n),dot(cross(a,u),n))/nn;
+  aim.columns = lobe_pack((vec2f(-1.0,1.0)-aim.center.x)/scale.x);
+  aim.slant = dot(u,v)/vv;
+  // A wide lobe is even enough for the lattice, as is one so far to a side that a float can't tell
+  // its columns apart.
+  if (any(scale <= vec2f(0.8)) && aim.columns.y-aim.columns.x > 0.0001) { aim.scale = scale; }
+  return aim;
+}
+
+// Packs a line into -1 to 1 so that light falling off as (1 + t²)^-1.5 along it is even, and back.
+fn lobe_pack(t: vec2f) -> vec2f {
+  return t/sqrt(1.0+t*t);
+}
+fn lobe_unpack(s: f32) -> f32 {
+  return s/sqrt(max(1.0-s*s,1e-12));
+}
+
+const AIMED: u32 = 16u;
+
+// How many samples stand round a point of the panel, both sets', against the lattice's own.
+fn samples_round(aim: PanelAim, uv: vec2f) -> f32 {
+  let across = (uv.x-aim.center.x)/aim.scale.x;
+  let wide = 1.0+across*across;
+  let middle = aim.center.y-aim.slant*(uv.x-aim.center.x);
+  let tall = aim.scale.y*sqrt(wide);
+  let along = (uv.y-middle)/tall;
+  let high = 1.0+along*along;
+  let rows = lobe_pack((vec2f(-1.0,1.0)-middle)/tall);
+  let covers = aim.scale.x*wide*sqrt(wide)*(aim.columns.y-aim.columns.x)*tall*high*sqrt(high)*(rows.y-rows.x);
+  // The lattice's 32 share a square 2 by 2.
+  return 1.0+f32(AIMED)*4.0/32.0/max(covers,1e-20);
+}
+
+// The light the lobe's own samples see, and all they stand for.
+fn aimed_visibility(lamp: AreaLight, aim: PanelAim, at: vec3f, origin: vec3f, transform: mat3x3f) -> vec2f {
+  var sum = vec2f(0.0);
+  for (var i = 0u; i < AIMED; i++) {
     // Permute stratum centers, not their indices. This pairs each
     // sample with its opposite and avoids sampling both tails together.
-    let fraction = (vec2f(f32(i),f32((i*7u+3u)%16u))+0.5)/16.0;
-    let t = tan(mix(low,high,fraction));
-    let uv = clamp(center+scale*t,vec2f(-1.0),vec2f(1.0));
-    let jac = 1.0+t*t;
-    let weight = jac.x*jac.y*panel_weight(a+u*uv.x+v*uv.y);
-    sum += weight;
-    let point = light_center+right*uv.x+top*uv.y;
-    if (visible_segment(origin,point-origin)) { seen += weight; }
+    let fraction = (vec2f(f32(i),f32((i*7u+3u)%AIMED))+0.5)/f32(AIMED);
+    let across = lobe_unpack(mix(aim.columns.x,aim.columns.y,fraction.x));
+    let middle = aim.center.y-aim.slant*aim.scale.x*across;
+    let tall = aim.scale.y*sqrt(1.0+across*across);
+    let rows = lobe_pack((vec2f(-1.0,1.0)-middle)/tall);
+    let along = lobe_unpack(mix(rows.x,rows.y,fraction.y));
+    let uv = clamp(vec2f(aim.center.x+aim.scale.x*across,middle+tall*along),vec2f(-1.0),vec2f(1.0));
+    let point = lamp.center+lamp.right*uv.x+lamp.top*uv.y;
+    let d = point-at;
+    let weight = panel_weight(transform*d)/samples_round(aim,uv);
+    if (weight <= 0.0) { continue; }
+    sum += weight*vec2f(select(0.0,1.0,visible_segment(origin,point-origin)),1.0);
   }
-  return select(fallback,seen/max(sum,1e-30),sum>0.0);
+  return sum;
 }

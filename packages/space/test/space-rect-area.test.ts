@@ -624,6 +624,7 @@ const prepareFlag = Effect.gen(function* () {
     fillLight,
     receiver,
     flag,
+    others = [],
     metal = false,
     rotation = tilted,
     viewHeight = 0.04,
@@ -634,6 +635,7 @@ const prepareFlag = Effect.gen(function* () {
     fillLight?: Space.RectAreaLight
     receiver?: Partial<Space.Thing>
     flag?: Partial<Space.Thing>
+    others?: ReadonlyArray<Space.Thing>
     metal?: boolean
     rotation?: Vec
     viewHeight?: number
@@ -654,6 +656,7 @@ const prepareFlag = Effect.gen(function* () {
           ...receiver,
         },
         { mesh: "sheet", rotation: [90, 0, 0], position: [x, height, 0], color: "#000000", ...flag },
+        ...others,
       ],
     })
     const center = (16 * width + 16) * 4
@@ -682,6 +685,128 @@ it.effect.skipIf(!spaceReady)(
         ).toBeLessThan(0.04)
       }
     }).pipe(Effect.provide(services)),
+)
+
+// Six of the 32 columns the panel's samples stand in: wide enough to matter, narrow enough that a
+// few samples spread over the panel can all agree and miss it.
+it.effect.skipIf(!spaceReady)(
+  "a narrow gap lets its share of the panel through and a narrow bar takes it, anywhere, by rays and by maps",
+  () =>
+    Effect.gen(function* () {
+      const draw = yield* prepareFlag
+      const width = 0.375
+      const plate = (low: number, high: number) =>
+        ({ position: [(low + high) / 2, 2, 0], scale: [(high - low) / 2, 1, 1] }) as const
+      for (const metal of [false, true]) {
+        const light = { ...overhead, intensity: metal ? 0.06 : 0.9 }
+        const finish: Finish = metal ? { albedo: 0, roughness: 0.15, f0: 1 } : { albedo: 1 }
+        for (const middle of [-0.625, ...Array.from({ length: 13 }, (_, i) => (i - 6) / 6.5)]) {
+          // Metal is turned to reflect the strip's middle, or it would show another part of the panel.
+          const n: Vec = metal ? unit(add(unit(eye), unit([middle, 4, 0]))) : [0, 1, 0]
+          const rotation: Vec = [(-Math.asin(n[1]) * 180) / Math.PI, (Math.atan2(n[0], n[2]) * 180) / Math.PI, 0]
+          const inside = ([x]: Vec) => Math.abs(x - middle) < width / 2
+          const all = reference(panelOf(light), [0, 0, 0], n, unit(eye), finish, 200)
+          const through = reference(panelOf(light), [0, 0, 0], n, unit(eye), finish, 200, inside) / all
+          // Halfway to the panel the strip is half as wide and half as far to a side.
+          const [low, high] = [(middle - width / 2) / 2, (middle + width / 2) / 2]
+          const right = { mesh: "sheet", rotation: [90, 0, 0], color: "#000000", ...plate(high, high + 3) } as const
+          const clear = yield* draw({ x: 0, metal, rotation, light: { ...light, shadow: false } })
+          for (const texture of [undefined, "solid"] as const) {
+            // An opaque texture an alpha could cut sends the scene to the depth maps, whose 32 fixed
+            // views leave a narrow lobe fewer samples than the rays aimed at it.
+            const by = texture === undefined ? {} : { texture }
+            const tolerance = metal ? (texture === undefined ? 0.11 : 0.23) : 0.04
+            const gap = yield* draw({
+              x: 0,
+              metal,
+              rotation,
+              light,
+              flag: { ...plate(low - 3, low), ...by },
+              others: [right],
+            })
+            const bar = yield* draw({ x: 0, metal, rotation, light, flag: { ...plate(low, high), ...by } })
+            const shut = yield* draw({
+              x: 0,
+              metal,
+              rotation,
+              light,
+              flag: { ...plate(low - 3, high), ...by },
+              others: [right],
+            })
+            const said = JSON.stringify({ metal, middle, texture, through })
+            expect(Math.abs(gap.value / clear.value - through), `gap ${said}`).toBeLessThan(tolerance)
+            expect(Math.abs(bar.value / clear.value - (1 - through)), `bar ${said}`).toBeLessThan(tolerance)
+            expect(shut.value, `shut ${said}`).toBe(0)
+          }
+        }
+      }
+    }).pipe(Effect.provide(services)),
+)
+
+// Where a metal floor reflects past a corner of the panel, it shows only the edge of its highlight.
+// The samples spread over the panel mostly miss that part of it.
+it.effect.skipIf(!spaceReady)("a plate that hides a panel's corner takes the edge of its highlight too", () =>
+  Effect.gen(function* () {
+    const { fill } = yield* studio[PrepareId]
+    const light: Space.RectAreaLight = {
+      kind: "rectArea",
+      position: [-2.2, 3.2, -1.2],
+      target: [0, 0, 0],
+      width: 1.4,
+      height: 1.4,
+      color: "#FFFFFF",
+      intensity: 0.2,
+    }
+    const from: Vec = [0, 2.6, 4.6]
+    const plate = { x: -1.66, y: 1.15, z: 0.35, wide: 0.45, deep: 0.6 }
+    const draw = Effect.fnUntraced(function* (at: Vec, shadow: boolean) {
+      const rgba = new Uint8Array(9 * 9 * 4)
+      yield* fill(
+        { width: 9, height: 9, rgba },
+        {
+          camera: { position: from, target: at, projection: { kind: "orthographic", height: 0.001 } },
+          light: dark,
+          lights: [{ ...light, shadow }],
+          things: [
+            {
+              mesh: "sheet",
+              scale: 4,
+              rotation: [-90, 0, 0],
+              color: "#FFFFFF",
+              material: { roughness: 0.15, metalness: 1 },
+            },
+            {
+              mesh: "sheet",
+              rotation: [90, 0, 0],
+              position: [plate.x, plate.y, plate.z],
+              scale: [plate.wide, plate.deep, 1],
+              color: "#000000",
+            },
+          ],
+        },
+      )
+      return toLinear((rgba[(4 * 9 + 4) * 4] ?? 0) / 255)
+    })
+    const finish: Finish = { albedo: 0, roughness: 0.15, f0: 1 }
+    for (const at of [
+      [-1.497, 0, 1.966],
+      [-1.496, 0, 2.01],
+      [-1.514, 0, 1.922],
+    ] satisfies Array<Vec>) {
+      const toward = unit(sub(from, at))
+      const open = (point: Vec) => {
+        const way = plate.y / point[1]
+        const [x, , z] = add(at, times(sub(point, at), way))
+        return Math.abs(x - plate.x) > plate.wide || Math.abs(z - plate.z) > plate.deep
+      }
+      const all = reference(panelOf(light), at, [0, 1, 0], toward, finish, 200)
+      const left = reference(panelOf(light), at, [0, 1, 0], toward, finish, 200, open) / all
+      const clear = yield* draw(at, false)
+      const shown = (yield* draw(at, true)) / clear
+      expect(clear).toBeGreaterThan(0.1)
+      expect(Math.abs(shown - left), JSON.stringify({ at, left, shown })).toBeLessThan(0.15)
+    }
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("honors panel and mesh switches and the shadow pass's actual texture cutouts", () =>
