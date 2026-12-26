@@ -834,23 +834,19 @@ it.effect("tells a transmission a picture varies from the number its material sa
   }).pipe(Effect.provide(services)),
 )
 
-// A thing lit square on through an index of one, with nothing else in the world: what the renderer
-// draws of its scattering, worked out by integrating its three orders over the depth `span`, each
-// half as strong and half as dimmed on the way in as the one before.
+// With the lamp square on and isotropic scattering, the beam and its diffuse share
+// together give the incident light. Absorption acts on both legs, scattering out of
+// the view on the return leg only.
 const lamp = 0.5
-const glow = (absorbed: number, scattered: number, span: number) =>
-  [1, 0.5, 0.25].reduce((sum, order) => {
-    const rate = (absorbed + scattered) * (1 + order)
-    return sum + (order * scattered * (rate === 0 ? span : 1 - Math.exp(-rate * span))) / (rate === 0 ? 1 : rate)
-  }, 0) * lamp
+const sunlight = { color: `color(srgb-linear ${lamp} ${lamp} ${lamp})`, ambient: 0, shadow: false } as const
+const glow = (absorbed: number, scattered: number, span: number) => {
+  const rate = 2 * absorbed + scattered
+  return rate === 0 ? 0 : (lamp * scattered * (1 - Math.exp(-rate * span))) / rate
+}
 const lit = (mesh: string, volume: Space.Material["volume"], wall: "black" | "white" = "black"): Space.World => {
   const shot = through(mesh, { roughness: 1, ...(volume === undefined ? {} : { volume }) })
   const [behind, thing] = shot.things
-  return {
-    ...shot,
-    light: { direction: [0, 0, 1], color: `color(srgb-linear ${lamp} ${lamp} ${lamp})`, ambient: 0, shadow: false },
-    things: [{ ...behind!, color: wall }, thing!],
-  }
+  return { ...shot, light: { ...sunlight, direction: [0, 0, 1] }, things: [{ ...behind!, color: wall }, thing!] }
 }
 /** The color of its middle in linear light. */
 const middle = (shot: Space.World) =>
@@ -862,6 +858,73 @@ const middle = (shot: Space.World) =>
 const close = (seen: ReadonlyArray<number>, wanted: ReadonlyArray<number>, within = 0.012) => {
   for (const [channel, want] of wanted.entries()) expect(Math.abs((seen[channel] ?? -1) - want)).toBeLessThan(within)
 }
+
+it.effect.skipIf(!spaceReady)("preserves uniform light through a nonabsorbing volume at every angle", () =>
+  Effect.gen(function* () {
+    const gray = "#AAAAAA"
+    const wall: Space.Thing = { mesh: "wall", position: [0, 0, -3], color: gray, material: { unlit: true } }
+    const room = (things: ReadonlyArray<Space.Thing>, sun = "black"): Space.World => ({
+      camera: front,
+      light: { direction: [0, 0, 1], ambient: 1, color: sun, shadow: false },
+      sky: { kind: "gradient", zenith: gray, horizon: gray, ground: gray },
+      things: [wall, ...things],
+    })
+    const reference = (yield* drawn(room([]))).at(32, 32)
+    expect(reference).toEqual([170, 170, 170, 255])
+    const check = (world: Space.World) =>
+      Effect.gen(function* () {
+        const { at } = yield* drawn(world)
+        // Include the sphere's rim. Changing the local tangent used to change the gain.
+        for (const x of [32, 16, 8, 6]) expect(at(x, 32)).toEqual(reference)
+      })
+    for (const shape of [
+      { mesh: "slab" },
+      { mesh: "slab", rotation: [0, 60, 0] },
+      { mesh: "ball" },
+    ] satisfies ReadonlyArray<Space.Thing>) {
+      const pane = (volume: NonNullable<Space.Material["volume"]>) => ({
+        ...shape,
+        material: { ior: 1, roughness: 1, volume },
+      })
+      yield* check(room([pane({})]))
+      yield* check(room([pane({ scattering: { distance: 0.5 } })], "white"))
+      for (const distance of [5, 1, 0.5, 0.05, 0.001]) {
+        for (const forward of [0, 0.6, 0.9]) {
+          yield* check(room([pane({ scattering: { distance, forward } })]))
+        }
+      }
+      yield* check(room([pane({ scattering: { distance: 0.1, color: "#FF4000" } })]))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("redistributes a beam only as it loses direction", () =>
+  Effect.gen(function* () {
+    // Black wall and sky. In a thin layer the single scattering phase dominates.
+    // As the path grows the diffuse share rises, but at normal incidence the sum
+    // cannot exceed the isotropic response when looking back toward the source.
+    for (const distance of [5, 0.5, 0.05]) {
+      const isotropic = glow(0, 1 / distance, 0.5)
+      // A beam at 60 degrees delivers half the flux through the entry plane,
+      // less the glancing reflection at that angle.
+      const oblique = yield* middle({
+        ...lit("slab", { scattering: { distance } }),
+        light: { ...sunlight, direction: [Math.sqrt(3), 0, 1] },
+      })
+      const projected = isotropic * 0.5 * (1 - 0.5 ** 5)
+      close(oblique, [projected, projected, projected])
+      let previous = isotropic
+      for (const forward of [0.5, 0.9]) {
+        const shot = lit("slab", { scattering: { distance, forward } })
+        const [red = 0] = yield* middle(shot)
+        expect(red).toBeLessThan(previous)
+        const phase = (1 - forward) / (1 + forward) ** 2
+        expect(red).toBeGreaterThan(isotropic * phase)
+        previous = red
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect.skipIf(!spaceReady)("scatters what's behind it away by its own distance, absorbing or not", () =>
   Effect.gen(function* () {

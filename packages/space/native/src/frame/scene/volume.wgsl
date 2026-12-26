@@ -54,11 +54,10 @@ fn gathered(extinction: vec3f, span: f32) -> vec3f {
   return select((1.0 - exp(-taken)) / max(extinction, vec3f(1e-12)), vec3f(span), taken < vec3f(1e-4));
 }
 
-// Light that reaches a point `under` deep below the surface from a light `l` away, coming
-// `incident` strong: what the surface lets in, spread as it bends, dimmed down to the point, and
-// sent toward the eye, `back` inside, by each order of scattering: the first as the volume says,
-// the rest, light scattered more than once, as Wrenninge's octaves approximate it, each half as
-// strong, half as dimmed and half as forward as the one before.
+// Light arriving from a sun or lamp. Split it between a directional beam and a diffuse
+// field. Each scattering retains a fraction g of the mean direction, so over a path with
+// a Poisson mean of s scatterings that fraction averages to exp(-s * (1 - g)).
+// Only the share lost from the beam can feed the diffuse field.
 fn sent(volume: Volume, n: vec3f, l: vec3f, incident: vec3f, under: f32, back: vec3f, dielectric: f32, ior: f32) -> vec3f {
   let cos_l = dot(n, l);
   if (cos_l <= 0.0) {
@@ -66,33 +65,14 @@ fn sent(volume: Volume, n: vec3f, l: vec3f, incident: vec3f, under: f32, back: v
   }
   let bent = refract(-l, n, 1.0 / ior);
   let cos_bent = max(dot(bent, -n), 0.05);
-  let enters = (1.0 - (dielectric + (1.0 - dielectric) * glancing(cos_l))) * cos_l / cos_bent;
+  // Both shares draw on the same flux through the entry plane.
+  let enters = (1.0 - (dielectric + (1.0 - dielectric) * glancing(cos_l))) * cos_l;
   let way = under / cos_bent;
-  var light = vec3f(0.0);
-  var strength = 1.0;
-  var dimming = 1.0;
-  var forward = volume.forward;
-  for (var order = 0; order < 3; order++) {
-    light += strength * phase_toward(forward, bent, back) * left_after(volume.extinction * dimming, way);
-    strength *= 0.5;
-    dimming *= 0.5;
-    forward *= 0.5;
-  }
-  return incident * enters * light;
-}
-
-// The light from all round a point `under` deep: the sky's, from above the surface, which reaches
-// it across a path a little longer than straight down, by the same orders of scattering.
-fn sent_all_round(volume: Volume, fill: vec3f, under: f32) -> vec3f {
-  var light = vec3f(0.0);
-  var strength = 1.0;
-  var dimming = 1.0;
-  for (var order = 0; order < 3; order++) {
-    light += strength * left_after(volume.extinction * dimming, under * 1.25);
-    strength *= 0.5;
-    dimming *= 0.5;
-  }
-  return fill * light;
+  let beam = left_after(volume.scattering * (1.0 - volume.forward), way);
+  let phase = phase_toward(volume.forward, bent, back);
+  // The directional phase and the isotropic one both average to one over the sphere.
+  let spread = mix(vec3f(1.0), vec3f(phase), beam);
+  return incident * enters * left_after(volume.extinction - volume.scattering, way) * spread;
 }
 
 // The part of a ray, from `x` to `y` along it, inside what the camera draws: between its near and
@@ -420,7 +400,9 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
     let at = 0.5 * (near + far);
     let point = in.world + ray * (entry + at);
     let under = at * cos_ray;
-    var source = sent_all_round(volume, fill, under);
+    // Scattering replaces as much all-round light as it redirects, at any forwardness.
+    // Only absorption dims the fill on its estimated path in from the sky.
+    var source = fill * left_after(volume.extinction - volume.scattering, under * 1.25);
     var sun = (1.0 - frame.ambient) * frame.sun;
     if (frame.sun_shadows > 0.5) {
       sun *= sun_reaches(point);
