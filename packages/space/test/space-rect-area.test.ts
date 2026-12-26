@@ -852,8 +852,7 @@ const prepareShare = Effect.gen(function* () {
       return sum / (side * side)
     })
     const clear = yield* mean(false)
-    expect(clear).toBeGreaterThan(0.05)
-    return (yield* mean(true)) / clear
+    return { clear, fraction: (yield* mean(true)) / clear }
   })
 })
 
@@ -890,10 +889,12 @@ it.effect.skipIf(!spaceReady)("a panel almost all under the floor lights it by t
         const said = JSON.stringify({ metal, method })
         const of = (blockers: ReadonlyArray<Omit<Space.Thing, "mesh">>) =>
           share({ at, from, light, receiver, blockers, method })
-        expect(Math.abs((yield* of([])) - 1), `open ${said}`).toBeLessThan(0.01)
-        expect(yield* of([wall(-3, 3)]), `shut ${said}`).toBe(0)
+        const open = yield* of([])
+        expect(open.clear).toBeGreaterThan(0.05)
+        expect(Math.abs(open.fraction - 1), `open ${said}`).toBeLessThan(0.01)
+        expect((yield* of([wall(-3, 3)])).fraction, `shut ${said}`).toBe(0)
         const left = reference(panelOf(light), at, [0, 1, 0], unit(from), finish, 400, ([x]) => x < 0) / 0.6
-        const half = yield* of([wall(0, 3)])
+        const { fraction: half } = yield* of([wall(0, 3)])
         expect(Math.abs(half - left), `half ${half} of ${left} ${said}`).toBeLessThan(0.1)
       }
     }
@@ -946,8 +947,9 @@ it.effect.skipIf(!spaceReady)("a slanted gap lets its share of the panel through
               share({ at: [0, 0, 0], from: eye, light, receiver, blockers, method })
             const tolerance = method === "maps" ? 0.09 : metal ? 0.07 : 0.04
             const said = JSON.stringify({ metal, method, p, q, middle, through })
-            const gap = yield* of([slab(-4, low), slab(high, 4)])
-            const bar = yield* of([slab(low, high)])
+            const { clear, fraction: gap } = yield* of([slab(-4, low), slab(high, 4)])
+            const { fraction: bar } = yield* of([slab(low, high)])
+            expect(clear).toBeGreaterThan(0.05)
             expect(Math.abs(gap - through), `gap ${gap} ${said}`).toBeLessThan(tolerance)
             expect(Math.abs(bar - (1 - through)), `bar ${bar} ${said}`).toBeLessThan(tolerance)
           }
@@ -973,7 +975,7 @@ it.effect.skipIf(!spaceReady)("a half covered highlight changes smoothly as its 
         color: "#FFFFFF",
         material: { roughness, metalness: 1 },
       }
-      const next = yield* share({
+      const { clear, fraction: next } = yield* share({
         at: [0, 0, 0],
         from: eye,
         light: { ...overhead, intensity: 0.05 },
@@ -981,6 +983,7 @@ it.effect.skipIf(!spaceReady)("a half covered highlight changes smoothly as its 
         blockers: [{ rotation: [90, 25, 0], position: [0.62, 2, 0.1], scale: [0.5, 3, 1] }],
         method: "rays",
       })
+      expect(clear).toBeGreaterThan(0.05)
       if (previous !== undefined) expect(Math.abs(next - previous), `roughness ${roughness}`).toBeLessThan(0.015)
       previous = next
     }
