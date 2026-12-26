@@ -2,6 +2,6 @@
 "corte-video": patch
 ---
 
-A rectangular panel now casts shadows. A moving object can cut the highlight on metal while the visible part of the same panel lights the floor. The panel’s size and orientation shape the penumbra. Its intensity assumes a clear path to the target. In `corte frame --json`, `shadowed` reports whether Space checks for blockers at the first shutter sample.
+Rectangular lights now cast shadows by default. Move a card across a panel to cut the highlight on metal while the rest of the panel still lights the floor. Rigid objects can keep their contact shadows alongside cutouts and skinned meshes. These scenes can cost more to render, and very close cutout edges can still leak light.
 
-BREAKING CHANGE: To keep the previous lighting and cost, set `shadow: false` in the panel’s style or on its `Space.RectAreaLight`.
+BREAKING CHANGE: To keep the previous lighting and skip the shadow work, set `shadow: false` in `h.rectAreaLight.style` or on `Space.RectAreaLight`. In `Movie.inspect` and `corte frame --json`, read the panel’s `shadowed` as a boolean instead of the literal `false`. It reports the setting at the first shutter sample.
