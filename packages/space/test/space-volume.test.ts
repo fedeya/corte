@@ -1,8 +1,10 @@
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
+import { KHRMaterialsTransmission, KHRMaterialsVolume } from "@gltf-transform/extensions"
 import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services } from "../../../tests/support.ts"
+import { model } from "../../../tests/fixtures/gltf-surfaces.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 
@@ -24,10 +26,10 @@ const meshes = {
 const World = spaceSource("Volume", { meshes })
 
 const size = 64
-const drawn = (shot: Space.World) =>
+const drawn = (shot: Space.World, source: typeof World = World) =>
   Effect.gen(function* () {
     const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-    yield* (yield* World[PrepareId]).fill(canvas, shot)
+    yield* (yield* source[PrepareId]).fill(canvas, shot)
     const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
     return { at }
   })
@@ -143,6 +145,41 @@ it.effect.skipIf(!spaceReady)("is darker where a ball is thick than at its rim",
     // Its middle sees through two units of it, its rim through little.
     expect(linear(ball(32, 32)[0]!)).toBeLessThan(linear(ball(32, 6)[0]!))
     expect(ball(32, 32)[0]!).toBeGreaterThan(ball(32, 32)[1]!)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws an opaque glTF's volume only once a film lets light through it", () =>
+  Effect.gen(function* () {
+    const card = (filled: boolean) =>
+      model((document) => {
+        const material = document
+          .createMaterial("Card")
+          .setMetallicFactor(0)
+          .setExtension(
+            "KHR_materials_transmission",
+            document.createExtension(KHRMaterialsTransmission).createTransmission(),
+          )
+        if (!filled) return [material]
+        const volume = document.createExtension(KHRMaterialsVolume).createVolume()
+        volume.setThicknessFactor(0.5).setAttenuationColor([0.5, 0.25, 1]).setAttenuationDistance(2)
+        return [material.setExtension("KHR_materials_volume", volume)]
+      })
+    const filled = yield* card(true)
+    const source = spaceSource("Imported volume", {
+      meshes: { ...meshes, slab: filled, pair: Space.combine([{ mesh: filled }]), sheet: yield* card(false) },
+    })
+    const light = { direction: [0, 0, 1], ambient: 0.2 } as const
+    const opaque = (mesh: string) => drawn({ ...through(mesh, {}), light }, source)
+    const plain = (yield* opaque("sheet")).at(32, 32)
+    expect((yield* opaque("slab")).at(32, 32)).toEqual(plain)
+    expect((yield* opaque("pair")).at(32, 32)).toEqual(plain)
+    // The wall is two units behind, the file's distance: white turns the file's color.
+    for (const mesh of ["slab", "pair"]) {
+      const seen = (yield* drawn(through(mesh, { transmission: 1 }), source)).at(32, 32)
+      for (const [channel, want] of [0.5, 0.25, 1].entries()) {
+        expect(Math.abs(linear(seen[channel]!) - want)).toBeLessThan(0.01)
+      }
+    }
   }).pipe(Effect.provide(services)),
 )
 

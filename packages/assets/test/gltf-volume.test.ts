@@ -6,7 +6,8 @@ import { lights, model } from "../../../tests/fixtures/gltf-surfaces.ts"
 import { finishOf, materialOver } from "../../space/src/engine/surfaces.ts"
 
 // A glTF's volume fills a surface only where glTF has one: past a `thicknessFactor` over 0, which
-// its texture scales and can't replace, and only where its transmission lets light in.
+// its texture scales and can't replace. Where its transmission lets no light in, the surface stays
+// opaque and keeps its volume, for a film that makes it glass.
 
 /** A factor's texture: laid by the first texture coordinates, which Space draws, or by the second. */
 type Picture = "laid" | "unlaid"
@@ -69,22 +70,18 @@ it.effect.each<readonly [string, Glass, Space.Material["volume"]]>([
     { transmission: { factor: 0.4 }, thickness: { factor: 0.5, picture: "unlaid" } },
     fill,
   ],
-  [
-    "a transmission texture not laid",
-    { transmission: { factor: 0.4, picture: "unlaid" }, thickness: thick },
-    undefined,
-  ],
-  ["one not laid, of factor 0", { transmission: { factor: 0, picture: "unlaid" }, thickness: thick }, undefined],
-  ["one not laid, of no factor", { transmission: { picture: "unlaid" }, thickness: thick }, undefined],
+  ["a transmission texture not laid", { transmission: { factor: 0.4, picture: "unlaid" }, thickness: thick }, fill],
+  ["one not laid, of factor 0", { transmission: { factor: 0, picture: "unlaid" }, thickness: thick }, fill],
+  ["one not laid, of no factor", { transmission: { picture: "unlaid" }, thickness: thick }, fill],
   [
     "neither laid",
     { transmission: { factor: 0.4, picture: "unlaid" }, thickness: { factor: 0.5, picture: "unlaid" } },
-    undefined,
+    fill,
   ],
-  ["a transmission of 0", { transmission: { factor: 0 }, thickness: thick }, undefined],
-  ["a mapped transmission of 0", { transmission: { factor: 0, picture: "laid" }, thickness: thick }, undefined],
-  ["a transmission left at its default", { transmission: {}, thickness: thick }, undefined],
-  ["no transmission", { transmission: "none", thickness: thick }, undefined],
+  ["a transmission of 0", { transmission: { factor: 0 }, thickness: thick }, fill],
+  ["a mapped transmission of 0", { transmission: { factor: 0, picture: "laid" }, thickness: thick }, fill],
+  ["a transmission left at its default", { transmission: {}, thickness: thick }, fill],
+  ["no transmission", { transmission: "none", thickness: thick }, fill],
   ["a thickness of 0", { transmission: { factor: 0.4 }, thickness: { factor: 0 } }, undefined],
   ["a mapped thickness of 0", { transmission: { factor: 0.4 }, thickness: { factor: 0, picture: "laid" } }, undefined],
   ["a mapped thickness of no factor", { transmission: { factor: 0.4 }, thickness: { picture: "laid" } }, undefined],
@@ -101,22 +98,37 @@ it.effect.each<readonly [string, Glass, Space.Material["volume"]]>([
     const mapped = passes > 0 && transmission !== "none" && transmission.picture === "laid"
     expect(mesh.surfaces?.[0]?.transmissionMap !== undefined && passing(mesh) > 0).toBe(mapped)
     expect(mesh.surfaces?.[0]?.material?.volume).toEqual(volume)
+    // A film that lets light through sees it dimmed and colored as the file says.
+    expect(passing(mesh, { transmission: 1 })).toBe(1)
+    expect(materialOver({ transmission: 1 }, mesh.surfaces?.[0]?.material)?.volume).toEqual(volume)
   }),
 )
 
-it.effect("says a transmission texture it can't lay, and lets a film fill that surface itself", () =>
+it.effect("says a transmission texture it can't lay, and keeps its surface opaque until a film says", () =>
   Effect.gen(function* () {
     const mesh = yield* read({ transmission: { factor: 0.4, picture: "unlaid" }, thickness: thick })
     const [surface] = mesh.surfaces ?? []
-    expect(surface?.material?.transmission).toBeUndefined()
+    expect(surface?.material).toMatchObject({ transmission: 0, volume: fill })
     expect(surface?.transmissionMap).toBeUndefined()
     expect(surface?.unread).toEqual([
       "Its transmission texture isn't drawn: it's laid by texture coordinates 1, and Space lays pictures by the first",
     ])
-    // A film's own volume lets light through unless it says how much, as on any other mesh.
-    const volume = { color: "#3C78B4", distance: 0.5 }
-    expect(passing(mesh, { volume })).toBe(1)
+    // A film's volume goes over the file's field by field, and light passes as the film says.
+    const volume = { color: "#3C78B4" }
+    expect(materialOver({ volume }, surface?.material)?.volume).toEqual({ ...fill, ...volume })
+    expect(passing(mesh, { volume })).toBe(0)
     expect(passing(mesh, { volume, transmission: 0.4 })).toBe(0.4)
-    expect(passing(mesh, { volume, transmission: 0 })).toBe(0)
+  }),
+)
+
+it.effect("leaves common glass, and a mapped transmission with no volume, without one", () =>
+  Effect.gen(function* () {
+    const glass = yield* read({ transmission: { factor: 1 }, thickness: thick, color: [1, 1, 1] })
+    expect(glass.surfaces?.[0]?.material).toMatchObject({ transmission: 1, thickness: 0.5 })
+    expect(glass.surfaces?.[0]?.material).not.toHaveProperty("volume")
+    // With nothing to fill it, an unread transmission stays unsaid, and a film's volume lets light in.
+    const unread = yield* read({ transmission: { factor: 1, picture: "unlaid" }, thickness: { factor: 0 } })
+    expect(unread.surfaces?.[0]?.material).not.toHaveProperty("transmission")
+    expect(passing(unread, { volume: { color: "#3C78B4" } })).toBe(1)
   }),
 )
