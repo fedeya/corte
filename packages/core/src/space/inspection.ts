@@ -316,6 +316,12 @@ export interface SpatialContents {
             readonly coefficients: readonly [number, number, number]
           }
         | false
+      readonly density?: {
+        readonly source: string
+        readonly cells: Space.Vec3
+        readonly low: Space.Vec3
+        readonly high: Space.Vec3
+      }
     }
     /**
      * Whether its material lets light through to its volume: none without transmission. Where that's

@@ -8,6 +8,7 @@ import type { Clip, Skin } from "@corte/assets/internal/meshes"
 import { Camera } from "./space/camera.ts"
 import { Forward, Share } from "./space/pose.ts"
 import { maxPoints } from "./space/resources.ts"
+import { SampledGrid } from "./space/columns.ts"
 import { ComputedColumn } from "./space/shader.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
@@ -693,6 +694,11 @@ export const Material = Schema.Struct({
    * without painting either. Distances are the world's, as glTF's `attenuationDistance` is: a thing
    * scaled up holds more of it. With neither, it's clear, and only bends the view.
    *
+   * Give `volume.density` a `Space.SampledGrid` from `Space.field.toGrid` or `Space.density`.
+   * Each corner holds a finite non-negative multiplier for absorption and scattering.
+   * The grid moves with the object. Density varies trilinearly between the corners and
+   * is zero outside the grid. Without a grid the density is 1 everywhere.
+   *
    * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
    * it itself. The view bends once at entry. Instead of reading `thickness`, corte measures
    * the ray through the placed triangles. It stops at the first opaque surface it hits,
@@ -775,6 +781,8 @@ export const Material = Schema.Struct({
           Schema.Literal(false),
         ]),
       ),
+      /** Scalar multiplier for absorption and scattering in local coordinates. */
+      density: Schema.optionalKey(Schema.instanceOf(SampledGrid)),
     }),
   ),
   /**

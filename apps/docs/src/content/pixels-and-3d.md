@@ -2210,6 +2210,41 @@ Matte and unlit surfaces disable transmission. A fully metallic surface reflects
 
 For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. A positive thickness factor enables volume attenuation, which is the volume's `absorption`. The renderer keeps the linear color from the file. A zero green channel in the thickness map selects a thin wall. Positive samples use the measured path through the mesh. An opaque part keeps its volume unseen, with a `transmission` of 0: give it a `transmission` to see through it, a `volume` alone doesn't. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 
+### Ink and smoke with varying density
+
+Give `volume.density` a `Space.SampledGrid` made by `Space.field.toGrid` or `Space.density`.
+Use a closed mesh to contain the field. For smoke in air, set `ior` to 1 so the boundary
+doesn't bend the view.
+
+```ts
+import { Space } from "corte-video"
+
+const points = Space.list([-0.1, -0.2, 0, 0, 0.1, 0, 0.1, 0.3, 0], { size: 3 })
+const density = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
+export const smoke = Space.tags.box.geometry({ width: 2, height: 2, depth: 2 }).material({
+  ior: 1, roughness: 0,
+  volume: {
+    absorption: { color: "#444444", distance: 1 },
+    scattering: { distance: 1, tint: "#B8D6FF" },
+    density,
+  },
+})
+```
+
+The grid's `low` and `high` are in the object's own coordinates. Its samples must be finite
+and non-negative. Density varies trilinearly between corners and is zero outside the box.
+Omit the grid for density 1 throughout. A density of 2 doubles both absorption and scattering
+per world unit. Scaling the object also scales the distance through it. Neither changes `ior`.
+
+The GPU integrates each cell the refracted ray crosses inside the mesh, skipping air gaps.
+It places the 24 scattering samples by accumulated density, then uses their world positions
+for light distances and shadows. Incoming light uses the same tangent-plane approximation
+as a uniform volume, with the accumulated optical depth along the view ray.
+Each draw with a grid adds four bytes per sample to the GPU's triangle hierarchy, padded
+to a multiple of 16 bytes. The renderer checks computed values on the GPU.
+In `corte frame --json`, look under `optics[].volume.density` for the producing column,
+sample counts and local bounds, and under `computes` for the runs behind it.
+
 ### Programmable materials
 
 Use `Space.shader` when a finish needs the mesh, light or camera. Each block holds WGSL statements, written with the `Space.wgsl` tag, so what a block reads is part of its type. The same program can paint many meshes and take different values in each shutter sample. For a filter on the finished image, use `Pixels.filter`.

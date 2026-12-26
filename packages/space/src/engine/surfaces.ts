@@ -1,6 +1,6 @@
 import * as Result from "effect/Result"
 import type { Material, Mesh, Surface } from "@corte/core/Space"
-import type { Thing, Reflections } from "../world.ts"
+import type { Thing, Reflections, VolumeGrid } from "../world.ts"
 import * as M from "./math.ts"
 import { mirrorCall } from "./mirror.ts"
 
@@ -10,6 +10,22 @@ import { mirrorCall } from "./mirror.ts"
 /** Keep optical distance in the original surface's units when baking a placement into its mesh. */
 export const bakedThickness = (matrix: M.Affine, material: Material | undefined, prior: M.Affine | undefined) =>
   (material?.thickness ?? 0) > 0 ? { thicknessTransform: prior ? M.compose(matrix, prior) : matrix } : {}
+
+// A combined mesh keeps the coordinates of a density supplied by each part.
+// A new density painted on the whole mesh uses the combined coordinates.
+interface DensityPlacement {
+  readonly densityTransform?: M.Affine
+}
+export const bakedDensity = (
+  matrix: M.Affine,
+  surface: Omit<Surface, "material"> & DensityPlacement,
+  material: Material | undefined,
+  replaced = false,
+): DensityPlacement => {
+  if (material?.volume?.density === undefined) return {}
+  const prior = replaced ? undefined : surface.densityTransform
+  return { densityTransform: prior ? M.compose(matrix, prior) : matrix }
+}
 
 interface Grid {
   readonly width: number
@@ -28,7 +44,27 @@ export const packedGrid = (a: Grid, b: Grid) => {
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
 }
 
-type Volume = NonNullable<Material["volume"]>
+type Finish = Material & { readonly volume?: { readonly grid?: VolumeGrid } }
+type Volume = NonNullable<Finish["volume"]>
+
+// A captured material refers to the column made by the compiler. Keep it
+// separate from a grid still being placed by Space.combine.
+type Applied = NonNullable<Thing["material"]>
+const withoutGrid = (paint: Applied): paint is Applied & Material => paint.volume?.density === undefined
+
+const captured = (paint: Thing["material"]): Finish | undefined => {
+  if (!paint || withoutGrid(paint)) return paint
+  const { density, ...channels } = paint.volume ?? {}
+  return {
+    ...paint,
+    volume:
+      density && "cellSize" in density ? { ...channels, density } : { ...channels, ...(density && { grid: density }) },
+  }
+}
+
+export const appliedOver = (outer: Thing["material"], inner: Thing["material"]) =>
+  materialOver(captured(outer), captured(inner))
+
 /**
  * What a scattering says without a word: white, and every way alike. One said over a `false` says
  * all of it, so that neither what was turned off nor what's further under shows through it again.
@@ -44,7 +80,7 @@ const volumeOver = (outer: Volume, inner: Volume): Volume => {
  * anisotropy's, iridescence's, sheen's, volume's and its scattering's too. An absorption goes over
  * whole: its color is what's left at its own distance. `false` turns either off.
  */
-export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
+export const materialOver = (outer: Finish | undefined, inner: Finish | undefined): Finish | undefined => {
   if (outer === undefined) return inner
   if (inner === undefined) return outer
   const { coat, anisotropy, iridescence, sheen, volume } = outer
@@ -108,7 +144,7 @@ export const finishOf = (
 }
 
 /** A run of a mesh's triangles, from the `from`th to before the `to`th, and what it's made of. */
-export interface Run extends Omit<Surface, "triangles"> {
+export interface Run extends Omit<Surface, "triangles">, DensityPlacement {
   readonly from: number
   readonly to: number
   /** Index in scene.parts, shared by inspection and staging even when a material spans nodes. */

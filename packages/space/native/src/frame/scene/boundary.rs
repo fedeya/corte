@@ -32,6 +32,11 @@ impl Tree {
     }
 }
 
+pub(in crate::frame) enum Payload<'a> {
+    Solid(&'a Contacts),
+    Volume(Option<(&'a crate::attributes::Columns, u32)>),
+}
+
 pub(in crate::frame) struct Builder(wgpu::ComputePipeline);
 
 impl Builder {
@@ -62,10 +67,14 @@ impl Builder {
         instances: &Instances,
         batch: &Batch,
         volume: &Volume,
-        contacts: Option<&Contacts>,
+        payload: Payload<'_>,
     ) -> Result<wgpu::Buffer> {
         let mesh = scene.mesh(batch.mesh)?;
         let device = &scene.gpu.device;
+        let (contacts, density) = match payload {
+            Payload::Solid(pipelines) => (Some(pipelines), None),
+            Payload::Volume(grid) => (None, grid),
+        };
         let record = contacts.is_some();
         let product = |n: u32| {
             n.checked_mul(batch.count).ok_or_else(|| {
@@ -88,9 +97,18 @@ impl Builder {
         } else {
             0
         };
-        let bytes = tree.bytes + 16 * u64::from(words) * u64::from(count);
+        // List-reading materials already use all fragment storage slots. For
+        // a volume (no contact records), append the grid after the triangles.
+        let samples = match density {
+            Some((columns, column)) => columns.floats(column)? * 4,
+            None => 0,
+        };
+        let bytes = tree.bytes + samples.next_multiple_of(16) + 16 * u64::from(words) * u64::from(count);
         let limit = device.limits().max_storage_buffer_binding_size;
         if bytes > u64::from(limit) {
+            if density.is_some() {
+                return Err(failure(format!("The mesh and volume.density need {bytes} bytes (GPU limit {limit}). Increase cellSize or reduce the mesh resolution.")));
+            }
             return Err(failure(format!(
                 "Tracing {triangles} triangles and {count} vertices needs {bytes} bytes, beyond the GPU storage binding limit of {limit}. Reduce the mesh resolution or instance count."
             )));
@@ -98,9 +116,12 @@ impl Builder {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("triangle hierarchy"),
             size: bytes,
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | if density.is_some() { wgpu::BufferUsages::COPY_DST } else { wgpu::BufferUsages::empty() },
             mapped_at_creation: false,
         });
+        if let Some((columns, column)) = density {
+            encoder.copy_buffer_to_buffer(&columns.buffer(column)?, 0, &buffer, tree.bytes, samples);
+        }
         let side = device.limits().max_texture_dimension_2d;
         let width = count.min(side);
         let height = count.div_ceil(width);

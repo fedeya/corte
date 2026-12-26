@@ -22,7 +22,7 @@ import {
 import { build } from "@corte/geometry/internal/build"
 import * as V from "@corte/runtime/Vector"
 import * as M from "../engine/math.ts"
-import { bakedThickness } from "../engine/surfaces.ts"
+import { bakedDensity, bakedThickness } from "../engine/surfaces.ts"
 import { model } from "../engine/resources.ts"
 import { texturesTag } from "../drawings.ts"
 import { isCall } from "../shader.ts"
@@ -113,6 +113,7 @@ const place = (mesh: Mesh, matrix: M.Affine): Mesh => {
   const placed = surfaces?.map(({ thicknessTransform, ...surface }) => ({
     ...surface,
     ...bakedThickness(matrix, surface.material, thicknessTransform),
+    ...bakedDensity(matrix, surface, surface.material),
   }))
   return { ...kept, positions, normals, triangles, ...(placed === undefined ? {} : { surfaces: placed }) }
 }

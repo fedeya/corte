@@ -3,7 +3,7 @@
 
 use napi::bindgen_prelude::Result;
 
-use super::scene::{Contacts, contact};
+use super::scene::{Contacts, Payload, contact};
 use super::scene::{Batch, Builder, Instances, Lit, Mode, Scene, Things, View, Volume};
 use crate::targets::Targets;
 
@@ -38,7 +38,7 @@ impl Clear {
         if batches.iter().any(|b| b.volume && view.sees(b)) {
             let builder = self.bounds.get_or_init(|| Builder::new(&scene.gpu.device));
             for batch in scene.solids.batches.iter().filter(|b| view.sees(b) && b.count > 0) {
-                let tree = builder.prepare(scene, view, encoder, &scene.solids, batch, &self.volume, Some(&self.contacts))?;
+                let tree = builder.prepare(scene, view, encoder, &scene.solids, batch, &self.volume, Payload::Solid(&self.contacts))?;
                 solids.push((batch, tree));
             }
         }
@@ -58,10 +58,13 @@ impl Clear {
                 encoder.copy_texture_to_texture(image.texture().as_image_copy(), behind.texture().as_image_copy(), image.texture().size());
             }
             let background = (behind, fog.unwrap_or(&targets.normal));
-            let (filled, depth) = if pane && batches[first].volume {
+            let volume = pane && batches[first].volume;
+            let density = if volume { scene.density(&batches[first])? } else { None };
+            let (filled, depth) = if volume {
                 let batch = &batches[first];
                 let builder = self.bounds.get_or_init(|| Builder::new(&scene.gpu.device));
-                let tree = builder.prepare(scene, view, encoder, instances, batch, &self.volume, None)?;
+                let payload = Payload::Volume(density.map(|column| (&targets.attributes, column)));
+                let tree = builder.prepare(scene, view, encoder, instances, batch, &self.volume, payload)?;
                 let depths = targets.first.as_ref().expect("volume depths");
                 let paths = if solids.is_empty() { None } else {
                     Some(targets.paths.as_ref().ok_or_else(|| crate::failure("missing contact targets for a visible volume"))?)
@@ -103,7 +106,9 @@ impl Clear {
                 pass.set_bind_group(0, &*group, &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
                     let pipelines = if batch.volume {
-                        &shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume).transmission[usize::from(fog.is_some() && !solids.is_empty())]
+                        let volume = shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume);
+                        let gaps = fog.is_some() && !solids.is_empty();
+                        &volume.transmission[usize::from(density.is_some())][usize::from(gaps)]
                     } else {
                         shader.and_then(|s| s.transmission.as_ref()).unwrap_or(&self.transmission)
                     };

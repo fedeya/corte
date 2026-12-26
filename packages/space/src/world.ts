@@ -151,8 +151,22 @@ export const Light = Schema.Struct({
 export type Light = typeof Light.Type
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
+// The captured grid carries its column key or producing run, never the samples.
+const VolumeGrid = Schema.Struct({
+  cells: IsosurfaceShape.fields.cells,
+  low: IsosurfaceShape.fields.low,
+  high: IsosurfaceShape.fields.high,
+  values: IsosurfaceShape.fields.data,
+})
+export type VolumeGrid = typeof VolumeGrid.Type
 const Applied = Schema.Struct({
   ...Material.fields,
+  volume: Schema.optionalKey(
+    Schema.Struct({
+      ...Material.fields.volume.schema.fields,
+      density: Schema.optionalKey(Schema.Union([Material.fields.volume.schema.fields.density.schema, VolumeGrid])),
+    }),
+  ),
   layer: Schema.optionalKey(Schema.NonEmptyString),
   shader: Schema.optionalKey(Schema.NullOr(BoundShader)),
 })

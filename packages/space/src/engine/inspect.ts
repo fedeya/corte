@@ -1,7 +1,7 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
+import { bindingOf, runsOf, appliedOver, materialOver, finishOf, plainScattering } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
@@ -14,7 +14,7 @@ import * as Computes from "./computes.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
-import type { Copies, Group, RectAreaLight, Thing, World } from "../world.ts"
+import type { Copies, Group, RectAreaLight, Thing, VolumeGrid, World } from "../world.ts"
 import * as Area from "./area.ts"
 import {
   type AnimationSummary,
@@ -107,10 +107,21 @@ const hex = (linear: Space.Vec3) =>
     .toUpperCase()
 
 /** A volume with its defaults, and what the renderer makes of each of its parts that isn't off. */
-const volumeOf = (volume: NonNullable<Space.Material["volume"]>): NonNullable<Optics["volume"]> => {
+const volumeOf = (
+  volume: NonNullable<Space.Material["volume"]>,
+  grid: VolumeGrid | undefined,
+): NonNullable<Optics["volume"]> => {
   const { absorption, scattering } = volume
   const coefficients = Layers.coefficientsOf(volume)
   return {
+    ...(grid && {
+      density: {
+        source: typeof grid.values === "string" ? "array" : Computes.labelOf(grid.values),
+        cells: grid.cells,
+        low: grid.low,
+        high: grid.high,
+      },
+    }),
     ...(absorption === undefined
       ? {}
       : { absorption: absorption && { ...absorption, coefficients: coefficients.absorption } }),
@@ -128,6 +139,7 @@ const inspectSurfaces = (
   nodes: ReadonlyArray<Posed> | undefined,
   at: string,
   copies: number,
+  computed: ReturnType<typeof Computes.summaries>,
   optics: Array<Optics>,
   layers: Array<Layered>,
   unread: Array<Unread>,
@@ -155,7 +167,7 @@ const inspectSurfaces = (
     if (part !== undefined && nodes?.[part.node]?.visible === false) continue
     const key = named ? run?.name : undefined
     const { call, override } = bindingOf(thing, run?.name, inherited, at)
-    const outer = materialOver(override, thing.material)
+    const outer = appliedOver(override, thing.material)
     const m = materialOver(outer, run?.material)
     const finish = finishOf(
       outer,
@@ -244,6 +256,8 @@ const inspectSurfaces = (
             ...(call ? (["shader"] as const) : []),
           ]
         : []
+    const grid = m.volume?.grid
+    if (grid && typeof grid.values !== "string") computed.add(grid.values)
     optics.push({
       at,
       copies,
@@ -256,7 +270,7 @@ const inspectSurfaces = (
       thickness,
       dispersion: resolved.dispersion,
       effectiveDispersion: amount > 0 && (thickness > 0 || m.volume !== undefined) ? resolved.dispersion : 0,
-      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume), effectiveVolume: amount > 0 }),
+      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume, grid), effectiveVolume: amount > 0 }),
       roughness,
       metalness,
       matte: m.matte ?? false,
@@ -521,6 +535,7 @@ export const inspectWorld =
               nodes,
               at,
               visible,
+              computed,
               optics,
               layers,
               unread,

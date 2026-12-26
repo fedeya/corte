@@ -80,7 +80,9 @@ fn sent(volume: Volume, n: vec3f, l: vec3f, incident: vec3f, under: f32, back: v
 // Scattered light for one occupied span. Approximate paths from the
 // lights by the tangent plane at the first entry. Sample shadows and lamp
 // distances at the actual positions along the ray, skipping gaps.
-fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f32) -> vec3f {
+fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f32, density: DensityRay) -> vec3f {
+  var cursor = density;
+  var previous = 0.0;
   let row = u32(-in.extra.z - 2.0);
   let ior = max(palette[row][3].y, 1.0);
   let ratio = (ior - 1.0) / (ior + 1.0);
@@ -103,7 +105,15 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
     let t = f32(k + 1) / f32(MEDIUM_STEPS);
     let far = select((exp(t * range) - 1.0) / fastest, reach * t, range < 1e-3);
     let at = 0.5 * (near + far);
-    let point = in.world + ray * (entry + at);
+    // Sample in optical length, then invert the integral for shadows and
+    // lamp positions. The tangent-plane lighting approximation uses optical
+    // depth under the surface, just as in the constant-density solution.
+    var position = at;
+    if (SAMPLED_DENSITY) {
+      position = advance_density(&cursor, at - previous, true);
+      previous = at;
+    }
+    let point = in.world + ray * (entry + position);
     let under = at * cos_ray;
     // Scattering replaces as much all-round light as it redirects, at any forwardness.
     // Only absorption dims the fill on its estimated path in from the sky.
@@ -171,9 +181,14 @@ fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, channel: u32, sa
   var entry = 0.0;
   loop {
     let exit = crossing(in.world, ray, entry, true);
-    let span = min(exit, stop) - entry;
+    var span = min(exit, stop) - entry;
+    var density: DensityRay;
+    if (SAMPLED_DENSITY && span > 0.0) {
+      density = density_ray(in, ray, entry, span);
+      span = advance_density(&density, 0.0, false);
+    }
     if (channel == 0u && any(volume.scattering > vec3f(0.0)) && span > 0.0) {
-      out.light += out.through * scattered(in, volume, normal, ray, entry, span);
+      out.light += out.through * scattered(in, volume, normal, ray, entry, span, density);
     }
     out.through *= left_after(volume.extinction, span);
     if (exit == NO_HIT || stop <= exit) { break; }

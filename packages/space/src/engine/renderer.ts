@@ -1,7 +1,7 @@
 import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
-import { bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
+import { bindingOf, pieceOf, appliedOver, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -173,6 +173,7 @@ interface Piece {
   readonly baseColor: V.Vec
   readonly texture: number
   readonly thicknessTransform?: M.Affine
+  readonly densityTransform?: M.Affine
   readonly pictured: number
   /** Which of its layer maps it has (`LayerMaps`), and what its own colors and ranges say. */
   readonly layerMaps: number
@@ -872,7 +873,7 @@ const prepare = (
           )
         }
       }
-      const outer = materialOver(override, thing.material)
+      const outer = appliedOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
       const surroundings = source !== "sky"
@@ -916,6 +917,8 @@ const prepare = (
         { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
         !!call,
       )
+      const grid = material?.volume?.grid
+      let column: number | undefined
       const participation = Shadows.participation(thing, { unlit: !!material?.unlit, blends: !!blends, transmission })
       const mode = 4 * frame.graph.layer(layer) + (participation.receive ? 0 : 2) + (material?.unlit === true ? 1 : 0)
       const reads =
@@ -1008,7 +1011,27 @@ const prepare = (
               volume: material?.volume !== undefined,
             }),
           )
-          if (material?.volume !== undefined) frame.palette.push(...Layers.volumeRow(material.volume))
+          if (material?.volume !== undefined) {
+            frame.palette.push(...Layers.volumeRow(material.volume))
+            if (grid) {
+              const problem = (message: string) => invalid(here, "materials", "volume.density", message)
+              if (column === undefined) {
+                const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
+                column = Computes.scalarColumn(frame, grid.cells, grid.values, sources, "volume.density")
+                frame.densities.add(column)
+              }
+              const local = outer?.volume?.grid === undefined ? piece.densityTransform : undefined
+              const inverse = M.inverse(local ? M.compose(matrix, local) : matrix)
+              if (!inverse.every((n) => Number.isFinite(Math.fround(n)))) {
+                throw problem("volume.density needs an invertible placement. Give every axis a nonzero scale")
+              }
+              // The last half of the volume row and one extra matrix (density.wgsl).
+              const at = frame.palette.length - 8
+              frame.palette[at - 1] = column + 1
+              frame.palette.splice(at, 8, ...grid.low, 0, ...grid.high, 0)
+              frame.palette.push(...inverse, ...grid.cells, 0)
+            }
+          }
         } else if (hasLayers) {
           // Nothing passes through it, so every copy reads one block.
           if (sharedOptics < 0) {
@@ -1716,6 +1739,7 @@ const frameOf = (
   const settings: WorldSettings = {
     shaders,
     computes: frame.computes,
+    densities: Array.from(frame.densities),
     simulations: frame.simulations,
     packs: frame.packs,
     isosurfaces: Array.from(frame.isosurfaces.values(), ({ job }) => job),
@@ -2086,6 +2110,7 @@ export const stage = Effect.fnUntraced(function* (
         pictured,
         layerMaps: layers < 0 ? 0 : Layers.mapsOf(run),
         own: run,
+        ...(run.densityTransform === undefined ? {} : { densityTransform: run.densityTransform }),
         ...(run.thicknessTransform === undefined ? {} : { thicknessTransform: run.thicknessTransform }),
         normalMap,
         blend: alpha === "blend",

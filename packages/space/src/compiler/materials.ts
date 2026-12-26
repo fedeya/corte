@@ -20,11 +20,34 @@ import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@cor
 import { interpolate, type VertexMap } from "../internal/solids.ts"
 import { isCall, mapRole } from "../shader.ts"
 import type { Checked } from "../engine/copies.ts"
-import type { Copies } from "../world.ts"
+import { isResource, SampledGrid } from "@corte/core/internal/space-engine"
+import type { Copies, VolumeGrid } from "../world.ts"
 import type { WorldResources } from "./resources.ts"
 
+const sampled = Schema.is(Schema.instanceOf(SampledGrid))
+const volumeGrid = Effect.fnUntraced(function* (refs: WorldResources, field: unknown, here: string) {
+  const fail = (issue: string) => treeError("volume.density: " + issue, here)
+  if (!sampled(field)) return yield* fail("give a scalar Space.SampledGrid from Space.field.toGrid or Space.density")
+  if (field.issue !== undefined) return yield* fail(field.issue)
+  const { cells, low, high, values } = field
+  if (!isComputed(values) && values.some((n) => !Number.isFinite(n) || n < 0)) {
+    return yield* fail("give finite samples of zero or more")
+  }
+  return {
+    cells,
+    low,
+    high,
+    values: isComputed(values) ? yield* captureComputed(refs, values, here) : refs.column(values),
+  } satisfies VolumeGrid
+})
+
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string, vertices?: VertexMap) {
-  const paint = Record.filter(fieldsOf(value), Predicate.isNotUndefined)
+  const paint: Record<string, unknown> = Record.filter(fieldsOf(value), Predicate.isNotUndefined)
+  const volume = paint["volume"]
+  if (Predicate.hasProperty(volume, "density") && volume.density !== undefined) {
+    const { density, ...rest } = volume
+    paint["volume"] = { ...rest, density: yield* volumeGrid(refs, density, here) }
+  }
   if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
   const material = {
     ...paint,
@@ -274,6 +297,25 @@ const captureGeometry = (refs: WorldResources, geometry: unknown, here: string) 
           columns[lane] = isComputed(column) ? yield* captureComputed(refs, column, here) : refs.column(column)
         }
         return { ...geometry, data: columns }
+      })
+    }
+  }
+  if (isResource(geometry) && geometry.data.kind === "mesh" && "positions" in geometry.data.value) {
+    const mesh = geometry.data.value
+    const parts = mesh.surfaces
+    if (parts?.some((part) => part.material?.volume?.density !== undefined)) {
+      return Effect.gen(function* () {
+        const surfaces = yield* Effect.forEach(
+          parts,
+          Effect.fnUntraced(function* (part) {
+            const volume = part.material?.volume
+            if (volume?.density === undefined) return part
+            const { density, ...rest } = volume
+            const grid = yield* volumeGrid(refs, density, here)
+            return { ...part, material: { ...part.material, volume: { ...rest, grid } } }
+          }),
+        )
+        return yield* refs.ref(new Resource({ kind: "mesh", value: { ...mesh, surfaces } }), "mesh", here)
       })
     }
   }

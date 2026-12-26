@@ -30,6 +30,8 @@ interface World {
   simulations: Array<SimulationCall>
   /** Clouds whose points are packed on the GPU from columns, after the computes. */
   packs: Array<PointPack>
+  /** Scalar columns used as volume densities. Validate at the producer, including unseen corners. */
+  densities: Array<number>
   /** Indexed meshes extracted once per exposure, shared by every view and pass. */
   isosurfaces: Array<Isosurface>
   /**
