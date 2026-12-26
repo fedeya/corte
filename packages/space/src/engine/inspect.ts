@@ -878,7 +878,7 @@ export const inspectWorld =
         : { shadowed: false }
     // A rectangle light's sides and face, as the renderer lays them out.
     const rectangle = (lamp: RectAreaLight): RectangleLight => {
-      const { right, top } = Area.panelOf(lamp)
+      const { right, top, shadow } = Area.panelOf(lamp)
       return {
         kind: "rectArea",
         position: lamp.position,
@@ -889,7 +889,7 @@ export const inspectWorld =
         color: lamp.color,
         intensity: lamp.intensity ?? 1,
         scatter: lamp.scatter ?? 1,
-        shadowed: false,
+        shadowed: shadow,
       }
     }
     const lights: NonNullable<SpatialContents["lights"]> = [

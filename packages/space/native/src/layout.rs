@@ -404,11 +404,11 @@ laid_out! {
         center: Vec3,
         scatter: f32,
         right: Vec3,
-        _right: f32,
+        shadow: f32,
         top: Vec3,
-        _top: f32,
+        first_view: f32,
         color: Vec3,
-        _color: f32,
+        layer: f32,
     }
 }
 

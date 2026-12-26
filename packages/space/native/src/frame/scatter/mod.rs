@@ -28,7 +28,7 @@ impl Scatter {
     pub(super) fn new(kit: &Kit) -> Self {
         let source = format!("{}\n{}\n{}", scene_source(), include_str!("../post/post.wgsl"), include_str!("scatter.wgsl"));
         let device = kit.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scatter"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scatter"), source: wgpu::ShaderSource::Wgsl(super::visibility::shader(device, source).into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scatter"),
             bind_group_layouts: &[Some(&kit.layouts.transmission)],

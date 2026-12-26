@@ -36,6 +36,7 @@ fn surface(gpu: &Gpu, cells: [u32; 3], values: Vec<f32>) -> (Vec<Vertex>, Vec<[u
     };
     let empty = || buffer(&gpu.device, "empty", 4, Usage::STORAGE);
     let template = Mesh {
+        geometry: None,
         vertices: empty(),
         indices: empty(),
         count: 0,

@@ -15,21 +15,93 @@ const TABLE: &[u8] = include_bytes!("ltc.bin");
 
 /// The table as floats, as the shaders read it, from the little-endian file.
 pub(crate) fn table() -> Vec<f32> {
-    TABLE.chunks_exact(4).map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])).collect()
-}
-
-/// The world's rectangle lights, as the shaders read them.
-pub(crate) fn lights(world: &World) -> Vec<AreaUniform> {
-    world
-        .area_lights
-        .iter()
-        .map(|lamp| AreaUniform { center: lamp.center, scatter: lamp.scatter, right: lamp.right, top: lamp.top, color: lamp.color, ..bytemuck::Zeroable::zeroed() })
+    TABLE
+        .chunks_exact(4)
+        .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
         .collect()
 }
 
+// For casters whose final geometry or coverage is evaluated by the shadow
+// pass, pack 32 cube maps per panel into the same atlas as local lights.
+pub(super) const SIDE: u32 = 256;
+const SAMPLES: u32 = 32;
+
+pub(super) fn layers(panels: u32, side: u32) -> u32 {
+    (panels * SAMPLES * 6).div_ceil((side / SIDE).max(1).pow(2))
+}
+
+fn cube(center: [f32; 3], near: f32) -> [crate::world::Matrix; 6] {
+    std::array::from_fn(|face| {
+        // Infinite far plane. The dominant axis, in lamp_face order, is w.
+        let z = face / 2;
+        let x = (z + 1) % 3;
+        let y = (z + 2) % 3;
+        let sign = if face % 2 == 0 { 1.0 } else { -1.0 };
+        let mut m = [0.0; 16];
+        m[4 * x] = 1.0;
+        m[4 * y + 1] = 1.0;
+        m[4 * z + 2] = sign;
+        m[4 * z + 3] = sign;
+        m[12] = -center[x];
+        m[13] = -center[y];
+        m[14] = -center[z] * sign - near;
+        m[15] = -center[z] * sign;
+        m
+    })
+}
+
+pub(super) fn lights(world: &World, mapped: bool, side: u32, first: usize) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
+    let layer: u32 = world.lights.iter().filter_map(|l| l.shadow.as_ref()).map(|s| s.layers(side)).sum();
+    let mut views = Vec::new();
+    let lights = world
+        .area_lights
+        .iter()
+        .map(|lamp| {
+            let mut light = AreaUniform {
+                center: lamp.center,
+                scatter: lamp.scatter,
+                right: lamp.right,
+                top: lamp.top,
+                color: lamp.color,
+                shadow: u8::from(lamp.shadow) as f32,
+                first_view: first as f32,
+                layer: layer as f32,
+            };
+            if mapped && lamp.shadow {
+                light.shadow = 2.0;
+                // Tiles are packed across panels, starting after the ordinary lamps.
+                light.layer = (layer * (side / SIDE).pow(2) + views.len() as u32) as f32;
+                light.first_view += views.len() as f32;
+                let near = lamp.right.iter().chain(&lamp.top).map(|x| x.abs()).fold(0.0, f32::max) * 0.001;
+                for i in 0..SAMPLES {
+                    let u = (i as f32 + 0.5) * 2.0 / SAMPLES as f32 - 1.0;
+                    let v = ((i * 13 % SAMPLES) as f32 + 0.5) * 2.0 / SAMPLES as f32 - 1.0;
+                    let point = std::array::from_fn(|k| lamp.center[k] + lamp.right[k] * u + lamp.top[k] * v);
+                    views.extend(cube(point, near));
+                }
+            }
+            light
+        })
+        .collect();
+    (lights, views)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_panels_share_tiles_but_never_share_a_view() {
+        assert_eq!(layers(0, 1), 0);
+        assert_eq!(layers(1, 2048), 3);
+        assert_eq!(layers(4, 4096), 3);
+        let center = [2.0, -3.0, 4.0];
+        for (face, m) in cube(center, 0.125).iter().enumerate() {
+            let mut p = center;
+            p[face / 2] += if face % 2 == 0 { 1.0 } else { -1.0 };
+            let clip: [f32; 4] = std::array::from_fn(|i| m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]);
+            assert_eq!(clip, [0.0, 0.0, 0.875, 1.0]);
+        }
+    }
 
     /// Cells a side of the table, as area.wgsl's `AREA_TABLE` reads it.
     const CELLS: usize = 64;
@@ -39,20 +111,32 @@ mod tests {
     #[test]
     fn the_table_holds_every_cell() {
         let table = table();
-        assert_eq!(table.len(), CELLS * CELLS * FLOATS, "ltc.bin holds {CELLS} × {CELLS} cells of {FLOATS} floats");
+        assert_eq!(
+            table.len(),
+            CELLS * CELLS * FLOATS,
+            "ltc.bin holds {CELLS} × {CELLS} cells of {FLOATS} floats"
+        );
         assert!(table.iter().all(|x| x.is_finite()), "every entry is a number");
-        assert!(SOURCE.contains(&format!("const AREA_TABLE: u32 = {CELLS}u;")), "area.wgsl reads as many cells a side");
+        assert!(
+            SOURCE.contains(&format!("const AREA_TABLE: u32 = {CELLS}u;")),
+            "area.wgsl reads as many cells a side"
+        );
     }
 
     #[test]
     fn a_rough_lobe_reflects_less_than_all_and_a_smooth_one_seen_square_on_nearly_its_fresnel() {
         let table = table();
-        let cell = |roughness: usize, angle: usize| -> [f32; FLOATS] { table[(angle * CELLS + roughness) * FLOATS..][..FLOATS].try_into().unwrap() };
+        let cell = |roughness: usize, angle: usize| -> [f32; FLOATS] {
+            table[(angle * CELLS + roughness) * FLOATS..][..FLOATS].try_into().unwrap()
+        };
         for roughness in 0..CELLS {
             for angle in 0..CELLS {
                 let [m00, _, _, m22, norm, fresnel, ..] = cell(roughness, angle);
                 assert!(norm > 0.0 && norm <= 1.0, "cell {roughness}, {angle} reflects {norm}");
-                assert!(fresnel >= 0.0 && fresnel <= norm, "cell {roughness}, {angle}'s glancing share {fresnel} is within its {norm}");
+                assert!(
+                    fresnel >= 0.0 && fresnel <= norm,
+                    "cell {roughness}, {angle}'s glancing share {fresnel} is within its {norm}"
+                );
                 assert!(m00 > 0.0 && m22 > 0.0, "cell {roughness}, {angle} keeps the lobe's side up");
             }
         }

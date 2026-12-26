@@ -5,7 +5,7 @@ import { Space, Video, VideoUI } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
-import { fromLinear } from "../../runtime/src/color.ts"
+import { fromLinear, toLinear } from "../../runtime/src/color.ts"
 import * as Inspect from "../../core/src/layout/inspect.ts"
 import * as Metrics from "../../core/src/text/metrics.ts"
 
@@ -72,7 +72,15 @@ const panelOf = (light: Space.RectAreaLight): Panel => ({
 })
 
 /** The radiance a point `p` facing `n` sends toward `v`, summed over `steps`² points of the panel. */
-const reference = (panel: Panel, p: Vec, n: Vec, v: Vec, finish: Finish, steps = 400) => {
+const reference = (
+  panel: Panel,
+  p: Vec,
+  n: Vec,
+  v: Vec,
+  finish: Finish,
+  steps = 400,
+  visible = (_point: Vec) => true,
+) => {
   const face = unit(cross(panel.right, panel.top))
   const area = 4 * Math.hypot(...cross(panel.right, panel.top))
   if (dot(sub(p, panel.center), face) <= 0) return 0
@@ -83,6 +91,7 @@ const reference = (panel: Panel, p: Vec, n: Vec, v: Vec, finish: Finish, steps =
         panel.center,
         add(times(panel.right, (2 * (i + 0.5)) / steps - 1), times(panel.top, (2 * (j + 0.5)) / steps - 1)),
       )
+      if (!visible(s)) continue
       const w = sub(s, p)
       const r2 = dot(w, w)
       const l = times(w, 1 / Math.sqrt(r2))
@@ -152,6 +161,7 @@ const panel = ({ radiance = 1, ...fields }: Partial<Space.RectAreaLight> & { rea
     width: 1,
     height: 1,
     color: "#FFFFFF",
+    shadow: false,
     ...fields,
   }
   return { ...light, intensity: radiance * covered(light) }
@@ -170,6 +180,7 @@ it.effect.skipIf(!spaceReady)(
         const light: Space.RectAreaLight = {
           kind: "rectArea",
           position: [0, 0, distance],
+          shadow: false,
           width: side,
           height: side,
           color: "#FFFFFF",
@@ -250,11 +261,12 @@ it.effect.skipIf(!spaceReady)(
             lights: [light],
             things: [card({ roughness, metalness: 1 })],
           })
+          const emitter = panelOf(light)
           const differences: Array<number> = []
           for (let y = 1; y < SIDE; y += 2) {
             for (let x = 1; x < SIDE; x += 2) {
               const expected = reference(
-                panelOf(light),
+                emitter,
                 at(x, y),
                 [0, 0, 1],
                 times(forward, -1),
@@ -429,6 +441,10 @@ it.effect("places, turns and sizes a rectangle light with its group, and tells w
                     .up([0, 1, 0])
                     .style({ width: 0.5, height: 0.25, color: "#FFFFFF", intensity: 3 }),
                 ),
+              h.rectAreaLight
+                .position([1, 2, 0])
+                .target({ local: [0, 0, 0] })
+                .style({ width: 1, height: 2, color: "#FFFFFF", shadow: false }),
               h.plane,
             ),
         ),
@@ -446,7 +462,8 @@ it.effect("places, turns and sizes a rectangle light with its group, and tells w
     expect(round(lamp.up)).toEqual([-1, 0, 0])
     expect(round([lamp.width, lamp.height])).toEqual([1, 0.5])
     const view = Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")
-    const [listed] = view?.lights ?? []
+    const [listed, fill] = view?.lights ?? []
+    expect(fill).toMatchObject({ kind: "rectArea", shadowed: false })
     if (listed?.kind !== "rectArea") return yield* Effect.die("Expected a rectangle light listed")
     expect({ ...listed, facing: round(listed.facing), up: round(listed.up) }).toEqual({
       kind: "rectArea",
@@ -458,7 +475,7 @@ it.effect("places, turns and sizes a rectangle light with its group, and tells w
       color: "#FFFFFF",
       intensity: 3,
       scatter: 1,
-      shadowed: false,
+      shadowed: true,
     })
   }).pipe(Effect.provide(services)),
 )
@@ -502,47 +519,48 @@ it.effect("turns a ceiling panel with its group even when its up and aim are par
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("refuses a shadow, a size of nothing and a panel aimed at its own middle, saying what to change", () =>
-  Effect.gen(function* () {
-    const h = Space.tags
-    const style = { width: 1, height: 1, color: "#FFFFFF" } as const
-    const sample = h.rectAreaLight
-      .position([0, 1, 0])
-      .target({ local: [0, 0, 0] })
-      .style(style)
-    const failure = (light: typeof sample) =>
-      Effect.flip(
-        VideoUI.prerender(
-          Video.view({ name: "Bad", view: (v) => v.space(h.world.camera(camera).children(light)) }),
-          {},
-          viewport,
+it.effect(
+  "refuses shadow map settings, a size of nothing and a panel aimed at its own middle, saying what to change",
+  () =>
+    Effect.gen(function* () {
+      const h = Space.tags
+      const style = { width: 1, height: 1, color: "#FFFFFF" } as const
+      const sample = h.rectAreaLight
+        .position([0, 1, 0])
+        .target({ local: [0, 0, 0] })
+        .style(style)
+      const failure = (light: typeof sample) =>
+        Effect.flip(
+          VideoUI.prerender(
+            Video.view({ name: "Bad", view: (v) => v.space(h.world.camera(camera).children(light)) }),
+            {},
+            viewport,
+          ),
+        ).pipe(Effect.map(String))
+      const aimed = h.rectAreaLight.position([0, 1, 0]).target({ local: [0, 0, 0] })
+      // @ts-expect-error Panel shadows take a boolean.
+      const shadowed = aimed.style({ ...style, shadow: { resolution: 1024 } })
+      expect(yield* failure(shadowed)).toMatch(/shadow|boolean/i)
+      expect(
+        yield* failure(
+          h.rectAreaLight
+            .position([0, 1, 0])
+            .target({ local: [0, 0, 0] })
+            .style({ ...style, width: 0 }),
         ),
-      ).pipe(Effect.map(String))
-    // The types refuse a shadow, and so does the light when code without them gives it one.
-    const aimed = h.rectAreaLight.position([0, 1, 0]).target({ local: [0, 0, 0] })
-    // @ts-expect-error A rectangle light casts no shadow.
-    const shadowed = aimed.style({ ...style, shadow: true })
-    expect(yield* failure(shadowed)).toMatch(/casts no shadow/)
-    expect(
-      yield* failure(
-        h.rectAreaLight
-          .position([0, 1, 0])
-          .target({ local: [0, 0, 0] })
-          .style({ ...style, width: 0 }),
-      ),
-    ).toMatch(/width/)
-    expect(
-      yield* failure(
-        h.rectAreaLight
-          .position([0, 1, 0])
-          .target({ local: [0, 1, 0] })
-          .style(style),
-      ),
-    ).toMatch(/other than its middle/)
-  }).pipe(Effect.provide(services)),
+      ).toMatch(/width/)
+      expect(
+        yield* failure(
+          h.rectAreaLight
+            .position([0, 1, 0])
+            .target({ local: [0, 1, 0] })
+            .style(style),
+        ),
+      ).toMatch(/other than its middle/)
+    }).pipe(Effect.provide(services)),
 )
 
-it("takes its place, aim and style before it's a light, and no shadow settings", () => {
+it("takes its place, aim and style before it's a light, with boolean shadows", () => {
   const tag = Space.tags.rectAreaLight
   const style = { width: 1, height: 1, color: "#FFFFFF" } as const
   Space.view({
@@ -564,13 +582,183 @@ it("takes its place, aim and style before it's a light, and no shadow settings",
   })
   // @ts-expect-error Without a target it isn't a light yet.
   Space.view({ name: "Unaimed", view: (h) => h.group.children(h.rectAreaLight.position([0, 1, 0]).style(style)) })
-  // @ts-expect-error A rectangle light casts no shadow.
-  tag.style({ ...style, shadow: true })
+  // @ts-expect-error Panel shadows take a boolean.
+  tag.style({ ...style, shadow: { resolution: 1024 } })
   const aimed = tag.position([0, 1, 0]).target({ local: [0, 0, 0] })
   // @ts-expect-error Its size is part of its first style.
   aimed.style({ color: "#FFFFFF" })
   // @ts-expect-error A target is one point, in the group's axes or the world's.
   tag.target({ local: [0, 0, 0], world: [0, 0, 0] })
-  // @ts-expect-error Shadow settings belong to lights that cast them.
+  // @ts-expect-error A panel has no shadow resolution control.
   tag.style({ ...style, resolution: 512 })
 })
+
+// An off-camera flag. The same plane is instanced as the receiver, with
+// different scales and rotations. A black sky isolates the panel in metal.
+const studio = spaceSource("Flag", {
+  meshes: { sheet: Space.plane({ width: 2, height: 2 }), ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) },
+  textures: {
+    hole: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 0]) },
+    solid: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]) },
+  },
+})
+const eye: Vec = [0, 1, 5]
+const normal = unit(add(unit(eye), unit([0.6, 4, 0])))
+const tilted: Vec = [(-Math.asin(normal[1]) * 180) / Math.PI, (Math.atan2(normal[0], normal[2]) * 180) / Math.PI, 0]
+const overhead: Space.RectAreaLight = {
+  kind: "rectArea",
+  position: [0, 4, 0],
+  up: [0, 0, 1],
+  width: 2,
+  height: 2,
+  color: "#FFFFFF",
+  intensity: 0.06,
+}
+
+const prepareFlag = Effect.gen(function* () {
+  const { fill } = yield* studio[PrepareId]
+  return Effect.fnUntraced(function* ({
+    x,
+    height = 2,
+    light = overhead,
+    fillLight,
+    receiver,
+    flag,
+    metal = false,
+    rotation = tilted,
+  }: {
+    x: number
+    height?: number
+    light?: Space.RectAreaLight
+    fillLight?: Space.RectAreaLight
+    receiver?: Partial<Space.Thing>
+    flag?: Partial<Space.Thing>
+    metal?: boolean
+    rotation?: Vec
+  }) {
+    const width = 33
+    const canvas = { width, height: width, rgba: new Uint8Array(width * width * 4) }
+    yield* fill(canvas, {
+      camera: { position: eye, target: [0, 0, 0], projection: { kind: "orthographic", height: 0.04 } },
+      light: dark,
+      lights: fillLight ? [light, fillLight] : [light],
+      things: [
+        {
+          mesh: "sheet",
+          scale: 4,
+          rotation,
+          color: "#FFFFFF",
+          ...(metal ? { material: { roughness: 0.15, metalness: 1 } } : {}),
+          ...receiver,
+        },
+        { mesh: "sheet", rotation: [90, 0, 0], position: [x, height, 0], color: "#000000", ...flag },
+      ],
+    })
+    const center = (16 * width + 16) * 4
+    return { rgba: canvas.rgba, value: toLinear((canvas.rgba[center] ?? 0) / 255) }
+  })
+})
+
+it.effect.skipIf(!spaceReady)(
+  "cuts the reflected half of a panel out of the GGX highlight while half its diffuse light remains",
+  () =>
+    Effect.gen(function* () {
+      const draw = yield* prepareFlag
+      const panel = panelOf(overhead)
+      for (const metal of [false, true]) {
+        const finish: Finish = metal ? { albedo: 0, roughness: 0.15, f0: 1 } : { albedo: 1 }
+        const clear = yield* draw({ x: 4, metal })
+        const half = yield* draw({ x: 1, metal })
+        const full = yield* draw({ x: 0, metal })
+        const expected = reference(panel, [0, 0, 0], normal, unit(eye), finish)
+        const remaining = reference(panel, [0, 0, 0], normal, unit(eye), finish, 400, ([x]) => x < 0) / expected
+        expect(full.value).toBe(0)
+        expect(clear.value).toBeGreaterThan(0.01)
+        expect(
+          Math.abs(half.value / clear.value - remaining),
+          JSON.stringify({ metal, clear: clear.value, half: half.value, remaining }),
+        ).toBeLessThan(0.04)
+      }
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("honors panel and mesh switches and the shadow pass's actual texture cutouts", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    const clear = yield* draw({ x: 4 })
+    const fillLight = { ...overhead, shadow: false }
+    expect((yield* draw({ x: 0, fillLight })).value).toBe(clear.value)
+    expect((yield* draw({ x: 0, light: fillLight, fillLight: overhead })).value).toBe(clear.value)
+    for (const edit of [
+      { light: { ...overhead, shadow: false } },
+      { receiver: { shadow: { receive: false } } },
+      { flag: { shadow: { cast: false } } },
+      { flag: { material: { opacity: 0.2 } } },
+      { flag: { texture: "hole" } },
+    ]) {
+      expect((yield* draw({ x: 0, ...edit })).value).toBeCloseTo(clear.value, 3)
+    }
+    expect((yield* draw({ x: 0, flag: { texture: "solid" } })).value).toBe(0)
+    expect((yield* draw({ x: 0, flag: { material: { opacity: 0.2 }, shadow: { cast: true } } })).value).toBe(0)
+    expect((yield* draw({ x: 0, height: 5 })).value).toBe(clear.value)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "the penumbra follows panel width, orientation and distance, including out of order",
+  () =>
+    Effect.gen(function* () {
+      const draw = yield* prepareFlag
+      const base = { rotation: [-90, 0, 0], light: { ...overhead, intensity: 0.8, width: 1 } } as const
+      const at = (x: number) => draw({ ...base, x })
+      const sought = yield* at(1.0625)
+      // The first draw of a newly uploaded mesh must see the same geometry
+      // as subsequent frames, even when Metal builds it asynchronously.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const first = yield* (yield* prepareFlag)({ ...base, x: 1.0625 })
+        expect(Buffer.from(first.rgba).equals(Buffer.from(sought.rgba))).toBe(true)
+      }
+      const narrow = yield* at(1.25)
+      const wide = yield* draw({ ...base, x: 1.25, light: { ...base.light, width: 2 } })
+      const turned = yield* draw({ ...base, x: 1.25, light: { ...base.light, up: [1, 0, 0] } })
+      const near = yield* draw({ ...base, x: 1.25, height: 0.5, light: { ...base.light, width: 2 } })
+      expect(wide.value).toBeLessThan(narrow.value - 0.12)
+      expect(turned.value).toBeCloseTo(wide.value, 1)
+      expect(near.value).toBe(narrow.value)
+      let previous = 0
+      for (let i = 0; i <= 32; i++) {
+        const frame = yield* at(0.75 + i / 64)
+        expect(frame.value).toBeGreaterThanOrEqual(previous)
+        expect(frame.value - previous).toBeLessThan(0.065)
+        previous = frame.value
+        if (i === 20) expect(frame.rgba).toEqual(sought.rgba)
+      }
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("a curved part loses its metal or clear-coat stripe on the reflected side", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    // Put the normal that reflects x = 0.6 at the front of the sphere.
+    for (const material of [
+      { roughness: 0.15, metalness: 1 },
+      { roughness: 1, coat: { roughness: 0.08 } },
+    ]) {
+      const receiver = {
+        mesh: "ball",
+        scale: 1,
+        rotation: [0, 0, 0],
+        position: times(normal, -1),
+        color: material.coat ? "#000000" : "#FFFFFF",
+        material,
+      } satisfies Space.Thing
+      const clear = yield* draw({ x: 4, receiver })
+      const cut = yield* draw({ x: 1, receiver })
+      const kept = yield* draw({ x: -1, receiver })
+      expect(clear.value).toBeGreaterThan(0.01)
+      expect(cut.value).toBeLessThan(clear.value * 0.12)
+      expect(kept.value).toBeGreaterThan(clear.value * 0.85)
+      expect((yield* draw({ x: 0, receiver })).value).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)

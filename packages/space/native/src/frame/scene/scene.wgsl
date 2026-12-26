@@ -785,9 +785,10 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
       coat_glint += specular(surface, toward_eye, l, coat_roughness, vec3<f32>(0.04)).r * coat * coat_lit;
     }
   }
-  // The rectangle lights, which nothing shadows (area/area.wgsl).
-  let area = area_lighting(in.world, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
+  // The rectangle lights (area/area.wgsl).
+  let area = area_lighting(in.clip.xy, receives, in.world, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
   incident += area.incident;
+  blocked += area.blocked;
   light += area.light;
   glint += area.glint;
   coat_glint += area.coat_glint;

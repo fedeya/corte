@@ -243,7 +243,7 @@ impl Sources {
     }
 
     pub(super) fn compile(self, device: &wgpu::Device, label: &str) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
-        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(super::visibility::shader(device, source).into()) });
         let shared = compile(self.shared);
         let vertex = self.vertex.map(compile).unwrap_or_else(|| shared.clone());
         (vertex, shared)

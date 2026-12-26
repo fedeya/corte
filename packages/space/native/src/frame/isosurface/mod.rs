@@ -243,6 +243,7 @@ pub(super) fn extract(gpu: &Gpu, fields: &[Isosurface], columns: &Columns, meshe
             pass.dispatch_workgroups(cut.across, cut.down, 1);
         }
         output.push(Mesh {
+            geometry: None,
             vertices,
             indices,
             count,

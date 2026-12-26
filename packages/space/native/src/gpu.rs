@@ -67,6 +67,7 @@ pub(crate) struct Layouts {
 }
 
 pub(crate) struct Gpu {
+    pub(crate) empty_visibility: std::sync::OnceLock<crate::frame::visibility::Index>,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter: String,
@@ -212,8 +213,13 @@ impl Layouts {
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let filtered = wgpu::TextureSampleType::Float { filterable: true };
         let limit = device.limits().max_sampled_textures_per_shader_stage;
-        let solid = frame_entries(false);
-        let glass = frame_entries(true);
+        let frame = |transmission| {
+            let mut entries = frame_entries(transmission);
+            entries.push(crate::frame::visibility::layout(device));
+            entries
+        };
+        let solid = frame(false);
+        let glass = frame(true);
         Layouts {
             frame: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &solid }),
             transmission: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("transmission"), entries: &glass }),
@@ -263,15 +269,23 @@ impl Gpu {
                 format!("No GPU to draw 3D on ({error}). On Linux without one, a Vulkan driver such as Mesa's lavapipe draws on the CPU.")
             })?;
         let info = adapter.get_info();
+        let queries = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+        let mut limits = wgpu::Limits {
+            max_texture_dimension_2d: 8192,
+            max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(18),
+            ..wgpu::Limits::default()
+        }.using_resolution(adapter.limits());
+        if queries {
+            limits = limits.using_acceleration_structure_values(adapter.limits());
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("corte space"),
                 // When it can: a measure reads how long each step of a frame takes on it.
-                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
-                required_limits: wgpu::Limits { max_texture_dimension_2d: 8192,
-                    // Keep room for the same six film inputs on glass where the device supports it.
-                    max_sampled_textures_per_shader_stage: adapter.limits().max_sampled_textures_per_shader_stage.min(18),
-                    ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
+                required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+                // wgpu 30 gates ray queries behind the experimental feature token.
+                experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+                required_limits: limits,
                 ..Default::default()
             })
             .await
@@ -337,6 +351,7 @@ impl Gpu {
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::CubeArray), ..Default::default() });
         let area_table = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("area table"), contents: bytemuck::cast_slice(&crate::frame::area::table()), usage: wgpu::BufferUsages::STORAGE });
         Ok(Self {
+            empty_visibility: Default::default(),
             adapter: format!("{} ({:?})", info.name, info.backend),
             device,
             queue,

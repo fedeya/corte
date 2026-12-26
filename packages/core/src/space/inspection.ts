@@ -420,7 +420,7 @@ export interface RectangleLight {
   readonly color: string
   readonly intensity: number
   readonly scatter: number
-  readonly shadowed: false
+  readonly shadowed: boolean
   readonly shadow?: never
 }
 

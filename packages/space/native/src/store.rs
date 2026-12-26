@@ -217,6 +217,7 @@ pub(crate) struct Surface {
 }
 
 pub(crate) struct Mesh {
+    pub(crate) geometry: Option<crate::frame::visibility::Geometry>,
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     pub(crate) count: u32,
@@ -339,20 +340,22 @@ impl Stage {
             return Err(failure(format!("a triangle names vertex {corner}, and there are {}", vertices.len() / VERTEX_FLOATS)));
         }
         let (vertices, indices) = if make_tangents { tangents::made(vertices, indices) } else { (vertices.to_vec(), indices.to_vec()) };
+        let geometry = crate::frame::visibility::Geometry::new(&gpu.device, bytemuck::cast_slice(&vertices), &indices, surface.cutoff);
+        let input = geometry.usage();
         let surface = self.surface_group(gpu, surface)?;
         let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertices"),
             contents: if vertices.is_empty() { &[0; VERTEX_FLOATS * 4] } else { bytemuck::cast_slice(&vertices) },
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | input,
         });
         let count = indices.len() as u32;
         let indices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("indices"),
             contents: if indices.is_empty() { &[0; 12] } else { bytemuck::cast_slice(&indices) },
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | input,
         });
         let mut meshes = self.meshes.write().map_err(|_| failure("the meshes are unusable after a panic"))?;
-        meshes.push(Mesh { vertices, indices, count, surface });
+        meshes.push(Mesh { geometry: Some(geometry), vertices, indices, count, surface });
         Ok(meshes.len() as u32 - 1)
     }
 

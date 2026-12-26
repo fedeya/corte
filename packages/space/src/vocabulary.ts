@@ -828,8 +828,7 @@ type Target =
 type LampStyle = { readonly resolution?: never; readonly bias?: never; readonly normalBias?: never }
 type Point = LampStyle & Omit<Scene3D.PointLight, "kind" | "position">
 type Spot = LampStyle & Omit<Scene3D.SpotLight, "kind" | "position" | "target">
-// A rectangle light casts no shadow, so it takes none.
-type Rect = LampStyle & { readonly shadow?: never } & Omit<Scene3D.RectAreaLight, "kind" | "position" | "target" | "up">
+type Rect = LampStyle & Omit<Scene3D.RectAreaLight, "kind" | "position" | "target" | "up">
 // What each lamp takes, each documented for `corte docs Space.H.spotLight`.
 interface Bulb {
   /**
@@ -869,8 +868,8 @@ interface RectFields extends Bulb, Aimed {
   /**
    * Its size, `width` by `height`, its `color`, and `intensity`, how bright it lights where it's
    * aimed: 1 by default, a white card there as bright as its color, so its size says how soft its
-   * light is, not how bright. It casts no shadow and isn't drawn. Later calls change only what they
-   * say. See `Space.RectAreaLight`.
+   * light is, not how bright. It casts shadows unless you set `shadow: false`. The panel itself isn't
+   * drawn. Later calls change only what they say. See `Space.RectAreaLight`.
    */
   readonly style: Rect
 }

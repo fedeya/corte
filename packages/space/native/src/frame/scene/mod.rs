@@ -23,7 +23,7 @@ pub(super) const SKIN: &str = include_str!("skin.wgsl");
 
 /// The scene's shaders: the solid and the clear things'.
 pub(crate) fn scene_source() -> String {
-    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(
+    format!("{}const PATCHES: u32 = {}u;\n{}\n{SKIN}\n{}\n{}\n{}", wgsl_constants(), super::capture::PATCHES, common(0, FRAME_SKY), concat!(
             include_str!("scene.wgsl"), "\n",
             include_str!("layers.wgsl"), "\n",
             include_str!("anisotropy.wgsl"), "\n",
@@ -32,7 +32,7 @@ pub(crate) fn scene_source() -> String {
             include_str!("../scatter/light.wgsl"), "\n",
             include_str!("transmission.wgsl"), "\n",
             include_str!("dispersion.wgsl"),
-        ), super::area::SOURCE)
+        ), super::area::SOURCE, super::visibility::PORTABLE)
 }
 
 /// How a pipeline that draws things reads a vertex and an instance, from the attributes given.
@@ -406,6 +406,8 @@ pub(super) struct Scene<'a> {
     pub(super) patches: Vec<Option<usize>>,
     lights: wgpu::Buffer,
     area_lights: wgpu::Buffer,
+    visibility: super::visibility::Index,
+    pub(super) panel_views: Vec<crate::world::Matrix>,
     lamp_matrices: wgpu::Buffer,
     /// What casts shadows, what's solid, and what's clear, back to front.
     pub(super) casters: Instances,
@@ -500,7 +502,10 @@ impl<'a> Scene<'a> {
                 })))
             })
             .collect::<Result<Vec<_>>>()?;
-        let lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
+        let mut lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
+        let mapped = super::visibility::mapped_panels(exposure, meshes) > 0;
+        let (panels, panel_views) = super::area::lights(world, mapped, targets.size.lamp_size, lamp_matrices.len()/16);
+        lamp_matrices.extend(panel_views.iter().flatten());
         Ok(Scene {
             gpu,
             world,
@@ -516,7 +521,9 @@ impl<'a> Scene<'a> {
             palette: storage(device, "palette", bytemuck::cast_slice(&captured_palette(exposure)), 64),
             patches: patch_rows(exposure),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
-            area_lights: storage(device, "area lights", bytemuck::cast_slice(&super::area::lights(world)), std::mem::size_of::<crate::layout::AreaUniform>()),
+            visibility: super::visibility::Index::new(gpu, exposure, meshes, mapped)?,
+            panel_views,
+            area_lights: storage(device, "area lights", bytemuck::cast_slice(&panels), std::mem::size_of::<crate::layout::AreaUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
             casters: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR == 0, false),
@@ -554,6 +561,7 @@ impl<'a> Scene<'a> {
     pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
+            self.visibility.entry(),
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadows.sun) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&gpu.shadow_sampler) },

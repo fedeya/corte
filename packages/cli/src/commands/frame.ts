@@ -199,7 +199,7 @@ export const frame = Command.make(
                         : kind === "spot" || kind === "point"
                           ? "lights the fog through things: give it shadow: true to have them block it"
                           : kind === "rectArea"
-                            ? "lights the fog through things: a rectangle light casts no shadow"
+                            ? "lights the fog through things: shadow is off"
                             : kind === "sun"
                               ? "lights the fog through things: give the light a shadow to have them block it"
                               : "imported lights shine through objects in the fog",
@@ -221,7 +221,7 @@ export const frame = Command.make(
                     kind,
                     ...(position ? [`[${position.join(", ")}]`] : []),
                     ...panel(lamp),
-                    kind === "rectArea" ? "casts no shadow" : shadowed ? "shadows on" : "shadows off",
+                    shadowed ? "shadows on" : "shadows off",
                     ...(shadow
                       ? [
                           `resolution ${shadow.resolution}`,

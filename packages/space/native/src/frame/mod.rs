@@ -20,6 +20,7 @@ use crate::world::World;
 use crate::failure;
 
 pub(crate) mod area;
+pub(crate) mod visibility;
 mod bloom;
 mod camera;
 mod capture;
@@ -313,7 +314,7 @@ fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32
     // leaves to it. Otherwise the image is composited and outlined a pixel at a time.
     let clear_samples = targets.clear.as_ref().filter(|_| clears);
     let mut steps = Vec::with_capacity(10);
-    if world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
+    if !scene.panel_views.is_empty() || world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
         steps.push(Step::Shadows);
     }
     if world.occlusion.is_some() {
@@ -439,12 +440,17 @@ impl Stage {
         let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
         // Share the allocation across samples. Each view keeps its requested viewport.
+        let panel_maps = {
+            let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
+            exposures.iter().map(|e| visibility::mapped_panels(e, &meshes)).collect::<Vec<_>>()
+        };
         let lamp_size = exposures.iter().flat_map(|e| &e.world.lights)
-            .filter_map(|lamp| lamp.shadow.as_ref().map(|s| s.preferred_side())).max().unwrap_or(1);
+            .filter_map(|lamp| lamp.shadow.as_ref().map(|s| s.preferred_side())).max().unwrap_or(1).max(if panel_maps.iter().any(|&n| n > 0) { 2048 } else { 1 });
         if shadow.max(lamp_size) > limit || lamp_size == 0 || shadow == 0 {
             return Err(failure(format!("Shadow resolution must fit the GPU's {limit} texel limit")));
         }
-        let lamp_maps = exposures.iter().map(|exposure| {
+        let lamp_maps = exposures.iter().zip(panel_maps).map(|(exposure, panels)| {
+            area::layers(panels, lamp_size) +
             exposure.world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).map(|s| s.layers(lamp_size)).sum::<u32>()
         }).max().unwrap_or(0);
         if lamp_maps > device.limits().max_texture_array_layers {

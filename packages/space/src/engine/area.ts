@@ -3,6 +3,7 @@ import type { RectAreaLight } from "../world.ts"
 
 /** A rectangle light as the shaders read it: its middle, half its sides, and its face's light. */
 export interface Panel {
+  readonly shadow: boolean
   readonly center: V.Vec
   readonly right: V.Vec
   readonly top: V.Vec
@@ -12,7 +13,12 @@ export interface Panel {
 export const panelOf = (lamp: RectAreaLight): Panel => {
   const [x, y] = V.facing(V.subtract(lamp.target ?? [0, 0, 0], lamp.position), lamp.up ?? [0, 1, 0])
   const half = (v: V.Vec, k: number): V.Vec => [v[0] * k, v[1] * k, v[2] * k]
-  return { center: lamp.position, right: half(x, lamp.width / 2), top: half(y, lamp.height / 2) }
+  return {
+    shadow: lamp.shadow ?? true,
+    center: lamp.position,
+    right: half(x, lamp.width / 2),
+    top: half(y, lamp.height / 2),
+  }
 }
 
 /**

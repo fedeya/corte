@@ -1,7 +1,7 @@
 // Rectangle lights in a fog that scatters: each point of the air in front of a face gets its color
 // times the share of all round the face covers there, over π, as a lamp's light reaching a point is
 // counted in scatter/light.wgsl, and sends it toward the eye by the fog's phase, as if it all came
-// from the face's middle. Nothing shadows it in the air either.
+// from the face's middle. Stratify the visibility samples along the march.
 
 // The solid angle of the triangle `a`, `b`, `c` seen from the origin, as Van Oosterom and Strackee
 // give it.
@@ -59,7 +59,12 @@ fn area_scatter(ray: Ray, span: vec2f, offset: f32) -> vec3f {
     for (var k = 0; k < LAMP_STEPS; k++) {
       let point = ray.origin + ray.along * (part.x + (f32(k) + start) * step);
       let reaching = area_reaching(lamp, point);
-      light += lamp.color * lamp.scatter * reaching.w * density(point) * step * phase(reaching.xyz, ray.back);
+      var visibility = 1.0;
+      if (lamp.shadow > 0.0) {
+        let sample = (u32(k)*13u + u32(start*32.0)) % 32u;
+        visibility = panel_visible(lamp, sample, panel_sample(lamp, sample, vec2f(0.5)), point, vec3f(0.0));
+      }
+      light += lamp.color * lamp.scatter * visibility * reaching.w * density(point) * step * phase(reaching.xyz, ray.back);
     }
   }
   return light;

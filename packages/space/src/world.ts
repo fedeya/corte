@@ -675,7 +675,7 @@ export type SpotLight = typeof SpotLight.Type
  *   `target`, facing its middle, looks as bright as its `color`, whatever its size and distance. So
  *   making it bigger makes its light softer, not brighter there, and moving it keeps its target lit
  *   alike; what's nearer it than its target is brighter, what's farther darker.
- * - It shines from its front only, nothing in its way blocks it, and it isn't drawn: put a plane
+ * - It shines from its front only, casts shadows by default, and it isn't drawn: put a plane
  *   there, `unlit`, to see the panel itself. It shows in a fog that scatters, as lamps do.
  * - `up` turns it round its aim: its height runs as near to `up` as it can, `[0, 1, 0]` by default.
  *   Aimed straight along `up`, as a top light aimed down is, its height runs along z: give it an
@@ -709,6 +709,8 @@ export const RectAreaLight = Schema.Struct({
   /** How tall it is, toward `up`. */
   height: Positive,
   color: Color,
+  /** Whether things can block this panel. Defaults to true. */
+  shadow: Schema.optionalKey(Schema.Boolean),
   /** How bright it lights its target: 1 by default, a white card there as bright as its color. */
   intensity: Schema.optionalKey(NonNegative),
   ...scatter,
@@ -826,7 +828,7 @@ const LampNodes = Schema.Struct({
  * Give it a `scatter` and the light of the lamps and the sun shows in it, as it does in real fog:
  * a lamp's beam, the sun's shafts between trees, headlights in rain, a projector's cone in a
  * cinema, with the lamp itself in the frame or out of it. Each light lights the fog it crosses as
- * it lights things. What casts shadows from a point light, a spot or the sun shadows the
+ * it lights things. What casts shadows from a panel, a point light, a spot or the sun shadows the
  * fog behind it too, and what's between the camera and the light hides the part behind it. The
  * fog is as thick there as it fades things there, so the air nearer the camera than `near` is
  * clear and shows no light: keep `near` short of the beams.

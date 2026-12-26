@@ -292,9 +292,9 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-rect-area": {
-        if (["shadow", "resolution", "bias", "normalBias"].some((key) => key in props)) {
+        if (["resolution", "bias", "normalBias"].some((key) => key in props)) {
           return yield* treeError(
-            "h.rectAreaLight casts no shadow: nothing blocks its light. For a shadow, light the scene with a spot or point light with shadow too",
+            "h.rectAreaLight takes shadow: true or false. Change its width and height to change how soft its shadows are",
             here,
           )
         }

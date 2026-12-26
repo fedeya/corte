@@ -4,7 +4,6 @@
 // cosines integrate a polygon (Heitz, Dupuy, Hill and Neubelt, 2016): its matte light by Lambert's
 // formula, its glossy light through a table fitted to Space's own GGX (scripts/ltc.ts), so a
 // bigger or nearer face lights more and shines in a wider highlight, shaped as the face is.
-// Nothing blocks it: a rectangle light casts no shadow.
 
 // A rectangle light, as `AreaUniform` in layout.rs lays it out.
 struct AreaLight {
@@ -14,9 +13,12 @@ struct AreaLight {
   // Half its width, along its right edge, and half its height, along its top edge: its face is
   // toward right × top.
   right: vec3f,
+  shadow: f32,
   top: vec3f,
+  first_view: f32,
   // The light its face sends: its color times its intensity, in linear light.
   color: vec3f,
+  layer: f32,
 }
 
 @group(0) @binding(16) var<storage, read> area_lights: array<AreaLight>;
@@ -153,6 +155,7 @@ fn area_covered_by(m: mat3x3f, a: vec3f, b: vec3f, c: vec3f, d: vec3f) -> f32 {
 struct AreaLit {
   light: vec3f,
   incident: vec3f,
+  blocked: vec3f,
   glint: vec3f,
   coat_glint: vec3f,
   // The sheen's fibres' light, as radiance, which `illuminate` adds to the lamps'.
@@ -173,7 +176,7 @@ fn area_unstretch(t: vec3f, wider: f32) -> mat3x3f {
 // covers of the round lobe what it covers of the stretched one. A film colors what the lobe
 // reflects as it colors the reflections of what's round it, and the sheen's fibres send the light
 // of the face's middle, as much as the face covers.
-fn area_lighting(at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness: f32, f0: vec3f, shiny: bool, coat: f32, coat_roughness: f32, bands: f32, response: Response) -> AreaLit {
+fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness: f32, f0: vec3f, shiny: bool, coat: f32, coat_roughness: f32, bands: f32, response: Response) -> AreaLit {
   var out: AreaLit;
   let count = u32(frame.area_lights);
   if (count == 0u) {
@@ -214,16 +217,132 @@ fn area_lighting(at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness
     let ld = axes * d;
     let matte = area_covered(la, lb, lc, ld);
     out.incident += lamp.color * matte;
-    out.light += lamp.color * banded(matte, bands);
+    var visibility = vec3f(1.0);
+    let lacquer = coat_lobe.inverse * coat_axes;
+    var specular_share = 0.0;
+    var coat_share = 0.0;
+    if (shiny) { specular_share = area_covered_by(gloss, a, b, c, d); }
+    if (coat > 0.0) { coat_share = area_covered_by(lacquer, a, b, c, d); }
+    if (receives && lamp.shadow > 0.0 && matte + specular_share + coat_share > 0.0) {
+      let origin = at + surface * (0.000005 * max(length(at), length(middle)));
+      visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer);
+      // When the lobe is narrower than the panel, uniform samples can all
+      // miss its peak. Concentrate a second set on just that reflection.
+      if (lamp.shadow < 1.5) {
+        if (specular_share > 0.1) {
+          visibility.y = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, gloss, visibility.y);
+        }
+        if (coat_share > 0.1) {
+          visibility.z = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, lacquer, visibility.z);
+        }
+      }
+    }
+    out.blocked += lamp.color * matte * (1.0 - visibility.x);
+    out.light += lamp.color * banded(matte * visibility.x, bands);
     if (shiny) {
-      out.glint += lamp.color * reflects * area_covered_by(gloss, a, b, c, d);
+      out.glint += lamp.color * visibility.y * reflects * specular_share;
     }
     if (sheening) {
-      out.sheen += response.sheen * sheen_lobe(normal, eye, normalize(middle), response.sheen_roughness) * lamp.color * matte * 3.14159265;
+      out.sheen += response.sheen * sheen_lobe(normal, eye, normalize(middle), response.sheen_roughness) * lamp.color * visibility.x * matte * 3.14159265;
     }
     if (coat > 0.0) {
-      out.coat_glint += lamp.color * coat_reflects * area_covered_by(coat_lobe.inverse * coat_axes, a, b, c, d);
+      out.coat_glint += lamp.color * visibility.z * coat_reflects * coat_share;
     }
   }
   return out;
+}
+
+// In the transformed cosine's space, projected solid angle per unit area
+// is proportional to z / |p|^4. The face's plane distance and the change
+// of area are constant across it, so they cancel in each visibility ratio.
+fn panel_weight(p: vec3f) -> f32 {
+  let r2 = dot(p,p);
+  return max(p.z, 0.0) / max(r2 * r2, 1e-30);
+}
+
+// The raster fallback uses exactly the same lattice in area/mod.rs.
+fn panel_sample(lamp: AreaLight, i: u32, jitter: vec2f) -> vec3f {
+  let uv = (vec2f(f32(i), f32((i*13u)%32u)) + jitter) / 16.0 - 1.0;
+  return lamp.center + lamp.right * uv.x + lamp.top * uv.y;
+}
+
+fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f) -> f32 {
+  if (lamp.shadow < 1.5) {
+    return select(0.0, 1.0, visible_segment(origin, point-origin));
+  }
+  let side = 256u;
+  let dim = textureDimensions(lamp_maps).x;
+  let columns = dim / side;
+  let pushed = origin + surface * (2.0 * length(point-origin) / f32(side));
+  let face = 6u*i + lamp_face(pushed-point);
+  let tile = u32(lamp.layer) + face;
+  let clip = lamp_matrices[u32(lamp.first_view)+face] * vec4f(pushed,1.0);
+  if (clip.z <= 0.0) { return 1.0; }
+  let ndc = clip.xyz / clip.w;
+  let xy = vec2f(f32(tile%columns), f32((tile/columns)%columns)) * f32(side);
+  let pixel = xy + clamp((ndc.xy * vec2f(0.5,-0.5)+0.5)*f32(side),vec2f(0.5),vec2f(f32(side)-0.5));
+  return textureSampleCompareLevel(lamp_maps,shadow_sampler,pixel/f32(dim),i32(tile/(columns*columns)),ndc.z-0.002*(1.0-ndc.z));
+}
+
+// A stable sub-stratum shift breaks up bands at a moving edge. It depends
+// only on pixel coordinates, including on a direct seek.
+fn panel_jitter(pixel: vec2f) -> vec2f {
+  return fract(52.9829189 * fract(mat2x2f(0.06711056,0.00583715,0.00583715,0.06711056)*floor(pixel)));
+}
+
+fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, surface: vec3f, matte: mat3x3f, gloss: mat3x3f, coat: mat3x3f) -> vec3f {
+  var total = vec3f(0.0);
+  var seen = vec3f(0.0);
+  // Visit the strata at both extremes of each axis and across the
+  // interior first. Refine mixed visibility with the rest of the lattice.
+  const order = array<u32,32>(0,2,9,13,16,20,27,31, 1,3,4,5,6,7,8,10,11,12,14,15,17,18,19,21,22,23,24,25,26,28,29,30);
+  var count = 0.0;
+  let jitter = select(panel_jitter(pixel),vec2f(0.5),lamp.shadow > 1.5);
+  for (var j = 0u; j < 32u; j++) {
+    let i = order[j];
+    let point = panel_sample(lamp, i, jitter);
+    let d = point-at;
+    let weight = vec3f(panel_weight(matte*d), panel_weight(gloss*d), panel_weight(coat*d));
+    total += weight;
+    let visible = panel_visible(lamp,i,point,origin,surface);
+    seen += weight * visible;
+    count += visible;
+    if (j == 7u && (count == 0.0 || count == 8.0)) {
+      return vec3f(count / 8.0);
+    }
+  }
+  return seen / max(total, vec3f(1e-30));
+}
+
+// On the plane in transformed space the lobe peaks near the projection
+// of the origin. Sample a truncated Cauchy along each panel axis about
+// that point. The tangent Jacobian corrects for the change of variables.
+fn focused_visibility(light_center: vec3f, right: vec3f, top: vec3f, at: vec3f, origin: vec3f, transform: mat3x3f, fallback: f32) -> f32 {
+  let a = transform * (light_center-at);
+  let u = transform * right;
+  let v = transform * top;
+  let n = cross(u,v);
+  let nn = dot(n,n);
+  if (nn < 1e-30) { return fallback; }
+  let center = vec2f(dot(cross(v,a),n),dot(cross(a,u),n))/nn;
+  let distance = length(a+center.x*u+center.y*v);
+  let scale = max(vec2f(0.00001),distance / vec2f(length(u),length(v)));
+  if (all(scale > vec2f(0.8)) || any(abs(center) > 1.0+scale)) { return fallback; }
+  let low = atan((-1.0-center)/scale);
+  let high = atan((1.0-center)/scale);
+  var seen = 0.0;
+  var sum = 0.0;
+  for (var i = 0u; i < 16u; i++) {
+    // Permute stratum centers, not their indices. This pairs each
+    // sample with its opposite and avoids sampling both tails together.
+    let fraction = (vec2f(f32(i),f32((i*7u+3u)%16u))+0.5)/16.0;
+    let t = tan(mix(low,high,fraction));
+    let uv = clamp(center+scale*t,vec2f(-1.0),vec2f(1.0));
+    let jac = 1.0+t*t;
+    let weight = jac.x*jac.y*panel_weight(a+u*uv.x+v*uv.y);
+    sum += weight;
+    let point = light_center+right*uv.x+top*uv.y;
+    if (visible_segment(origin,point-origin)) { seen += weight; }
+  }
+  return select(fallback,seen/max(sum,1e-30),sum>0.0);
 }

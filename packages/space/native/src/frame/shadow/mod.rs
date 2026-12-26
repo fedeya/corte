@@ -88,6 +88,13 @@ impl Shadow {
                 self.cast(scene, encoder, views, target, map.size, columns)?;
             }
         }
+        let columns = targets.size.lamp_size / super::area::SIDE;
+        if columns > 0 {
+            for views in scene.panel_views.chunks(columns.pow(2) as usize) {
+                let target = layers.next().ok_or_else(|| failure("no panel shadow layer"))?;
+                self.cast(scene, encoder, views, target, super::area::SIDE, columns)?;
+            }
+        }
         Ok(())
     }
 
