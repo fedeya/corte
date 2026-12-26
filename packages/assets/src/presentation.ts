@@ -31,15 +31,20 @@ const options = ["-select_streams", "v:0"]
 const timestamps = Effect.fnUntraced(function* (file: string, samples: boolean) {
   if (samples) {
     const data = yield* packets(yield* read(file, entries + ":packet=pts,flags", options))
-    const ticks = []
+    const ticks: Array<number> = []
+    let complete = true
     for (const packet of data.packets) {
       if (packet.flags.includes("D")) continue
-      if (packet.pts === undefined) break
+      if (packet.pts === undefined) {
+        complete = false
+        break
+      }
       ticks.push(packet.pts)
     }
-    if (data.packets.every((p) => p.flags.includes("D") || p.pts !== undefined)) {
-      return { ...data, ticks: ticks.sort((a, b) => a - b) }
-    }
+    ticks.sort((a, b) => a - b)
+    // With repeated packet PTS the decoder can recover distinct presentation
+    // times from DTS. Use its clock, the same one FFmpeg passes to filters.
+    if (complete && ticks.every((tick, i) => tick !== ticks[i - 1])) return { ...data, ticks }
   }
   const data = yield* decoded(
     yield* read(file, entries + ":frame=best_effort_timestamp", ["-threads", "2", ...options]),

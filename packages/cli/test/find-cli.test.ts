@@ -126,16 +126,16 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         })
         // A region that leaves the boxes out sees nothing; one past the picture is refused.
         const elsewhere = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "60x180+120+0"])
-        expect(elsewhere.answer).toMatchObject({ ok: true, changes: [] })
+        expect(elsewhere.answer, JSON.stringify(elsewhere.answer)).toMatchObject({ ok: true, changes: [] })
         const past = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "400x180+0+0"])
         expect(past.code).not.toBe(0)
         expect(past.answer).toMatchObject({ ok: false, code: "region_outside_error" })
 
-        // Through the film, at half size: 1.04 s falls between the film's frames 31 and 32, and FFmpeg
-        // presents it at 32. The change at 2.32 s, between 69 and 70, shows from 70.
+        // Through the film, at half size: 1.04 s falls between the film's frames 31 and 32, and the film
+        // first samples it at 32. The change at 2.32 s, between 69 and 70, shows from 70.
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
-        expect(through.code).toBe(0)
+        expect(through.code, JSON.stringify(through.answer)).toBe(0)
         const halved = { left: 120, top: 70, right: 150, bottom: 85 }
         const halvedSecond = { left: 200, top: 100, right: 220, bottom: 120 }
         expect(through.answer).toMatchObject({
@@ -351,7 +351,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         yield* fs.makeDirectory(`${root}/out`, { recursive: true })
         const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
         // At 60 fps: black from frame 7 on, and a flash on frame 4 only; the film, at 10 fps, shows
-        // neither frame.
+        // frames 0, 6 and 12. The persistent change first shows on film frame 2.
         yield* ffmpeg(folder, [
           "-f",
           "lavfi",
@@ -366,13 +366,13 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         yield* fs.writeFileString(`${folder}/Film.ts`, film.replace("fps: 30", "fps: 10"))
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         const halved = { left: 120, top: 70, right: 150, bottom: 85 }
-        expect(through.answer).toMatchObject({ ok: true, changes: [{ frame: 1, box: halved }] })
+        expect(through.answer).toMatchObject({ ok: true, changes: [{ frame: 2, box: halved }] })
         expect(through.answer).toHaveProperty("changes.length", 1)
         // The film as it renders shows it there, and no flash.
         const rendered = yield* corte(folder, ["render", "Film.ts", "--output", "film.mp4", "--silent"])
         expect(rendered.code).toBe(0)
         const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "160x90+100+50"])
-        expect(seen.answer).toMatchObject({ changes: [{ frames: [1, 1], box: halved }] })
+        expect(seen.answer).toMatchObject({ changes: [{ frames: [2, 2], box: halved }] })
         expect(seen.answer).toHaveProperty("changes.length", 1)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
@@ -405,7 +405,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         expect(through.answer).toMatchObject({ ok: true, changes: [expect.objectContaining({ frame: 62 })] })
       }).pipe(Effect.scoped, Effect.provide(services)),
-    60000,
+    60_000,
   )
 
   it.live("finds a change in footage the film plays at twice its rate", () =>

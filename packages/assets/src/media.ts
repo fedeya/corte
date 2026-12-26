@@ -34,6 +34,8 @@ const Video = Schema.Struct({
   pix_fmt: Schema.optionalKey(Schema.String),
   codec_name: Schema.optionalKey(Schema.String),
   tags: Schema.optionalKey(Schema.Struct({ alpha_mode: Schema.optionalKey(Schema.String) })),
+  time_base: Schema.optionalKey(Schema.String),
+  duration_ts: Schema.optionalKey(Schema.Int),
   avg_frame_rate: Schema.optionalKey(Schema.String),
   r_frame_rate: Schema.optionalKey(Schema.String),
   sample_aspect_ratio: Schema.optionalKey(Schema.String),
@@ -50,6 +52,14 @@ export type Audio = typeof Audio.Type
 export const startOf = (text: string | undefined) => {
   const value = Number(text)
   return Number.isFinite(value) ? value : 0
+}
+
+// Write one record per picture, including those without any input tags. Unlike
+// showinfo this is a filter output with integer timestamps, independent of logs.
+export const reportPts = String.raw`metadata=mode=add:key=corte:value=1,metadata=mode=print:key=corte:file='pipe\:2':direct=1`
+export const reportedPts = (line: string) => {
+  const tick = /^frame:\s*\d+\s+pts:\s*(-?\d+)\b/.exec(line)?.[1]
+  return tick === undefined ? undefined : Number(tick)
 }
 
 /** Last picture already presented at a source time. Compare both sides at
@@ -111,6 +121,8 @@ const picture = (stream: typeof Video.Type, format: string) => {
     height: turned ? stream.width : stream.height,
     shown: turned ? { width: stream.height, height: stretched } : { width: stretched, height: stream.height },
     still: pictureFormats.test(format) && !/gif|apng/.test(format),
+    unit: ratio(stream.time_base),
+    durationTicks: stream.duration_ts,
     exactRate: ratio(stream.avg_frame_rate) ?? ratio(stream.r_frame_rate),
     codec: stream.codec_name,
     alpha: libvpx !== undefined || alphaFormat.test(stream.pix_fmt ?? ""),
@@ -120,7 +132,7 @@ const picture = (stream: typeof Video.Type, format: string) => {
 
 const entries = [
   "format=format_name,duration,start_time",
-  "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
+  "stream=codec_type,codec_name,width,height,pix_fmt,time_base,duration_ts,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
   "stream_tags=alpha_mode",
   "stream_side_data=rotation,displaymatrix",
 ].join(":")

@@ -1254,7 +1254,7 @@ it.effect("samples silent nested footage at two speeds, with an exclusive hold a
     )
     const [clip] = prepared.assets.videos.values()
     if (clip?.kind !== "raster") return expect.fail("missing clip")
-    const picture = yield* clip.frameAt(Duration.seconds(62/120))
+    const picture = yield* clip.frameAt(Duration.seconds(62 / 120))
     expect(picture.index).toBe(Assets.PictureIndex.make(62))
     expect((yield* clip.frameAt(picture.start)).index).toBe(picture.index)
     // @ts-expect-error a source picture number is not a film frame
@@ -1294,19 +1294,17 @@ it.effect("keeps each exact source out point through the clip schema when two fi
             Split(false),
             Effect.gen(function* () {
               const clips = yield* Effect.forEach(order, (ns) =>
-                Footage.play(source, { rate: 10, to: Duration.nanos(1000000000n + BigInt(ns)) }),
+                Footage.play(source, { rate: 10, to: Duration.nanos(1_000_000_000n + BigInt(ns)) }),
               )
               const [heard, muted] = clips
               if (!heard || !muted) return expect.fail("missing pair")
               expect(heard.end).toEqual(muted.end)
               expect([heard.to, muted.to].map(Duration.toNanosUnsafe)).toEqual(
-                order.map((ns) => 1000000000n + BigInt(ns)),
+                order.map((ns) => 1_000_000_000n + BigInt(ns)),
               )
               const roundTrip = Schema.toCodecJson(Footage.Clip)
-              const copy = Effect.fnUntraced(function* (clip: Footage.Clip) {
-                const json = yield* Schema.encodeEffect(roundTrip)(clip).pipe(Effect.orDie)
-                return yield* Schema.decodeEffect(roundTrip)(json).pipe(Effect.orDie)
-              })
+              const copy = (clip: Footage.Clip) =>
+                Schema.encodeEffect(roundTrip)(clip).pipe(Effect.flatMap(Schema.decodeEffect(roundTrip)), Effect.orDie)
               yield* Effect.sleep("300 millis")
               return { heard: yield* copy(heard), muted: yield* copy(muted) }
             }),

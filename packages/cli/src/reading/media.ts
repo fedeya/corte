@@ -27,7 +27,9 @@ export interface Media {
   readonly kind: "image" | "video"
   readonly hasSound: boolean
   /** File start in seconds on the original stream clock. */
-  readonly origin?: number
+  readonly origin: number
+  readonly unit: number | undefined
+  readonly durationTicks: number | undefined
   /** Its size in the pixels it's stored in, upright: what a region of it is measured in. */
   readonly width: number
   readonly height: number
@@ -66,6 +68,8 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
     shown,
     hasSound: audio !== undefined,
     origin,
+    unit: picture.unit,
+    durationTicks: picture.durationTicks,
     ...(still
       ? {}
       : { seconds, exactRate, headerRate: exactRate === undefined ? undefined : Math.round(exactRate * 1000) / 1000 }),
@@ -142,12 +146,6 @@ export const scanOf = (region: Find.Box): Find.Scan => {
   return { region, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
 }
 
-// Each frame's time as FFmpeg keeps it, a whole count of its time base: the time it prints is
-// cut to six decimals, enough to land a frame on the wrong side of a film frame's edge.
-const showinfo = /\bn:\s*(\d+)\s+pts:\s*(-?\d+)\s+pts_time:\s*(-?[\d.e+-]+)/
-const shownFor = /\bduration:\s*(\d+)\s+duration_time:\s*([\d.e+-]+)/
-const timeBase = /\bconfig in time_base:\s*(\d+)\/(\d+)/
-
 /**
  * What a scan found: each frame's time, and how it differs from the last that changed; and when the
  * picture ends, the time its last frame is shown until, which the file's length isn't when its sound
@@ -167,16 +165,19 @@ export interface Scanned {
 export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Find.Box) {
   const { width, height } = scanOf(region)
   const size = width * height
+  const unit = media.unit
+  if (unit === undefined) return yield* new MediaError({ file: media.file, reason: "its picture has no time base" })
   const child = yield* Ffmpeg.spawn([
     "-loglevel",
-    "info",
+    "error",
+    "-nostats",
     "-copyts",
     "-i",
     media.file,
     "-map",
     "0:v:0",
     "-vf",
-    `${Region.ffmpegCrop(region)},scale=${width}:${height}:flags=area,showinfo`,
+    `${Region.ffmpegCrop(region)},scale=${width}:${height}:flags=area,${Metadata.reportPts}`,
     // Every frame the file has, at its own time: none made up or dropped to fit a rate.
     "-fps_mode",
     "passthrough",
@@ -226,16 +227,9 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
     return yield* new MediaError({ file: media.file, reason: log.trim().split("\n").at(-1) ?? `ffmpeg exited ${code}` })
   }
   const times: Array<number> = []
-  const durations: Array<number> = []
-  const [, over, under] = timeBase.exec(log) ?? []
-  const base = over === undefined || under === undefined ? undefined : Number(over) / Number(under)
   for (const line of log.split("\n")) {
-    const found = showinfo.exec(line)
-    // Keep the original clock through decoding. Subtract the file start once, as playback does.
-    if (found === null) continue
-    const lasting = shownFor.exec(line)
-    times[Number(found[1])] = (base === undefined ? Number(found[3]) : Number(found[2]) * base) - (media.origin ?? 0)
-    durations[Number(found[1])] = base === undefined ? Number(lasting?.[2]) : Number(lasting?.[1]) * base
+    const tick = Metadata.reportedPts(line)
+    if (tick !== undefined) times.push(tick * unit - media.origin)
   }
   if (times.length !== steps.length || times.some((time) => !Number.isFinite(time))) {
     return yield* new MediaError({
@@ -243,15 +237,22 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
       reason: `ffmpeg gave ${steps.length} frames and ${times.length} times for them`,
     })
   }
-  // The last frame shows for as long as it says, or as long as the one before it did.
+  // The video stream can finish before the sound. Without a duration in
+  // its own clock, estimate the last interval from the one before it.
   const last = times.at(-1)
-  const lasts = durations.at(-1)
-  const before = times.length < 2 ? undefined : (last ?? 0) - (times.at(-2) ?? 0)
-  const lasting = lasts !== undefined && Number.isFinite(lasts) && lasts > 0 ? lasts : before
+  const before = times.at(-2)
+  const end = media.durationTicks === undefined ? undefined : (times[0] ?? 0) + media.durationTicks * unit
   const scanned: Scanned = {
     times,
     steps,
-    end: last === undefined || lasting === undefined ? undefined : last + lasting,
+    end:
+      last === undefined
+        ? undefined
+        : end !== undefined && end > last
+          ? end
+          : before === undefined
+            ? undefined
+            : last + (last - before),
   }
   return scanned
 }, Effect.scoped)

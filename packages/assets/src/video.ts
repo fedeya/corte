@@ -10,7 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError, spawn } from "@corte/runtime/Ffmpeg"
 import { type AssetId, location } from "./files.ts"
 import { NoFramesError, VideoDecodeError, type VideoFile, VideoUnreadableError } from "./media-files.ts"
-import { decodeSamples, probe } from "./media.ts"
+import { decodeSamples, probe, reportedPts, reportPts } from "./media.ts"
 
 const ffmpegUnavailable = (cause: unknown) => new FfmpegUnavailableError({ tool: "ffmpeg", cause })
 
@@ -88,7 +88,7 @@ export const readVideo = Effect.fnUntraced(function* (
         "-map",
         "0:v:0",
         "-vf",
-        `select='${selection(indices, ticks)}',metadata=mode=add:key=corte:value=1,metadata=mode=print:key=corte:file='pipe\\:2':direct=1,scale=${width}:${height}`,
+        `select='${selection(indices, ticks)}',${reportPts},scale=${width}:${height}`,
         "-fps_mode",
         "passthrough",
         "-frames:v",
@@ -109,7 +109,7 @@ export const readVideo = Effect.fnUntraced(function* (
       Stream.decodeText(),
       Stream.splitLines,
       Stream.filter((line) => line !== "corte=1" && line !== ""),
-      Stream.map((line) => Number(/\bpts:\s*(-?\d+)\b/.exec(line)?.[1])),
+      Stream.map(reportedPts),
       Stream.toQueue({ capacity: indices.length + 1 }),
       Scope.provide(owner),
     )
@@ -153,8 +153,9 @@ export const readVideo = Effect.fnUntraced(function* (
         Pull.catchDone(() => Effect.undefined),
         Effect.mapError(ffmpegUnavailable),
       )
-      if (pts !== ticks[index])
+      if (pts !== ticks[index]) {
         return yield* unreadable(`Expected picture at timestamp ${ticks[index]}, received ${pts}`)
+      }
       return rgba
     })
     const decoder: Decoder = { read, owner }

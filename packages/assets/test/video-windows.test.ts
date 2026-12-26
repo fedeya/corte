@@ -147,9 +147,10 @@ describe("A clip's frames", () => {
         expect([atStart?.index, atNext?.index]).toEqual([1, 2])
         expect(atStart?.start).toEqual(Duration.millis(1900))
         expect(atNext?.start).toEqual(Duration.millis(2100))
-        const around = yield* Effect.forEach([2099999999n,2100000000n,2100000001n], ns =>
-          Effect.map(straddle.frameAt(Duration.nanos(ns)),frame=>frame.index))
-        expect(around).toEqual([1,2,2])
+        const around = yield* Effect.forEach([2_099_999_999n, 2_100_000_000n, 2_100_000_001n], (ns) =>
+          Effect.map(straddle.frameAt(Duration.nanos(ns)), (frame) => frame.index),
+        )
+        expect(around).toEqual([1, 2, 2])
         expect(meanDifference(atStart?.rgba ?? new Uint8Array(), atNext?.rgba ?? new Uint8Array())).toBeGreaterThan(40)
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
@@ -255,9 +256,9 @@ it.effect(
       expect(sound.channels[0].length).toBe(44_100)
       expect(calls).toEqual(["ffprobe", "ffprobe", "ffmpeg", "ffmpeg"])
       // Matroska writes 30 fps on a millisecond clock: 0, 33, 67, 100.
-      const times = [Duration.seconds(2 / 30), ...[66999999n,67000000n,67000001n].map(Duration.nanos)]
-      const shown = yield* Effect.forEach(times, at=>Effect.map(video.frameAt(at),frame=>frame.index))
-      expect(shown).toEqual([1,1,2,2])
+      const times = [Duration.seconds(2 / 30), ...[66_999_999n, 67_000_000n, 67_000_001n].map(Duration.nanos)]
+      const shown = yield* Effect.forEach(times, (at) => Effect.map(video.frameAt(at), (frame) => frame.index))
+      expect(shown).toEqual([1, 1, 2, 2])
     }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
@@ -286,7 +287,7 @@ it.effect(
         "aac",
         file,
       ])
-      for (const fps of [24, 30000 / 1001]) {
+      for (const fps of [24, 30_000 / 1001]) {
         const loaded = yield* Assets.load(
           { fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Fractional", file)] },
           { fps, width: 320 },
@@ -294,12 +295,13 @@ it.effect(
         const clip = clipOf(loaded, file)
         if (!clip) return expect.fail("missing footage")
         expect(clip.frames).toBe(120)
-        const times = [1.7, (62 * 1001) / 120000, (62 * 1001) / 120000 - 1e-7, 0, 0.2002, 2.1]
+        const times = [1.7, (62 * 1001) / 120_000, (62 * 1001) / 120_000 - 1e-7, 0, 0.2002, 2.1]
         const frames = yield* Effect.forEach(times, (t) => clip.frameAt(Duration.seconds(t)))
         expect(frames.map((f) => f.index)).toEqual([119, 62, 61, 0, 24, 119])
-        for (const { index, rgba } of frames.slice(0, 3))
+        for (const { index, rgba } of frames.slice(0, 3)) {
           expect(meanDifference(rgba, yield* wholeFile(file, index))).toBeLessThan(1)
+        }
       }
     }).pipe(Effect.scoped, Effect.provide(services)),
-  30000,
+  30_000,
 )

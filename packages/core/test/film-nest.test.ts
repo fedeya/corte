@@ -444,6 +444,7 @@ describe("Film.nest", () => {
       start: Moment.zero,
       end: Moment.makeUnsafe("1 second"),
       from: Duration.zero,
+      to: Duration.seconds(1),
       rate: 1,
     }
     expect(Cut.nested(cut, clip, { at: Moment.zero, fps: Moment.FrameRate.make(10) })).toEqual(Option.none())

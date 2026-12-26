@@ -680,12 +680,16 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
           const duration = Span.durationOf(at, "frameAt")
           const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : info.seconds
           return frame(time).pipe(
-            Effect.map(({ index, start, ...pixels }) => ({ index: PictureIndex.make(index), start: Duration.seconds(start), ...pixels })),
+            Effect.map(({ index, start, ...pixels }) => ({
+              index: PictureIndex.make(index),
+              start: Duration.seconds(start),
+              ...pixels,
+            })),
             Effect.mapError(assetError),
           )
         }),
     }
-    videos.set(id, Object.assign(raster, { [Presentation.Key]: new Presentation.Presentation(indexAt, plan) }))
+    videos.set(id, Object.assign(raster, { [Presentation.Key]: { indexAt, plan } }))
   })
   for (const handle of options.images ?? []) yield* readImage(handle)
   for (const handle of options.videos ?? []) yield* readVideo(handle)
