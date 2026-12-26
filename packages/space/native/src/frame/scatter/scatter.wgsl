@@ -17,7 +17,7 @@ fn block(at: vec2i) -> Block {
   for (var index = 0; index < 4; index++) {
     let pixel = min(at + vec2i(index & 1, index >> 1u), limit);
     if (textureLoad(scene_aux, pixel, 0).w > 0.5) {
-      out.z = min(out.z, textureLoad(scene_depth, pixel, 0).r);
+      out.z = min(out.z, textureLoad(scene_depth, pixel, 0, 0).r);
     }
   }
   return out;

@@ -1,7 +1,7 @@
 //! Capture the same vertices as the draw, including skinning, fields, film shaders and
 //! GPU-extracted meshes. Build a binary hierarchy over runs of four triangles, bottom up.
 //! Mesh order affects pruning, never which triangles can be hit. No readback.
-use super::{Batch, Instances, Mesh, Scene, Targets, VERTEX_FLOATS, View, Volume};
+use super::{Batch, Contacts, Draw, Instances, Mesh, Scene, VERTEX_FLOATS, View, Volume};
 use crate::{
     failure,
     frame::{COUNTERS, timing},
@@ -25,7 +25,7 @@ impl Tree {
         let bytes = (4 * u64::from(leaves) + 3 * u64::from(triangles)) * 16;
         if bytes > limit {
             return Err(failure(format!(
-                "Tracing this volume's {triangles} triangles needs {bytes} bytes, beyond the GPU storage binding limit of {limit}. Reduce the mesh resolution."
+                "Tracing this batch's {triangles} triangles needs {bytes} bytes, beyond the GPU storage binding limit of {limit}. Reduce the mesh resolution."
             )));
         }
         Ok(Self { leaves, bytes })
@@ -58,28 +58,55 @@ impl Builder {
         &self,
         scene: &Scene,
         view: &View,
-        targets: &Targets,
         encoder: &mut wgpu::CommandEncoder,
         instances: &Instances,
         batch: &Batch,
         volume: &Volume,
-        behind: (&wgpu::TextureView, &wgpu::TextureView),
-        solid: bool,
-    ) -> Result<wgpu::BindGroup> {
+        contacts: Option<&Contacts>,
+    ) -> Result<wgpu::Buffer> {
         let mesh = scene.mesh(batch.mesh)?;
         let device = &scene.gpu.device;
-        let triangles = mesh.count / 3;
+        let record = contacts.is_some();
+        let product = |n: u32| {
+            n.checked_mul(batch.count).ok_or_else(|| {
+                failure(
+                    "Too many instances to trace. Reduce the mesh resolution or instance count.",
+                )
+            })
+        };
+        let triangles = product(mesh.count / 3)?;
         let tree = Tree::new(
             triangles,
             device.limits().max_storage_buffer_binding_size.into(),
         )?;
-        let count = vertex_count(mesh).max(1);
+        let count = product(vertex_count(mesh).max(1))?;
+        let words = if record {
+            8 + batch
+                .shader
+                .checked_sub(1)
+                .map_or(0, |i| scene.calls[i].program.attributes as u32)
+        } else {
+            0
+        };
+        let bytes = tree.bytes + 16 * u64::from(words) * u64::from(count);
+        let limit = device.limits().max_storage_buffer_binding_size;
+        if bytes > u64::from(limit) {
+            return Err(failure(format!(
+                "Tracing {triangles} triangles and {count} vertices needs {bytes} bytes, beyond the GPU storage binding limit of {limit}. Reduce the mesh resolution or instance count."
+            )));
+        }
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("triangle hierarchy"),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         let side = device.limits().max_texture_dimension_2d;
         let width = count.min(side);
         let height = count.div_ceil(width);
         if height > side {
             return Err(failure(format!(
-                "This volume has {count} vertices. Reduce it to at most {} on this GPU.",
+                "This batch has {count} vertices. Reduce it to at most {} on this GPU.",
                 side * side
             )));
         }
@@ -108,24 +135,58 @@ impl Builder {
                 usage: wgpu::BufferUsages::UNIFORM,
             })
         };
-        let dimensions = uniform([width, height, 0, 0]);
+        let mut first = batch.first;
+        let mut counts = &mesh.indices;
+        let mut chosen = 0;
+        if let (Some(index), Some((row, rows))) = (batch.copies, batch.chosen) {
+            let views = scene.world.copies[index].views();
+            let camera = view.bit.trailing_zeros().min(views - 1);
+            counts = scene.copy_draws[index]
+                .as_ref()
+                .ok_or_else(|| failure("missing detail counts"))?;
+            chosen = (camera * rows + row) * 5 + 1;
+            first = 0;
+        }
+        let dimensions = uniform([width, height, vertex_count(mesh), first]);
+        let layout = uniform([tree.bytes as u32 / 16, words, chosen, 0]);
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view.frame.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: scene.palette.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 19,
+                resource: dimensions.as_entire_binding(),
+            },
+        ];
+        if record {
+            entries.extend([
+                wgpu::BindGroupEntry {
+                    binding: 21,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 22,
+                    resource: counts.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 23,
+                    resource: layout.as_entire_binding(),
+                },
+            ]);
+        }
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label,
-            layout: &scene.gpu.layouts.boundary,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: view.frame.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: scene.palette.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 19,
-                    resource: dimensions.as_entire_binding(),
-                },
-            ],
+            layout: if record {
+                &scene.gpu.layouts.record
+            } else {
+                &scene.gpu.layouts.boundary
+            },
+            entries: &entries,
         });
         let timed = timing::slot();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -150,8 +211,14 @@ impl Builder {
             instances,
             [batch],
             Some(view),
-            true,
+            Draw::Vertices,
             |_, shader| {
+                if let Some(pipelines) = contacts {
+                    return shader
+                        .map_or(pipelines, |s| &s.contacts)
+                        .record
+                        .get(true, false);
+                }
                 shader
                     .and_then(|s| s.volume.as_ref())
                     .unwrap_or(volume)
@@ -161,12 +228,6 @@ impl Builder {
         )?;
         drop(pass);
         let label = Some("volume bounds");
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label,
-            size: tree.bytes,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
         let timed = timing::slot();
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label,
@@ -174,14 +235,23 @@ impl Builder {
         });
         pass.set_pipeline(&self.0);
         let layout = self.0.get_bind_group_layout(0);
-        // How this draw's triangles are wound, whether the picture behind them blends surfaces
-        // along their edges, and whether it has any solid.
-        let flags = u32::from(batch.mirrored)
-            | u32::from(targets.size.samples > 1) << 1
-            | u32::from(solid) << 2;
+        let flags = u32::from(batch.mirrored) | (u32::from(batch.double_sided) << 1);
         for level in (0..=tree.leaves.ilog2()).rev() {
             let nodes = 1 << level;
-            let params = uniform([nodes, tree.leaves, triangles, flags]);
+            let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label,
+                contents: bytemuck::cast_slice(&[
+                    nodes,
+                    tree.leaves,
+                    triangles,
+                    flags,
+                    mesh.count,
+                    vertex_count(mesh),
+                    0,
+                    0,
+                ]),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label,
                 layout: &layout,
@@ -211,7 +281,7 @@ impl Builder {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         drop(pass);
-        Ok(scene.bind_frame(&view.frame, targets, Some(behind), None, Some(&buffer)))
+        Ok(buffer)
     }
 }
 

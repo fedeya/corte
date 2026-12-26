@@ -104,6 +104,7 @@ enum Alpha {
 
 pub(super) struct Surface {
     pub(super) solid: scene::Lit,
+    pub(super) contacts: scene::Contacts,
     pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
     pub(super) transmission: Option<scene::Lit>,
@@ -195,8 +196,7 @@ const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in
   roughness = clamp(painted.roughness, 0.02, 1.0);
   metalness = clamp(painted.metalness, 0.0, 1.0);";
 
-const COMPOSITE: &str = "let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
+const COMPOSITE: &str = "let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
 
 // A surface-only discard leaves an invisible caster behind. Inspect the parsed
 // statements so comments and local names never trigger the diagnostic. Follow
@@ -266,6 +266,8 @@ impl Definition {
         let mut fields = String::new();
         let mut members = String::new();
         let mut outputs = String::new();
+        let mut record = String::new();
+        let mut restore = String::new();
         let mut load = String::new();
         let mut read = Vec::new();
         if !shadow {
@@ -289,6 +291,13 @@ impl Definition {
             writeln!(outputs, "  out.filmAttr{i} = values.{name};").unwrap();
             let components: Vec<_> = (0..*size).map(|j| format!("filmColumn{i}[{row} * {size}u + {j}u]")).collect();
             writeln!(load, "  values.{name} = {ty}({});", components.join(", ")).unwrap();
+            let swizzle = &"xyzw"[..*size];
+            let slot = 8 + i;
+            for (j, component) in swizzle.chars().enumerate() {
+                let part = if *size == 1 { String::new() } else { format!("[{j}]") };
+                writeln!(record, "records[at+{slot}u].{component} = in.filmAttr{i}{part};").unwrap();
+            }
+            writeln!(restore, "out.filmAttr{i} = field(ids, weights, {slot}u).{swizzle};").unwrap();
             read.push(format!("in.filmAttr{i}"));
         }
         writeln!(source, "{declarations}struct FilmAttributes {{\n{members}}}
@@ -299,6 +308,8 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
 {load}  return values;
 }}").unwrap();
         *source = source.replace("// @film-fields", &fields)
+            .replace("// @record-fields", &record)
+            .replace("// @read-fields", &restore)
             .replace("// @film-varyings", &format!("let values = filmAttributes(vertex, instance);\n  {outputs}"))
             .replace("/*@vertex-attributes*/", ", filmAttributes(vertex, instance)")
             .replace("/*@fragment-attributes*/", &format!(", FilmAttributes({})", read.join(", ")));
@@ -544,6 +555,9 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
         }
         let miss = |k: usize| format!("atomicAdd(&filmStatus[{k}u], 1u);");
         source.push_str(&data::source(&self.inputs, &data::Reach { values: "filmValues", base: &base, pictures: &pictures, level: vertex_sampling, miss: counts.then_some(&miss as &dyn Fn(usize) -> String) }));
+        if !shadow_pass && self.post.is_none() {
+            source = source.replace("textureSample(filmMap", "surface_sample(filmMap");
+        }
         self.columns(&mut source, shadow_pass)?;
         // Store original offsets separately. Compiler messages should name the author's lines.
         // Each entry spans from its first line to its last, the closing lines of a block included.
@@ -659,7 +673,47 @@ fn filmComposite(input: FilmCompositeInput, original: {ty}, params: FilmParams) 
                 }
             }
         }
+        // A discard in the cutout (including a linked helper) rejects one
+        // triangle, not the entire ray. Only rewrite parsed kill statements.
+        if !shadow_pass && cutout.is_some() {
+            let mut kills = Vec::new();
+            for (_, function) in module.functions.iter() {
+                if function.name.as_deref().is_some_and(|name| name == "filmCutout" || name.starts_with(link::PREFIX)) {
+                    let mut sites = Vec::new();
+                    kill_sites(&function.body, &mut sites);
+                    kills.extend(sites.into_iter().map(|at| (at, function.result.is_none())));
+                }
+            }
+            kills.sort_unstable();
+            for (at, void) in kills.into_iter().rev() {
+                let reject = if void { "if (!tracing) { discard; } rejected = true; return" }
+                    else { "if (!tracing) { discard; } rejected = true" };
+                source.replace_range(at..at + "discard".len(), reject);
+            }
+        }
         Ok((source, reads))
+    }
+}
+
+fn kill_sites(block: &naga::Block, sites: &mut Vec<usize>) {
+    use naga::Statement;
+    for (statement, span) in block.span_iter() {
+        match statement {
+            Statement::Kill => sites.push(span.to_range().unwrap().start),
+            Statement::Block(block) => kill_sites(block, sites),
+            Statement::If { accept, reject, .. } => {
+                kill_sites(accept, sites);
+                kill_sites(reject, sites);
+            }
+            Statement::Switch { cases, .. } => {
+                for case in cases { kill_sites(&case.body, sites); }
+            }
+            Statement::Loop { body, continuing, .. } => {
+                kill_sites(body, sites);
+                kill_sites(continuing, sites);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -757,6 +811,7 @@ impl Stage {
                 solid.get(1, false, false);
                 Pipeline::Surface(Box::new(Surface {
                     solid,
+                    contacts: things.contacts(),
                     layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),
                     clear_depth: things.pane(scene::Mode::ClearDepth),
@@ -1119,7 +1174,7 @@ mod tests {
             let vertex = sources.vertex.unwrap();
             assert!(vertex.contains("let changed = filmVertex("));
             assert!(vertex.contains("textureSampleLevel(filmMap0"));
-            assert!(sources.shared.contains("textureSample(filmMap0"));
+            assert!(sources.shared.contains(if shadows { "textureSample(filmMap0" } else { "surface_sample(filmMap0" }));
             assert!(sources.shared.contains("filmCutout(FilmPoint("));
             assert_eq!(sources.shared.contains("filmSurface("), !shadows);
             assert_eq!(sources.shared.contains("filmComposite("), !shadows);

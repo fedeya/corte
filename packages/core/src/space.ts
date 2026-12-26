@@ -652,8 +652,8 @@ export const Material = Schema.Struct({
   /**
    * Fraction of the nonmetallic base that transmits light, from 0 (opaque) to 1 (glass).
    * The base color tints the view behind the surface, unless a `volume` colors it, and roughness
-   * blurs it. Unlit and matte surfaces do not transmit. Each camera samples its own already drawn
-   * image. 0 by default, and 1 with a `volume`.
+   * blurs it. Unlit and matte surfaces do not transmit. A thin pane samples the image already drawn
+   * by its camera. 0 by default, and 1 with a `volume`.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -695,12 +695,10 @@ export const Material = Schema.Struct({
    *
    * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
    * it itself. The view bends once at entry. Instead of reading `thickness`, corte measures
-   * the ray through the placed triangles, stopping at an opaque surface it finds in the camera
-   * image. Use a closed shell wound outward in one material draw, or a single open surface
-   * like a sea over its bed. With no exit, the search for a visible bed covers 1,000 world
-   * units. A bed the bent view loses past the picture's edge or behind an object goes on as a plane,
-   * and with nothing behind it the medium has no end. Seen from inside, as under
-   * the sea, it doesn't fill the view: give the world a fog there.
+   * the ray through the placed triangles. It stops at the first opaque surface it hits,
+   * including hidden and offscreen objects within the view's depth range. Use a closed shell
+   * wound outward in one material draw, or a single open surface like a sea over its bed.
+   * Without a bed or an exit the medium has no end. For a camera inside it, use world fog.
    *
    * Like a layer, it's merged over the volume before it, a thing's or its model's. A part left out
    * stays as it was, so one that says only its `scattering` keeps the `absorption` under it. `false`

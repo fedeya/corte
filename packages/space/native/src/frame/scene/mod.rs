@@ -3,6 +3,8 @@
 //! vertex and an instance.
 
 mod boundary;
+pub(super) mod contact;
+pub(super) use contact::Contacts;
 pub(super) use boundary::Builder;
 
 use std::borrow::Cow;
@@ -33,7 +35,7 @@ pub(crate) fn scene_source() -> String {
             include_str!("iridescence.wgsl"), "\n",
             include_str!("sheen.wgsl"), "\n",
             include_str!("../scatter/light.wgsl"), "\n",
-            include_str!("boundary.wgsl"), "\n",
+            include_str!("boundary.wgsl"), "\n", include_str!("trace.wgsl"), "\n", include_str!("contact.wgsl"), "\n",
             include_str!("volume.wgsl"), "\n",
             include_str!("transmission.wgsl"), "\n",
             include_str!("dispersion.wgsl"),
@@ -60,6 +62,8 @@ struct Maker {
     transmission: wgpu::PipelineLayout,
     volume: wgpu::PipelineLayout,
     boundary: wgpu::PipelineLayout,
+    record: wgpu::PipelineLayout,
+    contact: wgpu::PipelineLayout,
 }
 
 /// A pipeline made the first time it's asked for.
@@ -128,6 +132,9 @@ pub(super) enum Mode {
     Blend,
     Transmission,
     Boundary,
+    Record,
+    Contact,
+    Launch,
     /// The depths of a volume's first surface at each sample, which `Volume` then draws.
     First,
     Volume,
@@ -157,7 +164,7 @@ impl Things {
                 immediate_size: 0,
             })
         };
-        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission), volume: layout(&layouts.volume), boundary: layout(&layouts.boundary) };
+        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission), volume: layout(&layouts.volume), boundary: layout(&layouts.boundary), record: layout(&layouts.record), contact: layout(&layouts.contact) };
         Things { maker: Arc::new(maker) }
     }
 
@@ -169,8 +176,12 @@ impl Things {
         Pane { maker: self.maker.clone(), mode, made: Default::default() }
     }
 
+    pub(super) fn contacts(&self) -> Contacts {
+        Contacts { record: self.pane(Mode::Record), shade: self.pane(Mode::Contact) }
+    }
+
     pub(super) fn volume(&self) -> Volume {
-        Volume { boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: self.lit(Mode::Volume) }
+        Volume { launch: self.lit(Mode::Launch), boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: self.lit(Mode::Volume) }
     }
 
     pub(super) fn layers(&self) -> Layers {
@@ -179,6 +190,7 @@ impl Things {
 }
 
 pub(super) struct Volume {
+    pub(super) launch: Lit,
     boundary: Pane,
     pub(super) first: Lit,
     pub(super) transmission: Lit,
@@ -190,6 +202,8 @@ impl Maker {
             Mode::Transmission => &self.transmission,
             Mode::Volume => &self.volume,
             Mode::Boundary => &self.boundary,
+            Mode::Record => &self.record,
+            Mode::Contact => &self.contact,
             _ => &self.frame,
         };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -198,6 +212,7 @@ impl Maker {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
+        let rays = [const { Some(wgpu::ColorTargetState { format: DEPTH_VIEW, blend: None, write_mask: wgpu::ColorWrites::ALL }) }; 8];
         let boundary_targets = [Some(wgpu::TextureFormat::Rgba32Float.into())];
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
         let clear_depth_targets = [Some(DEPTH_VIEW.into()), Some(NORMAL.into())];
@@ -215,6 +230,8 @@ impl Maker {
             _ => cull.then_some(wgpu::Face::Back),
         };
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
+        let points = matches!(mode, Mode::Boundary | Mode::Record);
+        let inputs = buffers(&vertex, &instance);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
@@ -223,13 +240,13 @@ impl Maker {
                 _ => "solid",
             }),
             layout: Some(layout),
-            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some(if mode == Mode::Boundary { "vs_boundary" } else { "vs_scene" }), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
-            primitive: wgpu::PrimitiveState { topology: if mode == Mode::Boundary { wgpu::PrimitiveTopology::PointList } else { wgpu::PrimitiveTopology::TriangleList }, front_face, cull_mode, ..Default::default() },
+            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some(match mode { Mode::Boundary => "vs_boundary", Mode::Record => "vs_record", Mode::Contact => "vs_contact", _ => "vs_scene" }), compilation_options: Default::default(), buffers: if mode == Mode::Contact { &[] } else { &inputs } },
+            primitive: wgpu::PrimitiveState { topology: if points { wgpu::PrimitiveTopology::PointList } else { wgpu::PrimitiveTopology::TriangleList }, front_face, cull_mode, ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
-            depth_stencil: (mode != Mode::Boundary).then_some(wgpu::DepthStencilState {
+            depth_stencil: (!points).then_some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
-                depth_compare: Some(if mode == Mode::Volume { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::Greater }),
+                depth_compare: Some(if mode == Mode::Contact { wgpu::CompareFunction::Less } else if mode == Mode::Volume { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::Greater }),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -241,6 +258,9 @@ impl Maker {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
                     Mode::Boundary => "fs_boundary",
+                    Mode::Record => "fs_record",
+                    Mode::Contact => "fs_contact",
+                    Mode::Launch => "fs_launch",
                     Mode::First => "fs_first",
                     Mode::Volume if counted => "fs_count_volume",
                     Mode::Volume => "fs_filled",
@@ -254,7 +274,8 @@ impl Maker {
                 }),
                 compilation_options: Default::default(),
                 targets: match mode {
-                    Mode::Boundary => &boundary_targets,
+                    Mode::Boundary | Mode::Record | Mode::Contact => &boundary_targets,
+                    Mode::Launch => &rays,
                     Mode::First => &[],
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
@@ -286,14 +307,18 @@ pub(super) struct Batch {
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
     pub(super) volume: bool,
+    optics: f32,
     /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
     copies: Option<usize>,
     /// For a template row inside levels of detail, which row of how many: each view draws the
     /// copies that chose its level, as many as the GPU counted into the view's indirect draw.
     chosen: Option<(u32, u32)>,
     first: u32,
-    count: u32,
+    pub(super) count: u32,
 }
+
+#[derive(Clone, Copy)]
+enum Draw { Mesh, Vertices, Contact }
 
 /// Where a template row's copies are drawn from: the copies it belongs to, and the run of their rows.
 #[derive(Clone, Copy)]
@@ -328,7 +353,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         let volume = transmits && row.flags as u32 & VOLUME != 0;
         match batches.last_mut() {
             Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, volume, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
+            _ => batches.push(Batch { optics: row.optics, mesh, points, shader, layer, views, transmits, volume, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
         }
     }
     for (row, copied) in copied {
@@ -341,6 +366,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
             views: row.views as u32,
             transmits: false,
             volume: false,
+            optics: row.optics,
             texture: row.texture as i32,
             normal_map: row.normal_map as i32,
             mirrored: row.flags as u32 & MIRRORED != 0,
@@ -352,13 +378,6 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         });
     }
     (batches, data)
-}
-
-/// Whether there's a volume among `instances`, and something solid the view into it looks for.
-pub(super) fn volumes(instances: &[Instance]) -> (bool, bool) {
-    let has = |flag| move |row: &Instance| row.flags as u32 & flag != 0;
-    let fills = instances.iter().any(has(VOLUME));
-    (fills, fills && !instances.iter().all(has(CLEAR)))
 }
 
 /// Where the captures' rows start in the exposure's palette, a matrix a row: after its own.
@@ -456,6 +475,7 @@ pub(super) struct Scene<'a> {
     pub(super) solids: Instances,
     pub(super) clears: Instances,
     /// Transparent rows paired with their posed centers, only for secondary views.
+    palette_words: &'a [f32],
     clear_rows: Vec<&'a Instance>,
 }
 
@@ -546,6 +566,7 @@ impl<'a> Scene<'a> {
             .collect::<Result<Vec<_>>>()?;
         let lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
         Ok(Scene {
+            palette_words: &exposure.palette,
             gpu,
             world,
             meshes,
@@ -596,10 +617,10 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
-        self.bind_frame(frame, shadows, behind, volume, None)
+        self.bind_frame(frame, shadows, behind, volume, None, None)
     }
 
-    fn bind_frame(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>, boundary: Option<&wgpu::Buffer>) -> wgpu::BindGroup {
+    pub(super) fn bind_frame(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>, boundary: Option<&wgpu::Buffer>, contacts: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
@@ -615,9 +636,12 @@ impl<'a> Scene<'a> {
         entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));
         let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
         entries.push(wgpu::BindGroupEntry { binding: CAPTURES_BINDING, resource: wgpu::BindingResource::TextureView(captures) });
+        let depth;
         let layout = if let Some((color, auxiliary)) = behind {
-            // A volume searches the solid depths by their levels, which only it reads.
-            let depths = shadows.depth_levels.as_ref().filter(|_| boundary.is_some()).map_or(&shadows.depth_view, |levels| &levels.whole);
+            depth = shadows.depth_view.texture().create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default()
+            });
+            let depths = contacts.unwrap_or(&depth);
             for (binding, view) in [(11, color), (12, depths), (13, auxiliary)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
             }
@@ -627,6 +651,10 @@ impl<'a> Scene<'a> {
             } else {
                 &gpu.layouts.transmission
             }
+        } else if let (Some(tree), Some(rays)) = (boundary, contacts) {
+            entries.push(wgpu::BindGroupEntry { binding: 18, resource: tree.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(rays) });
+            &gpu.layouts.contact
         } else {
             entries.push(wgpu::BindGroupEntry { binding: AMBIENT_BINDING, resource: wgpu::BindingResource::TextureView(volume.unwrap_or(&shadows.occlusion)) });
             &gpu.layouts.frame
@@ -709,16 +737,16 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn draw_batches<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
-        self.draw_geometry(pass, instances, batches, view, false, pick)
+        self.draw_geometry(pass, instances, batches, view, Draw::Mesh, pick)
     }
 
-    fn draw_geometry<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, vertices: bool, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
+    fn draw_geometry<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, draw: Draw, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
         let mut bound: Option<Option<usize>> = None;
         for batch in batches {
             if view.is_some_and(|v| !v.sees(batch)) {
                 continue;
             }
-            if bound != Some(batch.copies) {
+            if !matches!(draw, Draw::Contact) && bound != Some(batch.copies) {
                 let rows = match batch.copies {
                     Some(index) => self.copies.get(index).ok_or_else(|| failure(format!("no copies {index}")))?.slice(..),
                     None => instances.buffer.slice(..),
@@ -750,23 +778,34 @@ impl<'a> Scene<'a> {
             };
             pass.set_bind_group(2, surface, &[]);
             pass.set_bind_group(3, &self.material(batch.normal_map)?.group, &[]);
+            if matches!(draw, Draw::Contact) {
+                pass.draw(0..3, 0..1);
+                super::COUNTERS.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                continue;
+            }
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             match (batch.copies, batch.chosen) {
-                _ if vertices => pass.draw(0..boundary::vertex_count(mesh), batch.first..batch.first + 1),
+
                 (Some(index), Some((row, rows))) => {
                     // The view's run of this row's copies, as many as chose it: a shadow casts what
                     // the camera chose, as rows' levels do.
                     let views = self.world.copies.get(index).map_or(1, |copies| copies.views());
                     let view = view.map_or(0, |v| v.bit.trailing_zeros()).min(views - 1);
+                    let draw_kind = draw;
                     let draw = u64::from(view * rows + row);
                     let row_bytes = (super::compute::COPY_ROW_FLOATS * 4) as u64;
                     let buffer = self.copies.get(index).ok_or_else(|| failure(format!("no copies {index}")))?;
                     let draws = self.copy_draws.get(index).and_then(Option::as_ref).ok_or_else(|| failure(format!("no draws for copies {index}")))?;
                     pass.set_vertex_buffer(1, buffer.slice(draw * u64::from(batch.count) * row_bytes..));
                     bound = None;
-                    pass.draw_indexed_indirect(draws, draw * 20);
+                    if matches!(draw_kind, Draw::Vertices) {
+                        pass.draw(0..boundary::vertex_count(mesh), 0..batch.count);
+                    } else {
+                        pass.draw_indexed_indirect(draws, draw * 20);
+                    }
                 }
+                _ if matches!(draw, Draw::Vertices) => pass.draw(0..boundary::vertex_count(mesh), batch.first..batch.first + batch.count),
                 _ => pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count),
             }
             super::COUNTERS.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

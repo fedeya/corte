@@ -4,8 +4,10 @@ struct Level {
   nodes: u32,
   leaves: u32,
   triangles: u32,
-  // Mirrored 1, over a picture with blended edges 2, with something solid in it 4 (boundary.rs).
+  // Mirrored 1, two-sided 2 (boundary.rs).
   flags: u32,
+  indices: u32,
+  vertices: u32,
 }
 @group(0) @binding(0) var<uniform> level: Level;
 @group(0) @binding(1) var positions: texture_2d<f32>;
@@ -25,7 +27,7 @@ fn bounds(@builtin(global_invocation_id) id: vec3u) {
     let width = textureDimensions(positions).x;
     let end = min((id.x + 1u) * 12u, level.triangles * 3u);
     for (var i = id.x * 12u; i < end; i++) {
-      let v = indices[i];
+      let v = indices[i % level.indices] + (i / level.indices) * level.vertices;
       let p = textureLoad(positions, vec2u(v % width, v / width), 0);
       tree[4u * level.leaves + i] = p;
       low = min(low, p.xyz);

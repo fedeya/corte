@@ -76,7 +76,7 @@ const crossed = (mid: number, [x, y]: readonly [number, number]) => {
 }
 
 it.effect.skipIf(!spaceReady)(
-  "meets what's in every pixel the bent view crosses, whichever way it goes, and in no other",
+  "meets a card in each crossed pixel only when its geometry covers the bent ray, in every direction",
   () =>
     Effect.gen(function* () {
       const mid = 32
@@ -142,8 +142,10 @@ it.effect.skipIf(!spaceReady)(
             wrong.push(`${what} ${x - mid},${y - mid} at ${roll} degrees, ${projection.kind}`)
           for (const { x, y, from, to } of path.slice(1)) {
             const middle = (from + to) / 2
-            // A card in this pixel only, where the view is halfway through it.
-            if (to - from > 0.03 && !(yield* meets(x, y, middle))) said("passed over", x, y)
+            // A 0.95 pixel card leaves a gap along every edge. At the
+            // midpoint of a short corner crossing the ray can be in that gap.
+            const inside = Math.max(Math.abs(x - mid - way[0] * middle), Math.abs(y - mid - way[1] * middle)) <= 0.475
+            if ((yield* meets(x, y, middle)) !== inside) said(inside ? "passed over" : "met", x, y)
             // The same card in the pixel beside it, which the view never comes to.
             const beside = Math.abs(way[0]) > Math.abs(way[1]) ? [x, y + 2] : [x + 2, y]
             const [i = 0, j = 0] = beside
