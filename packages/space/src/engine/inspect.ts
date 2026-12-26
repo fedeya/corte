@@ -82,8 +82,6 @@ const optical = (m: Space.Material | undefined) =>
   m?.thickness !== undefined ||
   m?.opacity !== undefined ||
   m?.dispersion !== undefined
-const layering = (m: Space.Material | undefined) =>
-  m?.anisotropy !== undefined || m?.iridescence !== undefined || m?.sheen !== undefined
 const mapNames = [
   [LayerMaps.anisotropy | LayerMaps.anisotropyStrength, "anisotropyMap"],
   [LayerMaps.iridescence, "iridescenceMap"],
@@ -118,8 +116,13 @@ const inspectSurfaces = (
   optics: Array<Optics>,
   layers: Array<Layered>,
   unread: Array<Unread>,
+  shadows: {
+    readonly blended: ReadonlySet<string>
+    readonly low: number
+    readonly high: number
+    readonly surfaces: Array<NonNullable<SpatialContents["shadowSurfaces"]>[number]>
+  },
   inherited?: Group["reflections"],
-  lit = false,
 ) => {
   const edits = Object.values(thing.materials ?? {})
   const named = edits.some(
@@ -129,19 +132,6 @@ const inspectSurfaces = (
       paint.reflections !== undefined ||
       paint.ambient !== undefined,
   )
-  if (
-    !named &&
-    !lit &&
-    (thing.reflections ?? inherited) !== "surroundings" &&
-    !mirrorSettings(thing.reflections ?? inherited) &&
-    !thing.material?.shader &&
-    !optical(thing.material) &&
-    !layering(thing.material) &&
-    !edits.some((paint) => optical(paint) || layering(paint)) &&
-    !mesh?.surfaces?.some((run) => optical(run.material) || layering(run.material) || run.unread !== undefined)
-  ) {
-    return undefined
-  }
   const runs = mesh ? runsOf(mesh) : undefined
   if (runs && Result.isFailure(runs)) return new Map<string | undefined, boolean>()
   const surfaces = new Map<string | undefined, boolean>()
@@ -152,6 +142,27 @@ const inspectSurfaces = (
     const { call, override } = bindingOf(thing, run?.name, inherited, at)
     const outer = materialOver(override, thing.material)
     const m = materialOver(outer, run?.material)
+    const finish = finishOf(
+      outer,
+      m,
+      { roughness: run?.roughnessMap !== undefined, metalness: run?.metalnessMap !== undefined },
+      !!call,
+    )
+    if (shadows.high > 0) {
+      const participation = Shadows.participation(thing, {
+        unlit: !!m?.unlit,
+        blends: !!call && shadows.blended.has(call.name),
+        transmission: finish.transmission,
+      })
+      const opacity = m?.opacity ?? 1
+      const low = participation.casting(opacity * shadows.low)
+      const high = participation.casting(opacity * shadows.high)
+      shadows.surfaces.push({
+        at: run?.name === undefined ? at : at + ".materials." + run.name,
+        cast: low.cast === high.cast ? low.cast : "material",
+        receive: participation.receive,
+      })
+    }
     surfaces.set(key, surfaces.get(key) === true || !m?.unlit)
     const which = run?.name === undefined ? {} : { surface: run.name }
     if (run?.unread !== undefined && run.unread.length > 0) unread.push({ at, ...which, notes: run.unread })
@@ -209,19 +220,7 @@ const inspectSurfaces = (
       })
     }
     if (!m || !optical(m)) continue
-    const {
-      transmission: amount,
-      variable,
-      metalness,
-      ior,
-      thickness,
-      roughness,
-    } = finishOf(
-      outer,
-      m,
-      { roughness: run?.roughnessMap !== undefined, metalness: run?.metalnessMap !== undefined },
-      !!call,
-    )
+    const { transmission: amount, variable, metalness, ior, thickness, roughness } = finish
     optics.push({
       at,
       copies,
@@ -309,7 +308,12 @@ const throughCopies =
     }, view)
 
 export const inspectWorld =
-  (world: World<string, string>, pieces: WeakMap<Thing, Piece>, buffers?: Clouds.Buffers): InspectWorld =>
+  (
+    world: World<string, string>,
+    pieces: WeakMap<Thing, Piece>,
+    buffers: Clouds.Buffers,
+    blended: ReadonlySet<string>,
+  ): InspectWorld =>
   (inputs, models, shape) => {
     // The picture's width over its height, square when the layout can't say.
     const aspect = shape !== undefined && Number.isFinite(shape) && shape > 0 ? shape : 1
@@ -395,6 +399,7 @@ export const inspectWorld =
       around = false,
       // Among copies placed on the GPU from columns, how their parts with levels are measured.
       counting?: Counting,
+      varying = false,
     ): ReflectionUse => {
       let held = 0
       let readsParent = false
@@ -474,19 +479,34 @@ export const inspectWorld =
           }
           let reader: number | undefined
           if (visible > 0) {
-            if (thing.shadow !== undefined) {
-              shadowSurfaces.push({
-                at,
-                cast: Shadows.casting(thing.shadow) ?? "material",
-                receive: Shadows.receives(thing.shadow),
-              })
-            }
-            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, layers, unread, inherited, lit)
             const empty = typeof shape !== "string" && shape.kind === "points" && shape.count === 0
-            if (!empty && surfaces?.size !== 0) held++
+            // Casting is monotone in opacity. Only the two extremes can change the
+            // answer for a batch. A detail level casts only for the main camera.
+            let low = 1
+            let high = empty ? 0 : 1
+            if (!empty && varying && counting?.exact !== false) {
+              high = 0
+              ;(counting?.path ?? placements)((_, paint) => {
+                low = Math.min(low, paint.opacity)
+                high = Math.max(high, paint.opacity)
+              }, views[0]?.view)
+            }
+            const surfaces = inspectSurfaces(
+              thing,
+              mesh,
+              nodes,
+              at,
+              visible,
+              optics,
+              layers,
+              unread,
+              { blended, low, high, surfaces: shadowSurfaces },
+              inherited,
+            )
+            if (!empty && surfaces.size !== 0) held++
             let captured = false
             let litHere = false
-            for (const [surface, shaded] of surfaces ?? []) {
+            for (const [surface, shaded] of surfaces) {
               const here = surface === undefined ? at : at + ".materials." + surface
               const { call, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
               const source = shaded ? reflectionSource(mode, override?.reflections, lighting) : "sky"
@@ -640,6 +660,7 @@ export const inspectWorld =
         const placed = "things" in thing ? thing.copies : undefined
         const copied = "levels" in thing ? undefined : thing.placements
         const hasTravel = moving || !!copied?.some((row) => row.spriteTravel !== undefined)
+        const varies = varying || "levels" in thing || !!copied?.some((row) => Groups.coverage(row) < 1)
         const authored = placed?.count ?? copied?.length
         const copies = parent * (authored ?? 1)
         // Copies placed on the GPU have no place here: what reads a copy's place reads none.
@@ -673,6 +694,7 @@ export const inspectWorld =
                   return { path: throughCopies(placements, thing, rows), exact, scaled }
                 })()
               : counting && { ...counting, path: Pass.under(counting.path, thing, variant, level) },
+            varies,
           )
           held += nested.held * active
           // The nearest group that sees what's round it serves its things' reflections and light
@@ -861,9 +883,7 @@ export const inspectWorld =
     // Match the renderer's sun and lamp order, with or without scattering.
     const scatter = world.fog?.scatter
     const light = world.light || undefined
-    const sunless =
-      world.light === false ||
-      ((world.sky?.kind === "panorama" || !!world.importedLights?.length) && light === undefined)
+    const sunless = !Shadows.hasSun(world)
     const report = (settings: ReturnType<typeof Shadows.settings>) =>
       settings
         ? {
@@ -917,9 +937,7 @@ export const inspectWorld =
       scatter === undefined ? undefined : { strength: scatter.strength ?? 1, forward: scatter.forward ?? 0.2, lights }
     return {
       ...(shadowSurfaces.length ? { shadowSurfaces } : {}),
-      ...(world.lights?.length || light?.shadow !== undefined || scattering || importedLights?.length
-        ? { lights }
-        : {}),
+      ...(lights.length || scattering ? { lights } : {}),
       ...(scattering === undefined ? {} : { scattering }),
       ...(batches.length === 0 ? {} : { spatialBatches: batches }),
       ...(shapes.length === 0 ? {} : { shapes }),

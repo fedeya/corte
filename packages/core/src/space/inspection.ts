@@ -368,7 +368,7 @@ export interface SpatialContents {
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */
   readonly importedLights?: ReadonlyArray<Lamp>
-  /** Explicit mesh choices at the first shutter sample. Material means each run follows its finish and opacity. */
+  /** Effective choices per surface at the first shutter sample. Copies with different casting values report "material". */
   readonly shadowSurfaces?: ReadonlyArray<{
     readonly at: string
     readonly cast: boolean | "material"
