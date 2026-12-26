@@ -43,6 +43,8 @@ struct Definition {
 /// A program that writes columns, run once an exposure over the elements its call counts.
 #[derive(Deserialize)]
 struct ComputeStage {
+    // Optional helper functions for indexing the program's first input list.
+    index: Option<String>,
     wgsl: String,
     outputs: Vec<Output>,
 }
@@ -119,10 +121,15 @@ pub(super) enum Reads {
     Depth,
 }
 
+pub(super) struct ComputePipelines {
+    pub(super) index: Option<[wgpu::ComputePipeline; 2]>,
+    pub(super) main: wgpu::ComputePipeline,
+}
+
 pub(super) enum Pipeline {
     Surface(Box<Surface>),
     Post(wgpu::RenderPipeline, Reads),
-    Compute(wgpu::ComputePipeline),
+    Compute(ComputePipelines),
     Simulation(Arc<super::simulate::Pipelines>),
 }
 
@@ -367,6 +374,36 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
             let declaration = &self.declarations[i];
             spans.push((declaration.name.clone(), source.lines().count() + 1, declaration.wgsl.lines().count().max(1)));
             writeln!(source, "{}", link::linked_source(&self.declarations, i)).unwrap();
+        }
+        if let Some(index) = &stage.index {
+            if !matches!(self.inputs.as_slice(), [data::Input::List { .. }, ..]) {
+                return Err(failure(format!(
+                    "{}: an indexed compute requires a list as its first input",
+                    self.name
+                )));
+            }
+            // One head per output and one link per row of the first list. Clear and build are separate
+            // dispatches so every reader sees the completed chains in stable order.
+            writeln!(
+                source,
+                "@group(0) @binding({}) var<storage, read_write> filmB: array<atomic<u32>>;
+{index}
+@compute @workgroup_size({WORKGROUP})
+fn filmClear(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+  let i = id.x + id.y * groups.x * {WORKGROUP}u;
+  let heads = u32(filmValues[{header}].x);
+  if (i < arrayLength(&filmB)) {{ atomicStore(&filmB[i], arrayLength(&filmB) - heads); }}
+}}
+@compute @workgroup_size({WORKGROUP})
+fn filmBuild(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+  let i = id.x + id.y * groups.x * {WORKGROUP}u;
+  let heads = u32(filmValues[{header}].x);
+  let rows = arrayLength(&filmB) - heads;
+  if (i < rows) {{ filmInsert(i, rows, heads); }}
+}}",
+                status + 1
+            )
+            .unwrap();
         }
         let first = source.lines().count() + 3;
         write!(source, "fn filmCompute(input: FilmElement, params: FilmParams, attributes: FilmAttributes) -> FilmOutputs {{\n  var output: FilmOutputs;\n{}\n  return output;\n}}\n", own(&stage.wgsl)).unwrap();
@@ -760,7 +797,8 @@ impl Stage {
         if let Some(problem) = data::issue(&def.inputs) {
             return Err(failure(format!("{}: {problem}", def.name)));
         }
-        let buffers = 2 + def.attributes.len() + stage.outputs.len();
+        let buffers =
+            2 + def.attributes.len() + stage.outputs.len() + usize::from(stage.index.is_some());
         let most = device.limits().max_storage_buffers_per_shader_stage as usize;
         if stage.outputs.is_empty() || buffers > most {
             return Err(failure(format!("{}: give a compute program one or more outputs, and at most {} attributes and outputs together on this GPU", def.name, most.saturating_sub(2))));
@@ -777,14 +815,23 @@ impl Stage {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(&def.name), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(&def.name), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(&def.name),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some("filmMain"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let compile = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(&def.name),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let pipeline = ComputePipelines {
+            index: stage
+                .index
+                .as_ref()
+                .map(|_| [compile("filmClear"), compile("filmBuild")]),
+            main: compile("filmMain"),
+        };
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("{}: {error}", def.name)));
         }
@@ -969,7 +1016,20 @@ mod tests {
             surface: None,
             composite: None,
             post: None,
-            compute: Some(ComputeStage { wgsl: wgsl.into(), outputs: vec![Output { name: "position".into(), size: 3 }, Output { name: "fade".into(), size: 1 }] }),
+            compute: Some(ComputeStage {
+                index: None,
+                wgsl: wgsl.into(),
+                outputs: vec![
+                    Output {
+                        name: "position".into(),
+                        size: 3,
+                    },
+                    Output {
+                        name: "fade".into(),
+                        size: 1,
+                    },
+                ],
+            }),
             simulation: None,
             declarations: vec![],
             uses: Default::default(),
@@ -984,6 +1044,24 @@ mod tests {
         assert!(source.contains("filmOut1[index * 1u + 0u] = v0;"));
         assert!(source.contains("(u32(header.z) & 2u) != 0u"));
         assert!(source.contains("attributes.home = vec3f(filmIn0[index * 3u + 0u]"));
+    }
+
+    #[test]
+    fn an_ordered_list_index_is_built_before_the_compute() {
+        let mut def = swirl("output.fade = f32(atomicLoad(&filmB[input.index]));");
+        def.compute.as_mut().unwrap().index = Some("fn filmInsert(index: u32, rows: u32, heads: u32) { atomicMin(&filmB[index % heads], index); }".into());
+        assert!(def.compute_source().is_err());
+        def.inputs.push(data::Input::List {
+            name: "positions".into(),
+            size: 3,
+        });
+        def.inputs.push(data::Input::List {
+            name: "coordinates".into(),
+            size: 1,
+        });
+        let source = def.compute_source().unwrap();
+        assert!(source.contains("fn filmClear("));
+        assert!(source.contains("fn filmBuild("));
     }
 
     #[test]

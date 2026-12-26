@@ -112,6 +112,7 @@ export const frame = (now: Now): number => whole(now.age * now.fps)
  * })
  * ```
  *
+ * @also stop motion, stepped animation
  * @category timing
  */
 export const posterize = (

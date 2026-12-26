@@ -50,7 +50,10 @@ For competing creative approaches or a long narrative (roughly 45 seconds or mor
 
 - Know the name? `corte docs Video.H.label.style` gives its signature, examples when present
   and an index of fields. Append a field to read it. Add `--full` to compare all siblings.
-- Know the effect? `corte docs softbox` or `corte docs "area light"` searches names and comments.
+- Know the effect? Search for it before writing your own version or ruling it out. Try
+  `corte docs rain` or `corte docs "area light"`. Follow the examples to see which pieces work
+  together. A miss means the words didn't match. Try another term or the underlying technique.
+  In this repo the first query builds the index, including local films in `examples/`.
 - Exploring? `corte docs` lists modules. `corte docs Space` groups exports by category.
   `Video.H` and `Space.H` index the two views' builders, called `h` in code.
 

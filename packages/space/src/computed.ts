@@ -53,11 +53,13 @@ export const RunOf = Symbol.for("corte/Space/Computed/run")
  * `positions`, `colors`, `diameters` or `opacities`, to a `Space.shader` attribute, or to a compute
  * program's attribute. `bounds` holds what its program declared it stays within.
  *
+ * @also compute buffer
  * @category models
  */
-export class Computed<N extends Size = Size> {
+export class Computed<N extends Size = Size, Bounded extends boolean = boolean> {
   // A value made by .with: a lookalike object skips its checks.
-  declare private readonly brand: N
+  // Keep both parameters in emitted declarations. TypeScript erases private field types.
+  declare protected readonly brand: readonly [N, Bounded]
   readonly size: N
   readonly count: number
   readonly output: string

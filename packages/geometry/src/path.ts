@@ -157,6 +157,7 @@ const isCubicContour = Schema.is(CubicContour)
  * const handles = contours.flatMap(({ curves }) => curves.flatMap(([, a, b]) => [a, b]))
  * ```
  *
+ * @also svg to bezier
  * @category geometry
  */
 export const cubicContours = (source: Path | string): Result.Result<ReadonlyArray<CubicContour>, GeometryError> => {
@@ -232,6 +233,7 @@ export interface ResampledContour {
  * Total distance along the path, in its own coordinate units. Moves between disconnected
  * contours add no length. Layout and drawing transforms are applied after measurement.
  *
+ * @also arc length
  * @category measurements
  */
 export const length = (path: Path): number => MeasuredPath.geometry(path).length
@@ -240,6 +242,7 @@ export const length = (path: Path): number => MeasuredPath.geometry(path).length
  * Tight bounds of the path's segments, before layout or paint. A horizontal or vertical path can
  * have a zero dimension. Pad such a box before using it as a `viewBox`, which needs positive sizes.
  *
+ * @also extents
  * @category measurements
  */
 export const bounds = (path: Path): Bounds => {
@@ -261,6 +264,7 @@ const clampFraction = (method: string, parameter: string, value: number): number
  * For a distance in local units, pass `distance / Path.length(path)` as the fraction. A non-finite
  * fraction raises `Cause.IllegalArgumentError`.
  *
+ * @also point at length, motion path, follow path
  * @category measurements
  */
 export const sample = (path: Path, fraction: number): Sample => {
@@ -277,6 +281,7 @@ export const sample = (path: Path, fraction: number): Sample => {
  * it is at the very start and `from` is zero. The result can be drawn, measured or trimmed again.
  * Non-finite endpoints raise `Cause.IllegalArgumentError`.
  *
+ * @also write-on, draw-on, stroke reveal
  * @category geometry
  */
 export const trim = (path: Path, range: { readonly from: number; readonly to: number }): Option.Option<Path> => {
@@ -295,6 +300,7 @@ export const trim = (path: Path, range: { readonly from: number; readonly to: nu
  * length can change the count. A non-positive or non-finite spacing or a request for more than
  * one million points raises `Cause.IllegalArgumentError`.
  *
+ * @also evenly spaced points
  * @category measurements
  */
 export const resample = (path: Path, options: { readonly maxSpacing: number }): ReadonlyArray<ResampledContour> =>

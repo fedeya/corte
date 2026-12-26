@@ -298,6 +298,7 @@ export type LoopOptions = {
  *
  * A range or a rate a film can't keep fails it with `Film.InvalidValueError`, as `play`'s does.
  *
+ * @also b-roll loop
  * @category playing
  */
 export const loop = <const O extends ExactOptions<LoopOptions, O>>(

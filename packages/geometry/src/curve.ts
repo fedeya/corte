@@ -60,6 +60,7 @@ interface Top {
  * export const cart = Space.onCurve(track, { distance: 2 })
  * ```
  *
+ * @also spline, camera path
  * @category constructors
  */
 export function curve(
@@ -104,6 +105,7 @@ export function curve(
  * export const rail = Space.tube({ curve: track, radius: 0.05, repeat: [1, Space.curveLength(track) / 0.5] })
  * ```
  *
+ * @also arc length
  * @category measurements
  */
 export const curveLength = (curve: Curve): number => measure(curve).length

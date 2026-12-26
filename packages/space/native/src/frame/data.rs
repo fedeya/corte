@@ -122,7 +122,7 @@ pub(crate) fn issue(inputs: &[Input]) -> Option<String> {
 }
 
 /// The WGSL that reads `inputs`: for a grid, `sample_`, `load_` and `cells_`; for grids,
-/// `sample_` (by index) and `count_`; for a list, `load_` and `count_`; for a picture, `sample_`,
+/// `sample_` and `load_` by index and `count_`; for a list, `load_` and `count_`; for a picture, `sample_`,
 /// `load_` and `cells_`.
 pub(crate) fn source(inputs: &[Input], reach: &Reach<'_>) -> String {
     let Reach { values, base, pictures, level, miss } = reach;
@@ -217,6 +217,11 @@ fn sample_{name}(i: u32, p: {coord}) -> {t} {{
   let h = filmWhole{at};
   if (i >= h.y) {{ {past} return {t}(0.0); }}
   return filmNumbers_{name}(h.x + i * {HEADER}u, {pad_f});
+}}
+fn load_{name}(i: u32, cell: {cell}) -> {t} {{
+  let h = filmWhole{at};
+  if (i >= h.y) {{ {past} return {t}(0.0); }}
+  return filmCell_{name}(h.x + i * {HEADER}u, {pad_i});
 }}"
                     )
                     .unwrap();
@@ -396,7 +401,7 @@ mod tests {
   let b = sample_line(0.25) + load_line(2u) + vec3f(f32(cells_line()));
   let c = sample_photo(vec2f(0.5)) + load_photo(vec2u(0u)) + vec4f(vec2f(cells_photo()), 0.0, 0.0);
   let d = load_path(count_path() - 1u);
-  let e = sample_boats(count_boats() - 1u, vec2f(0.5));
+  let e = sample_boats(count_boats() - 1u, vec2f(0.5)) + load_boats(0u, vec2u(1u));
 }
 ",
         );

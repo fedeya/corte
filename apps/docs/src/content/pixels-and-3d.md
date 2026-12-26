@@ -1017,31 +1017,95 @@ triangles draw in every camera, reflection and shadow of that shutter sample.
 
 ```ts
 import { Space, Video } from "corte-video"
-import { Schema } from "effect"
-
-const Drops = Space.compute("Drops", {
-  params: Schema.Struct({ separation: Schema.Finite }),
-  outputs: { density: { size: 1 } },
-  wgsl: Space.wgsl`
-    let i = input.index;
-    let p = vec3f(f32(i % 65u), f32((i / 65u) % 33u), f32(i / 2145u)) / 16.0 - vec3f(2, 1, 1);
-    let offset = vec3f(params.separation, 0, 0);
-    output.density = exp(-3.0 * dot(p-offset, p-offset)) + exp(-3.0 * dot(p+offset, p+offset));`,
-})
 
 export const Pair = Space.view({
   name: "Pair",
   reads: { time: Video.Time },
   view: (h) => {
-    const { density } = Drops.with({ count: 65 * 33 * 33, separation: Math.cos(h.reads.time.age * 2) })
-    const field = Space.grid(density, {
-      cells: [65, 33, 33], low: [-2, -1, -1], high: [2, 1, 1], at: "corners",
-    })
+    const x = Math.cos(h.reads.time.age * 2)
+    const points = Space.list([-x, 0, 0, x, 0, 0], { size: 3 })
+    const field = Space.density(points, { radius: 0.75, cellSize: 0.04, particleVolume: 0.25 })
     const skin = Space.isosurface(field, { level: 0.5, inside: "above" })
     return h.mesh(skin).material({ color: "#8ED9E6", roughness: 0.18 })
   },
 })
 ```
+
+Each particle spreads its `particleVolume` in cubic world units over a sphere of
+influence of radius `radius`. Contributions add, so nearby particles can bridge the
+gap between them. The normalized Poly6 kernel gives a dimensionless field that can
+exceed 1. Doubling the radius at fixed volume divides the peak of an isolated drop
+by eight. Choose the visible boundary with `level`. To get a finer surface at the
+same scale, reduce `cellSize`. Halving it takes about eight times as many samples.
+
+The grid follows world multiples of `cellSize` and extends past the particles by
+their radius plus one sample. An empty list gives a two-by-two-by-two grid of zeros.
+For moving particles, give the position field `bounds` in the simulation's `state`
+or the compute program's `outputs`. This lets the renderer size the grid without
+reading positions back from the GPU.
+
+```ts
+import { Space, Video } from "corte-video"
+
+export const fluidField = (run: Space.Simulation<{ position: 3 }, "position">, now: Video.Now) => {
+  const points = Space.list(Space.sample(run, now).position, { size: 3 })
+  return Space.density(points, { radius: 0.05, cellSize: 0.01, particleVolume: 0.02 ** 3 })
+}
+```
+
+The result is a `Space.SampledGrid`, a `Space.Grid<3, 1>` with a uniform `cellSize`. A shader or another compute program can read the same
+field with `Space.input.grid`. In `corte frame --json`, `computes` shows the upstream run,
+the particle count, the density parameters and the output size. Keep position bounds tight. A field over
+4,194,304 samples fails inspection with the requested dimensions and byte count.
+
+Use `Space.field` to compose a shape directly. The following two lobes share one
+surface. Vary their positions or rotations over time and sample the result at
+whatever resolution the shot needs.
+
+```ts
+import { Space } from "corte-video"
+import { Array, pipe } from "effect"
+
+const F = Space.field
+const lobes = [
+  { position: [-0.35, 0, 0], radii: [1, 0.6, 0.8], rotation: [0, 0, 25] },
+  { position: [0.35, 0, 0], radii: [1, 0.6, 0.8], rotation: [0, 0, -25] },
+] as const
+const shape = pipe(lobes, Array.map(F.ellipsoid), F.sumAll)
+export const skin = pipe(shape, F.toGrid({ cellSize: 0.04 }), Space.isosurface({ level: 0.3, inside: "above" }))
+```
+
+`F.ball({ position, radius })` has equal radii. An ellipsoid rotates around x, y
+and z in order, in degrees. The radii give the full reach of each contribution.
+At distance `d` measured in radii the value is `strength × max(0, 1 − d²)⁴`.
+Strength defaults to 1, so a single ball reaches 0.31640625 at half its radius.
+A negative strength lowers the sum and can split a surface.
+
+`F.sum(a, b)` combines two fields. `F.sumAll` takes an iterable. Both accept 3D
+scalar grids, including `Space.density`. An aligned grid supplies its values directly.
+Other grids interpolate within their box. All grids contribute zero outside it. Add fields whose numbers make sense together.
+Summing two signed distances, for example, does not give the union of the shapes.
+
+```ts
+import { Space } from "corte-video"
+import { pipe } from "effect"
+
+const F = Space.field
+const points = Space.list([0, 0, 0], { size: 3 })
+const fluid = Space.density(points, { radius: 1, cellSize: 0.04, particleVolume: 0.5 })
+const cut = F.plane({ position: [0, 0, 0], normal: [1, 0, 0], radius: 0.25, strength: -1 })
+export const split = pipe(fluid, F.sum(cut), F.toGrid(fluid), Space.isosurface({ level: 0.5, inside: "above" }))
+```
+
+`F.toGrid(fluid)` reuses the corners and spacing of `fluid`. A plane reaches
+`radius` to either side and extends forever along its face, so it needs a box.
+You can also supply `{ low: [-1, -1, -1], high: [1, 1, 1], cellSize: 0.04 }`.
+Each side must span a whole number of intervals. Without a box, `toGrid` covers
+all finite sources, aligns the samples to world multiples of `cellSize` and adds
+a layer of zeros. An empty sum then gives eight zeros. Use `Space.FiniteField`
+for a helper that always allows automatic bounds and `Space.Field` if it may
+include planes. The GPU adds the contributions in order in one sampling pass.
+Look under `computes` in `corte frame --json` for counts by kind and the sampled box.
 
 For a signed distance field, `h.mesh(Space.isosurface(wall))` draws its zero level with
 negative distances inside. For any other scalar grid choose `level` and `inside` together.
@@ -2110,7 +2174,7 @@ Give each program a distinct name. A parameter is read in the WGSL type its sche
 Every kind of program reads whole grids, lists and pictures the same way: `Space.shader`, `Space.post`, `Space.compute` and `Space.simulation`. Make each input once, with its name and shape, and interpolate its reads in a block: `${field.sample}(p)`. What a program's blocks interpolate is what it reads, and `.with` takes a value for each, by that name, beside the parameters and attributes. An input whose name isn't written out, or two inputs of one name and different shapes, fail the types. A program reads one input of a name: two made apart, even of one shape, are refused, so a declaration from a recipe never reads a film's own input by chance. Make an input once and interpolate it wherever it's read. A compute run and a simulation keep `count`, `rate` and `length` for themselves: an input or a parameter can't take those names.
 
 - **A grid** holds numbers in cells along one, two or three axes over a box of the world: `Space.input.grid("field", { dimensions: 3, size: 1 })`, where `size` is the floats in a cell (1 by default). Past its box the input holds the edge cell, starts again from the other side or reads zeros, as its `edge` says: `"clamp"` (the default), `"repeat"` or `"zero"`. Give it a `Space.grid(values, { cells, low, high })`. The numbers run x fastest, then y, then z. `${field.sample}(point)` reads between the cells, `${field.load}(cell)` reads one cell and `${field.cells}()` counts them. Each number holds at its cell's middle; with `at: "corners"` the numbers sit on a lattice from `low` to `high` instead, the first at `low` and the last at `high`, as a color table (a `.cube` LUT) or heights measured at points are.
-- **Grids** are many grids of one shape, each over a box of its own, read by index: `Space.input.grids("obstacles", { dimensions: 3, edge: "zero" })`, its `edge` for each. Give them `Space.grids([...])`. `${obstacles.sample}(i, point)` reads grid `i` and `${obstacles.count}()` counts them; a read past the last fails the frame, as a list's does.
+- **Grids** are many grids of one shape, each over a box of its own, read by index: `Space.input.grids("obstacles", { dimensions: 3, edge: "zero" })`, its `edge` for each. Give them `Space.grids([...])`. `${obstacles.sample}(i, point)` interpolates in grid `i`, `${obstacles.load}(i, cell)` reads one cell directly and `${obstacles.count}()` counts grids. An invalid grid index fails the frame.
 - **A picture** is read over the 0–1 picture space, with `v` = 0 at the top, as `input.uv` reads it: `Space.input.picture("photo", { read: "color" })` for linear light or `read: "data"` for raw channels, with an `edge` as a grid's. Give it an `Assets.image`, pixels or a drawing sized with `Video.texture`, as a material map takes. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. A compute run or a simulation runs before anything is drawn, so it reads no pictures.
 - **A list** holds entries in order: `Space.input.list("colors", { size: 3 })`, with `size` 1 by default. Give it a `Space.list(values, { size })`, read entry `i` with `${colors.load}(i)` and count them with `${colors.count}()`. A read past the last entry fails the frame, naming the program and the list. A vertex block can't count, so the types refuse a list there.
 

@@ -495,12 +495,27 @@ export const summaries = () => {
     if (seen.has(key)) return
     seen.add(key)
     for (const { column } of Object.values(run.attributes)) if (typeof column !== "string") visit(column.run)
+    const lists: Array<{ name: string; count: number; from: string }> = []
+    for (const [name, input] of Object.entries(run.data)) {
+      if (input.kind === "list") {
+        lists.push({
+          name,
+          count: input.count,
+          from: typeof input.values === "string" ? "array" : labelOf(input.values),
+        })
+      }
+      if (input.kind === "picture") continue
+      for (const { values } of input.kind === "grids" ? input.grids : [input]) {
+        if (typeof values !== "string") visit(values.run)
+      }
+    }
     const bytes = (size: number) => run.count * size * Float32Array.BYTES_PER_ELEMENT
     const stepped = run.simulation
     list.push({
       program: run.name,
       count: run.count,
       params: run.params,
+      ...(lists.length > 0 && { lists }),
       ...(stepped === undefined
         ? {}
         : {

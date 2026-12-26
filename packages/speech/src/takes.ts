@@ -112,6 +112,7 @@ export const keep = Effect.fnUntraced(function* <L extends { readonly text: stri
  * )
  * ```
  *
+ * @also tts cache
  * @category voices
  */
 export const cached = <const Acts extends Voice.Acting = never, E = never, R = never, Failure = never>(

@@ -53,15 +53,19 @@ type RunOptions<A extends Layout> = keyof A extends never ? { readonly count: nu
 export type BeforeCameras<R> = OutsideExpression<R> &
   Refuse<R, CameraRead | MainRead, "a compute run or a simulation runs before any camera draws"> &
   Refuse<R, PictureInput<string>, "a compute run or a simulation reads grids of numbers, not pictures">
-type Written<Z extends Sizes> = { readonly [K in keyof Z]: Computed<Z[K]> }
+/** Preserve which columns declare bounds, even when their values depend on parameters. */
+export type BoundedKeys<D> = { [K in keyof D]: D[K] extends { readonly bounds: unknown } ? K : never }[keyof D]
+export type Written<Z extends Sizes, B extends PropertyKey> = {
+  readonly [K in keyof Z]: Computed<Z[K], K extends B ? true : boolean>
+}
 
 export const identifier = /^[A-Za-z][A-Za-z0-9_]*$/
 
 /** Whether `value` holds a column of the declared size for every output declared, and nothing else. */
-const writes = <P, Z extends Sizes>(
-  declared: Declared<P, Z>,
+const writes = <P, Z extends Sizes, D extends object>(
+  declared: Declared<P, Z> & D,
   value: Readonly<Record<string, Computed>>,
-): value is Written<Z> => {
+): value is Written<Z, BoundedKeys<D>> => {
   const specs: Readonly<Record<string, { readonly size: Size }>> = declared
   const keys = Object.keys(specs)
   return keys.length === Object.keys(value).length && keys.every((key) => value[key]?.size === specs[key]?.size)
@@ -152,6 +156,8 @@ export const boundsIssue = (output: string, size: number, bounds: Bounds, declar
  *   diameter: 0.02,
  * })
  * ```
+ *
+ * @also gpgpu
  * @category constructors
  */
 export const compute = <
@@ -159,12 +165,13 @@ export const compute = <
   const Z extends Sizes = Sizes,
   const A extends Layout = Empty,
   R = never,
+  const D extends object = object,
 >(
   name: string,
   options: {
     readonly params?: S & { readonly Type: { readonly [K in keyof S["fields"]]-?: Uniform } }
     readonly attributes?: A & Fixed<A> & { readonly count?: never }
-    readonly outputs: Declared<NoInfer<S["Type"]>, Z> & Known<Z>
+    readonly outputs: Declared<NoInfer<S["Type"]>, Z> & Known<Z> & D
     readonly wgsl: Code<R> & BeforeCameras<R>
   },
 ) => {
@@ -222,7 +229,7 @@ export const compute = <
     values: V & Step.HasStep<V> & Step.ExactKeys<StepArgs, V>,
   ): Step.ResultColumns<Z, R, V, A>
   /** Run at the frame's moment with arrays, computed columns and concrete parameters. */
-  function withValues<const V extends FrameArgs>(...values: Args<FrameArgs, V>): Written<Z>
+  function withValues<const V extends FrameArgs>(...values: Args<FrameArgs, V>): Written<Z, BoundedKeys<D>>
   function withValues(bound: Step.Bindings = {}) {
     if (Object.values(bound).some(Step.symbolic)) {
       return Step.invoke(
@@ -318,7 +325,7 @@ export const compute = <
     }
     const written: Record<string, Computed> = {}
     for (const { name: key, size } of outputs) written[key] = new Computed(run, key, size)
-    if (!writes(declared, written)) throw new TypeError(name + ": an output lost its size")
+    if (!writes<S["Type"], Z, D>(options.outputs, written)) throw new TypeError(name + ": an output lost its size")
     return Object.freeze(written)
   }
   return { name, with: withValues }

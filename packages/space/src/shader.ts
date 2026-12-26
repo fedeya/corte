@@ -271,6 +271,8 @@ export const isPicture = (value: Binding): value is Picture =>
  * })
  * export const globe = Space.tags.sphere.material(Rim.with({ gain: 2 }))
  * ```
+ *
+ * @also custom material
  * @category constructors
  */
 export const shader = <
@@ -288,7 +290,11 @@ export const shader = <
     readonly vertex?: {
       readonly wgsl: Code<VR> &
         Refuse<VR, CameraRead, "a vertex block runs before any camera draws: read the camera in surface or composite"> &
-        Refuse<VR, CountedRead, "a vertex block can't count a read past a list's end: read the list in surface">
+        Refuse<
+          VR,
+          CountedRead,
+          "a vertex block can't count a read past the end of a list or collection of grids: read it in surface"
+        >
       readonly maxDisplacement: (params: S["Type"], attributes: Sample<NoInfer<A>>) => number
     }
     readonly cutout?: Code<CR> &

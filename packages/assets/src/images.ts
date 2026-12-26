@@ -5,6 +5,20 @@ import { type AssetId, FileSource } from "./files.ts"
 import { type Font, FontFile, sameOrigin } from "./fonts.ts"
 
 export const ImageFileTypeId = "~corte/Assets/ImageFile"
+
+/**
+ * A point of a picture, in its own pixels (an SVG's in the units of its size), and which way it
+ * faces there: `angle` in degrees, clockwise from the picture's right, 0 by default, so up is -90.
+ * Declare them once for an image with `Assets.image(name, file, { points })`.
+ *
+ * @category models
+ */
+export const ImagePoint = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  angle: Schema.optionalKey(Schema.Finite),
+})
+export type ImagePoint = typeof ImagePoint.Type
 export const SvgFonts = Symbol.for("corte/Assets/SvgFonts")
 
 /**
@@ -20,8 +34,19 @@ export const ImageFile = Schema.Struct({
   file: FileSource,
   /** When present, the SVG resolves text exclusively from these faces, default first. */
   fonts: Schema.optionalKey(Schema.NonEmptyArray(FontFile)),
+  /** The points of the picture, by name, in its own pixels. */
+  points: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, ImagePoint)),
 })
-export type ImageFile = typeof ImageFile.Type
+/**
+ * An image file, and the names of the points it declares: `ImageFile<"crown">` is one with at
+ * least a `crown`. `Video.ref(id, image)` reads them by those names.
+ */
+export type ImageFile<Points extends string = string> = Omit<typeof ImageFile.Type, "points"> &
+  ([Points] extends [never]
+    ? { readonly points?: { readonly [name: string]: ImagePoint } }
+    : string extends Points
+      ? { readonly points?: { readonly [name: string]: ImagePoint } }
+      : { readonly points: { readonly [Name in Points]: ImagePoint } })
 
 /**
  * Whether a value is an `Assets.ImageFile`.
@@ -41,6 +66,13 @@ export const isImageFile = Schema.is(ImageFile)
  * you draw is halfway through a shot. Its name uses letters, digits, `_` and `-`. Within a film,
  * one name identifies one file and one SVG font list. Give two versions of the same logo
  * different names. A conflict fails with `UndeclaredAssetError`.
+ *
+ * `points` names the places on the picture other drawings meet, in its own pixels, measured once
+ * for the file: where a hat sits, where a wrist ends, with the way each faces (`angle`, degrees
+ * clockwise from the picture's right). `Video.ref(id, image).point("crown")` reads one wherever the
+ * image is drawn, through its fit, its transforms and any camera, and a drawing pinned there with
+ * `inherit` turns and scales with it. Each drawing of the value carries its points: two values
+ * with the same name may declare different ones.
  *
  * The same value paints a 3D surface, as a material's `texture` or `normalMap`, and an HDR or
  * an EXR, light brighter than white, is a 3D sky's panorama. A format where it can't go fails
@@ -69,16 +101,35 @@ export const isImageFile = Schema.is(ImageFile)
  *
  * @category constructors
  */
-export const image = (
+export function image(
   name: string,
   file: string | URL,
-  options?: { readonly fonts?: ReadonlyArray<FontFile> | undefined },
-): ImageFile => ({
-  [ImageFileTypeId]: ImageFileTypeId,
-  name,
-  file,
-  ...(options?.fonts !== undefined && Arr.isReadonlyArrayNonEmpty(options.fonts) ? { fonts: options.fonts } : {}),
-})
+  options?: { readonly fonts?: ReadonlyArray<FontFile> | undefined; readonly points?: undefined },
+): ImageFile<never>
+export function image<const Points extends string>(
+  name: string,
+  file: string | URL,
+  options: {
+    readonly fonts?: ReadonlyArray<FontFile> | undefined
+    readonly points: { readonly [Name in Points]: ImagePoint }
+  },
+): ImageFile<Points>
+export function image(
+  name: string,
+  file: string | URL,
+  options?: {
+    readonly fonts?: ReadonlyArray<FontFile> | undefined
+    readonly points?: { readonly [name: string]: ImagePoint } | undefined
+  },
+): ImageFile {
+  return {
+    [ImageFileTypeId]: ImageFileTypeId,
+    name,
+    file,
+    ...(options?.fonts !== undefined && Arr.isReadonlyArrayNonEmpty(options.fonts) ? { fonts: options.fonts } : {}),
+    ...(options?.points === undefined ? {} : { points: options.points }),
+  }
+}
 
 /**
  * The formats a declared image may have, by MIME type.

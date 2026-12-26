@@ -30,6 +30,7 @@ const checkSpacing = (n: number) => {
  * Cell centers from left to right, a row at a time. The first is half a spacing in on each axis. Counts must be nonnegative integers,
  * spacing positive and finite. More than a million points raises `Cause.IllegalArgumentError`.
  *
+ * @also dot matrix, tile positions
  * @category constructors
  */
 export const grid = ({
@@ -61,6 +62,7 @@ export const grid = ({
  * earlier points in place. To fit samples to each contour instead use `Path.resample`.
  * Invalid spacing or more than a million points raises `Cause.IllegalArgumentError`.
  *
+ * @also array on curve, repeat along path
  * @category constructors
  */
 export const along = (
@@ -142,6 +144,7 @@ export class ScatterError extends Schema.TaggedError<ScatterError>()("Points/Sca
  * `count` points land inside after max(4096, 64 × count) tries. An invalid seed or a count
  * outside the integers from zero to one million raises `Cause.IllegalArgumentError`.
  *
+ * @also random distribution
  * @category constructors
  */
 export const scatter = (

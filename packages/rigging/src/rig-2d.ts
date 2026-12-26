@@ -36,6 +36,7 @@ const decodeDefinition = Schema.decodeUnknownResult(
  * the transition between the two links, centered on the middle joint. Use a rest pose where the
  * links meet at the middle joint and extend into different parts of the drawing.
  *
+ * @also bind pose, bone hierarchy
  * @category models
  */
 export type Definition<JointName extends string, ChainName extends string, PathName extends string> = {
@@ -81,6 +82,7 @@ const decodeFrame = Schema.decodeUnknownResult(Frame)
  * over manual rotation on its two solved joints. An omitted target leaves that chain in the
  * pose it inherits from its ancestors and manual rotations.
  *
+ * @also ik target, joint rotations
  * @category models
  */
 export interface Frame<JointName extends string, ChainName extends string> {
@@ -206,6 +208,7 @@ const document = (root: string, bones: Array<BoneData>): OpenBoneDocument => ({
  * })
  * ```
  *
+ * @also armature, bones
  * @category constructors
  */
 export const make = <

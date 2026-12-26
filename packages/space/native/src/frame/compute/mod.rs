@@ -5,7 +5,7 @@
 //! a color below zero) into a little buffer of its own, which `Checks::read` reads back once the
 //! frame is drawn: the frame fails with what to change, and nothing else is read back.
 
-use super::program::{Program, WORKGROUP};
+use super::program::WORKGROUP;
 use super::simulate::source::FIELDS;
 use crate::{
     attributes::Columns,
@@ -16,7 +16,6 @@ use crate::{
     world::World,
 };
 use napi::bindgen_prelude::Result;
-use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 /// A pipeline that packs rows from columns, and how its columns bind.
@@ -61,9 +60,6 @@ impl Pack {
         Pack { points: Packer::new(device, "pack points", include_str!("pack.wgsl"), 4, 2), copies: Packer::new(device, "place copies", include_str!("copies.wgsl"), 5, 3) }
     }
 }
-
-/// A run's values, and what's copied into them from columns before it runs.
-type Fill = (wgpu::Buffer, Vec<(wgpu::Buffer, u64, u64)>);
 
 /// Floats a copy's row takes on the GPU: an instance without its header.
 pub(crate) const COPY_ROW_FLOATS: usize = INSTANCE_FLOATS - INSTANCE_HEADER;
@@ -262,7 +258,7 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
     if world.computes.is_empty() && world.packs.is_empty() && world.copies.is_empty() {
         return Ok(());
     }
-    let mut runs: Vec<(Arc<Program>, wgpu::BindGroup, (u32, u32), Fill)> = Vec::with_capacity(world.computes.len());
+    let mut runs = Vec::with_capacity(world.computes.len());
     for call in &world.computes {
         let program = stage.compute_program(call.program)?;
         let name = &program.name;
@@ -304,6 +300,38 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
             entries.push(wgpu::BindGroupEntry { binding: 1 + i as u32, resource: columns.get(*column)? });
         }
         entries.push(wgpu::BindGroupEntry { binding: entries.len() as u32, resource: check.as_entire_binding() });
+        let scratch;
+        let indexed = if matches!(&program.pipeline, super::program::Pipeline::Compute(p) if p.index.is_some())
+        {
+            let rows = call
+                .data
+                .first()
+                .ok_or_else(|| failure("missing list for spatial index"))?
+                .cells[0];
+            let words = call
+                .count
+                .checked_add(rows)
+                .ok_or_else(|| failure("too many rows for spatial index"))?;
+            let size = u64::from(words) * 4;
+            if size > u64::from(gpu.device.limits().max_storage_buffer_binding_size) {
+                return Err(failure(format!(
+                    "{name}: index needs {size} bytes. Use fewer samples or particles"
+                )));
+            }
+            scratch = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("ordered list index"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            entries.push(wgpu::BindGroupEntry {
+                binding: entries.len() as u32,
+                resource: scratch.as_entire_binding(),
+            });
+            Some([words, rows])
+        } else {
+            None
+        };
         // A picture for each 2D grid of four floats: the call's next, or white where numbers fill it.
         let mut given = call.pictures.iter();
         let mut held = Vec::new();
@@ -322,7 +350,7 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
         let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(name), layout: &program.layout, entries: &entries });
         let lists = program.data.iter().map(|input| input.counted().then(|| input.name().to_owned())).collect();
         checks.0.push(Check { buffer: check, counted: Counted::Program { name: name.clone(), outputs: program.outputs.iter().map(|(output, _)| output.clone()).collect(), lists, count: call.count } });
-        runs.push((program, bindings, (across, down), (values, copies)));
+        runs.push((program, bindings, (across, down), (values, copies), indexed));
     }
     let pack = &gpu.passes.pack;
     let mut packs = Vec::with_capacity(world.packs.len());
@@ -453,7 +481,8 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
     // reads what the runs before it wrote.
     let timed = crate::frame::timing::slot();
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) }).forget_lifetime();
-    for (program, bindings, (across, down), (values, copies)) in &runs {
+    let mut dispatches = runs.len() + packs.len() + placed.len();
+    for (program, bindings, (across, down), (values, copies), indexed) in &runs {
         if !copies.is_empty() {
             drop(pass);
             for (column, at, bytes) in copies {
@@ -463,12 +492,22 @@ pub(crate) fn record(stage: &Stage, gpu: &Gpu, world: &World, instances: &[Insta
             pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("computes"), timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::compute) }).forget_lifetime();
         }
         if let super::program::Pipeline::Compute(pipeline) = &program.pipeline {
-            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bindings, &[]);
+            if let (Some(stages), Some(counts)) = (&pipeline.index, indexed) {
+                for (stage, count) in stages.iter().zip(counts) {
+                    let (x, y, _) = grid(gpu, *count);
+                    pass.set_pipeline(stage);
+                    pass.dispatch_workgroups(x, y, 1);
+                    dispatches += 1;
+                }
+            }
+            pass.set_pipeline(&pipeline.main);
             pass.dispatch_workgroups(*across, *down, 1);
         }
     }
-    super::COUNTERS.dispatches.fetch_add((runs.len() + packs.len() + placed.len()) as u64, std::sync::atomic::Ordering::Relaxed);
+    super::COUNTERS
+        .dispatches
+        .fetch_add(dispatches as u64, std::sync::atomic::Ordering::Relaxed);
     for (packer, list) in [(&pack.points, &packs), (&pack.copies, &placed)] {
         if list.is_empty() {
             continue;

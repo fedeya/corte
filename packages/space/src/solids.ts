@@ -108,6 +108,7 @@ const solid = Effect.fnUntraced(function* (operation: Operation, parts: Readonly
  * ]).pipe(Effect.map((mesh) => mesh.triangles.length / 3))
  * ```
  *
+ * @also boolean, csg, boolean union, csg union
  * @category meshes
  */
 export const union: (parts: readonly [Part, ...Array<Part>]) => Effect.Effect<Mesh, SolidError> = Effect.fn(
@@ -136,6 +137,7 @@ export const union: (parts: readonly [Part, ...Array<Part>]) => Effect.Effect<Me
  * ])
  * ```
  *
+ * @also boolean, csg, boolean difference, drill hole, csg difference
  * @category meshes
  */
 export const subtract: (base: Part, cutters: ReadonlyArray<Part>) => Effect.Effect<Mesh, SolidError> = Effect.fn(
@@ -164,6 +166,7 @@ export const subtract: (base: Part, cutters: ReadonlyArray<Part>) => Effect.Effe
  * ])
  * ```
  *
+ * @also boolean, csg, csg intersect, boolean intersection
  * @category meshes
  */
 export const intersect: (parts: readonly [Part, ...Array<Part>]) => Effect.Effect<Mesh, SolidError> = Effect.fn(

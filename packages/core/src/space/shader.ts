@@ -269,6 +269,8 @@ export interface Definition {
   readonly cutout?: string
   /** A compute program: its block, and the outputs it writes, an element at a time. */
   readonly compute?: {
+    /** An ordered index of the input list, built before the output rows read it. */
+    readonly index?: string
     readonly wgsl: string
     readonly outputs: ReadonlyArray<{ readonly name: string; readonly size: 1 | 2 | 3 | 4 }>
   }

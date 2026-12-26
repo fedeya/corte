@@ -106,6 +106,7 @@ const boxFaces: ReadonlyArray<readonly [Vec3, Vec3, Vec3]> = [
  * `radius` in `segments` steps, smooth all round: toys, bricks, soft-cornered characters. Each
  * face shows a whole texture, upright seen from outside.
  *
+ * @also cube, bevel
  * @category meshes
  */
 export const box = ({
@@ -190,6 +191,7 @@ export const box = ({
  * `repeat` times across and down, tiled. Pass a grid resolution for a flexible sheet.
  * Each cell has the same two triangles as Deform.grid. The default is one cell.
  *
+ * @also quad
  * @category meshes
  */
 export const plane = ({
@@ -231,6 +233,7 @@ export const plane = ({
  * close it; repeat a point to keep a sharp edge there, as the rim of a cup has. Chess pieces,
  * vases, bottles, columns. A texture wraps round it once, its top at the top.
  *
+ * @also revolve
  * @category meshes
  */
 export const lathe = ({
@@ -293,6 +296,7 @@ export const lathe = ({
 /**
  * A sphere of `radius`, centered on its origin.
  *
+ * @also ball
  * @category meshes
  */
 export const sphere = ({
@@ -352,6 +356,7 @@ const triangulate = (
  * pushed `depth` along z and centered there. Arrows, logos, a slab cut to any outline. A texture
  * covers its front and back once, and runs round its sides.
  *
+ * @also prism
  * @category meshes
  */
 export const extrude = ({
@@ -847,6 +852,7 @@ const clockwise = (shape: ReadonlyArray<readonly [number, number]>) => {
  * })
  * ```
  *
+ * @also pipe, hose
  * @category meshes
  */
 export const tube = ({
@@ -956,6 +962,7 @@ export const sweep = ({
  * })
  * ```
  *
+ * @also bridge edge loops
  * @category meshes
  */
 export const loft = ({
@@ -1156,6 +1163,7 @@ export class ThickenError extends Schema.TaggedError<ThickenError>()("ThickenErr
  * export const housing = Result.getOrThrow(Space.thicken(skin, { thickness: 0.03, names: { rim: "Lip" } }))
  * ```
  *
+ * @also wall thickness
  * @category meshes
  */
 export const thicken = (mesh: Mesh, wall: Wall): Result.Result<Mesh, ThickenError> => {

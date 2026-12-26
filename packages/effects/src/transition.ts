@@ -33,6 +33,7 @@ const resolveCoord = (value: Scene.Coordinate, span: number): number =>
  * })
  * ```
  *
+ * @also cross dissolve
  * @category catalog
  */
 export const fade = Transition.make("fade", {
@@ -74,6 +75,7 @@ export const wipe = Transition.make("wipe", {
  * Slides the incoming shot in from an edge (`from`: `"right"` by default, pushing the outgoing
  * shot out to the left), eased in and out by default.
  *
+ * @also swipe
  * @category catalog
  */
 export const slide = Transition.make("slide", {
@@ -128,6 +130,7 @@ export const slide = Transition.make("slide", {
  * })
  * ```
  *
+ * @also circular reveal
  * @category catalog
  */
 export const iris = Transition.make("iris", {

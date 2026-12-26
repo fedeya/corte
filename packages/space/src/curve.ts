@@ -87,6 +87,7 @@ export interface OnCurve extends Placement {
  *
  * A `distance` or `fraction` that isn't a number throws `Cause.IllegalArgumentError`.
  *
+ * @also follow path constraint, camera rail
  * @category worlds
  */
 export const onCurve = (

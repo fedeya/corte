@@ -1059,7 +1059,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * under the same image name fails with `Assets.UndeclaredAssetError`.
    */
   source(file: Assets.ImageFile): this {
-    return bound(merge(this, { asset: file.name }), file)
+    return bound(merge(this, { asset: file.name, points: file.points }), file)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
@@ -1168,6 +1168,7 @@ export interface SizedTexture<C> {
  *   .material({ texture: Video.texture({ width: 640, height: 360 }, Video.tags.label.children("OPEN")), unlit: true })
  * ```
  *
+ * @also precomp, render to texture, ui on a screen, screen texture
  * @category views
  */
 export const texture = <const C extends DrawnInput<unknown, unknown>>(
@@ -1478,12 +1479,16 @@ interface Tags<Msg> {
    *       .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),
    * })
    * ```
+   *
+   * @also effects stack, offscreen buffer
    */
   readonly layer: View.Shorthand<Layer<Msg>>
   /**
    * Inside a group, shows the group's other children only where the mask's own children draw,
    * through their alpha: `h.group(picture, h.mask(h.path.source(region)))`. An empty region in it
    * hides the picture; a mask with no children at all still shows it.
+   *
+   * @also track matte, clipping mask, alpha matte
    */
   readonly mask: View.Shorthand<Mask<Msg>>
   /**
@@ -1493,7 +1498,11 @@ interface Tags<Msg> {
    * `stroke`, an outline.
    */
   readonly rect: Rect<Msg>
-  /** An ellipse filling its box, a circle in a square one; sized and painted as `h.rect` is. */
+  /**
+   * An ellipse filling its box, a circle in a square one; sized and painted as `h.rect` is.
+   *
+   * @also oval
+   */
   readonly ellipse: Ellipse<Msg>
   /**
    * A vector path, started one of two ways. `.source(path)` draws SVG path data, a measured
@@ -1503,6 +1512,8 @@ interface Tags<Msg> {
    * points, so a line joins two drawings and follows them: `h.path.moveTo(a.point({ x: "end" })).lineTo(b.point({ x: "start" }))`.
    * `.append(steps.map(Path.lineTo))` adds generated steps. `corte inspect --json` gives where it
    * landed, in `path.d` and `path.transform`.
+   *
+   * @also shape layer, bezier shape
    */
   readonly path: PathChoices<Msg>
   /**
@@ -1514,6 +1525,8 @@ interface Tags<Msg> {
    * to fit and `maxLines` cuts with "…", which `corte check` reports. Pinned `at` a point it sits there
    * by its top left; `anchor: { y: "baseline" }` puts its baseline on the point. Along a curve:
    * `.geometry({ path: { d, offset } })`. Drawn from a `Text.layout`: `.layout(laid)`.
+   *
+   * @also text layer
    */
   readonly label: Label<Msg>
   /**
@@ -1525,6 +1538,8 @@ interface Tags<Msg> {
    * `[...text]`, which splits accents and emoji), by word with `{ granularity: "word" }`, or, in a
    * font with ligatures, by `Text.layout`'s clusters, and give each its own `translate`,
    * `transform`, `blur` and `opacity`. `.id("word")` names its box for `Video.ref`.
+   *
+   * @also rich text, inline styling
    */
   readonly span: Span<Msg>
   /**
@@ -1556,6 +1571,8 @@ interface Tags<Msg> {
    * `Scene.Placement` a copy, `.children(drawing)` what each copy is. With
    * `.variants({ a, b })` instead, each row picks one by `variant: "a"`. Size each drawing by its
    * content, its geometry or `Video.sized`.
+   *
+   * @also repeater, sprite batch
    */
   readonly instances: Batch<Msg>
   /**
@@ -1576,6 +1593,8 @@ interface Tags<Msg> {
    * A repeating drawing to paint a fill or a stroke with:
    * `fill: h.pattern.geometry({ width: 24, height: 24 }).children(dot)`. `.geometry` is its tile;
    * `.style({ transform, repeat })` turns and spaces the repetition.
+   *
+   * @also tiled fill
    */
   readonly pattern: PatternStart<Msg>
 }

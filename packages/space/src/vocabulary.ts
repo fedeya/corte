@@ -1020,6 +1020,8 @@ export interface Tags {
    * `h.group(...parts)`. It takes a `.target` to face, `.reflections` and `.ambient` for what its
    * shiny and matte surfaces see round them, and `.anchor`, `.slide` and `.hinge` as a thing does.
    * See `Space.Group`.
+   *
+   * @also parenting, hierarchy
    */
   readonly group: Omit<Group, never> & {
     <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
@@ -1031,6 +1033,8 @@ export interface Tags {
    * thousands that move every frame, give `.placements` columns of `Float32Array`s or `Space.compute`
    * outputs instead of rows, and the GPU places them. Lamps among the parts follow each copy.
    * `corte frame --json` counts the copies under `spatialBatches`.
+   *
+   * @also instanced mesh
    */
   readonly instances: Repeated
   /**
@@ -1040,6 +1044,8 @@ export interface Tags {
    * sample, by how tall its picture is where the part stands, in the part's own units, copies placed
    * on the GPU from columns included. `corte frame` lists what each chose, copy by copy, or, for
    * copies whose places a run writes on the GPU, which levels they may draw within its bounds.
+   *
+   * @also lod
    */
   readonly detail: Detail
   /**
@@ -1061,16 +1067,26 @@ export interface Tags {
    * and only without a wall. See `Space.plane`.
    */
   readonly plane: Figure<"plane", true>
-  /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
-   * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
+  /**
+   * A unit card facing each camera. Use shape "circle" and diameter for a round point.
+   * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees.
+   *
+   * @also billboard, impostor
+   */
   readonly sprite: Facing<"sprite", true>
-  /** A camera-facing strip through local positions. Each point can override the full width,
-   * tint the material and fade it. Supply the entire path at the current instant. */
+  /**
+   * A camera-facing strip through local positions. Each point can override the full width,
+   * tint the material and fade it. Supply the entire path at the current instant.
+   *
+   * @also trail, light trail
+   */
   readonly ribbon: Facing<"ribbon", false>
   /**
    * Many points in one thing, each a disc facing the camera, from arrays: drawn by the GPU from
    * one buffer, without a node or a placement a point. Place, turn and scale the cloud as any
    * thing; its points keep their size across a turn, as sprites do.
+   *
+   * @also point cloud, starfield
    */
   readonly points: PointsWithoutGeometry
   /**
@@ -1088,6 +1104,8 @@ export interface Tags {
    * A tube along a path: `.geometry({ curve, radius })` along a `Space.curve`, or `{ points, radius }`
    * through points, `radius` 0.1 by default. A cable, a rail, a ring with `closed`. Ride the same
    * curve with `.placement(Space.onCurve(curve, { distance }))`. See `Space.tube`.
+   *
+   * @also wire
    */
   readonly tube: Figure<"tube">
   /**
@@ -1129,6 +1147,8 @@ export interface Tags {
    *   view: (h) => h.text.geometry({ font: Bold, depth: 0.3 }).material({ color: "#E8B84A", metalness: 1, roughness: 0.3 }).children("GOLD"),
    * })
    * ```
+   *
+   * @also 3d text, extruded title
    */
   readonly text: Lettering
   /**
@@ -1153,6 +1173,8 @@ export interface Tags {
    *       .animation({ clip: "Open", time: 1.2, loop: false }),
    * })
    * ```
+   *
+   * @also import model, custom geometry
    */
   readonly mesh: {
     <M extends Space.Mesh | ModelFile>(value: M): Model<M>
@@ -1194,6 +1216,8 @@ export interface Tags {
    *   view: (h) => h.pointLight.position([0, 2, 0]).style({ color: "#FFD9A0", range: 6, intensity: 2, shadow: true }),
    * })
    * ```
+   *
+   * @also omni light
    */
   readonly pointLight: Light<PointFields>
   /**
