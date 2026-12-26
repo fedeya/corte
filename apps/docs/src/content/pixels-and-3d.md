@@ -2237,7 +2237,7 @@ Procedural detail isn't filtered. Fade a fine scale where one pixel spans more t
 
 ### Shadows over a photo or video
 
-Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
+Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Light it with the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
 
 ```ts
 import { Space } from "corte-video"
@@ -2441,15 +2441,15 @@ export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: {
   rays: { strength: 0.5 },
 }).children(
   Space.tags.box,
-  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4, shadow: true }),
+  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
   Space.tags.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
-    .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
+    .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35 }),
 )
 ```
 
 The sun sits in the sky where the `light` comes from.
 
-A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
+A point light shines in every direction. A wall can block the bulb on one side and a table below it. A point light draws the casters six times, a spot once. To reuse a lamp as a fill that shines through objects, call `lamp.style({ shadow: false })`. The original lamp keeps its settings. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
 
 ### Rectangle lights
 
@@ -2501,7 +2501,9 @@ Each pixel's light is worked out exactly over the rectangle: matte light by Lamb
 
 ### Shadow controls
 
-The sun, point lights and spots accept the same `Space.Shadow`. Start with `true` and give a light a preset when you need a particular edge or resolution.
+The sun, point lights and spots cast shadows by default. That includes the sun you get when you omit `light` without a panorama or imported lights. To keep that sun but remove its shadows, use `light: { direction: [-1, 2, 1.5], shadow: false }`. Use `light: false` to remove both sun and ambient light.
+
+Omitting `shadow`, setting it to `true` and passing `{}` use the same automatic settings. Give a light a `Space.Shadow` preset for a particular edge or resolution. Maps share an array on the GPU. Each additional shadowed lamp costs memory and drawing time. For large light rigs use `shadow: false` on fills that need no shadows.
 
 ```ts
 import { Space } from "corte-video"
@@ -2528,7 +2530,7 @@ export const studio = h.group(
 - Leave the offsets automatic unless you see speckles or a gap at a contact. `bias` adds to the normalized comparison depth, between −1 and 1, default 0. A small negative adjustment can reduce speckles. `normalBias` replaces the automatic distance by which the receiver moves along its normal for the lookup, in world units. It applies only to surfaces.
 - Each new `.style({ shadow: … })` replaces the light's whole shadow preset. On a mesh, repeated `.shadow({ cast, receive })` calls update just the fields you give. A boolean edits casting alone. Lit solids receive by default. Blended composites and transmissive surfaces default to casting off, other surfaces cast at opacity 0.5 or greater. Ambient occlusion is independent.
 
-At the first shutter sample, `corte frame --json` reports the light settings in `lights` and explicit mesh choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. A cast value of `material` follows each surface's material and opacity.
+At the first shutter sample, `corte frame --json` reports the light settings in `lights` and effective choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. Named surfaces appear under their mesh as `.materials.Glass`, for example. Unlit surfaces receive no shadows. Camera-facing sprites, ribbons and point clouds never cast. When visible copies of the same surface fall on both sides of the opacity threshold, `cast` reads `material`.
 
 ### Light in the fog
 
@@ -2566,7 +2568,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 | `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
 | a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
 
-What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF and rectangle lights still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+What blocks a point light, spot or the sun shadows the fog behind it by default. Lights imported from glTF and rectangle lights still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
 `corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. Transparent surfaces share a grid of scattered light at 64 depths, sampled about every eight pixels. A stack of panes can reuse the same lighting. Interpolation can soften narrow beams and shadow edges in the fog seen through them.
 
