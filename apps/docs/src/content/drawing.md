@@ -879,6 +879,12 @@ Raster footage holds each original picture from its presentation time until the 
 
 When migrating from film-rate decoding, keep the source time passed to `RasterVideo.frameAt`. The returned `VideoFrame.index` now identifies the original picture in presentation order, starting at zero. Rebuild saved indices for each file. Dividing an index by the film rate no longer gives its time. At variable rates even the file's average rate cannot tell you that. Use `video.seconds` for duration and `video.frames` for the number of pictures. Opening raster footage reads its timestamps, so a long recording can take longer to open.
 
+### Migrating saved clips
+
+The clip returned by `Footage.play` now includes `to`, a required Effect `Duration` in source time. The same applies to nests. For `{ from: "2 seconds", length: "1 second", rate: 2 }` the source interval is [2 s, 4 s). Without a trim the out point is the source end. Calls to `Footage.play` and `h.video.clip` stay the same.
+
+Regenerate stored `Footage.Clip` JSON and shot props from the original edits. When constructing a clip directly, supply the original exclusive `to` as a `Duration`. Film time rounds independently, so rebuilding it from `end` can select a different picture. Replace `"to" in clip` with `"loop" in clip` to detect a loop. Both kinds now have an out point.
+
 ### Lottie animations
 
 A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound.

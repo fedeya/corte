@@ -21,9 +21,9 @@ import * as Assets from "./assets/assets.ts"
 
 /**
  * A clip of a video in the film, as `Footage.play` placed it or `Footage.loop` started it: the
- * video, by its name, where it starts in the film, the video's time at its start, `from`, and how
+ * video, by its name, where it starts in the film, the source interval from `from` up to but excluding `to`, and how
  * many of the video's seconds it plays a film second, `rate`; and where it's placed to end, `end`,
- * or, going round, where in the video it goes back to `from`, `to`. A Schema, for the props of the
+ * or `loop: true` when it repeats. Test `"loop" in clip` to distinguish them. A Schema, for the props of the
  * view that draws it with `h.video.clip(clip, h.reads.time)`; a shot returns what `play` or `loop`
  * returned, which is one.
  *
@@ -35,7 +35,8 @@ export type Clip = Clips.Clip
 /**
  * A clip playing in the film: where it's placed, as a `Clip`, and how to stop it and wait for
  * its end. As a `Sound.Playing`'s, `start` and `end` are where it was placed, values a shot returns
- * its view: `stop` doesn't move them. `ended` waits for where it ends, stopped or not.
+ * its view. `to` is the exclusive source out point, resolved even for a length or an implicit end.
+ * `stop` doesn't move these times. `ended` waits for where it ends, stopped or not.
  *
  * @category models
  */
@@ -438,7 +439,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     recorder.sounds.push(record)
   }
   const made = yield* playing(video.name, start, end, range, record, playback)
-  Presentation.of(decoded)?.place(made,range.to)
+  Presentation.of(decoded)?.plan(rate)
   Playback.registerListenable(
     made,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
@@ -464,6 +465,7 @@ const playing = Effect.fnUntraced(function* (
     start,
     end,
     from: Duration.seconds(range.from),
+    to: Duration.seconds(range.to),
     rate: range.rate,
     stop,
     at: (time) =>

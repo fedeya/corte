@@ -201,9 +201,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         if (isClip(placed)) {
           const {clip,now} = placed
           const video = (yield* Presentation.Videos).get(clip.video)
-          if (video?.kind === "raster") {
-            const out = "loop" in clip ? undefined : Presentation.of(video)?.out(clip)
-            return {...fieldsOf(node.props["paint"]), _tag:"Video",time:timeAt(clip,now,true,out)}
+          if (video?.kind === "vector") {
+            return {...fieldsOf(node.props["paint"]), _tag:"Video",time:timeAt(clip,now,true)}
           }
         }
       }

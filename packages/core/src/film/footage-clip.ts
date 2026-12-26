@@ -15,7 +15,7 @@ export const rates = { minimum: 0.1, maximum: 10 } as const
 
 /**
  * A clip of a video in the film, as `Footage.play` placed it: the video, by its name, where the
- * clip starts and is placed to end in the film, the video's time at its start, and how many of
+ * clip starts and is placed to end in the film, its source interval, and how many of
  * the video's seconds it plays a film second.
  */
 export const Placed = Schema.Struct({
@@ -29,6 +29,8 @@ export const Placed = Schema.Struct({
   end: Moment.Moment,
   /** The video's time at its start: its in point. */
   from: Schema.Duration,
+  /** The exclusive source out point, even when length or the source duration supplied it. */
+  to: Schema.Duration,
   /** The video's seconds it plays a film second: 1 as it was shot, 2 twice as fast. */
   rate: Schema.Finite.check(Schema.isBetween(rates)),
 })
@@ -62,32 +64,37 @@ export type Looped = typeof Looped.Type
 export const Clip = Schema.Union([Placed, Looped])
 export type Clip = typeof Clip.Type
 
-/** The first film frame touched by a clip shows its in point. */
-export const timeAt = (clip: Clip, now: { readonly at: Moment.Moment; readonly fps: Moment.FrameRate }, raster = true, out?:number): number => {
+type Clock = { readonly at: Moment.Moment; readonly fps: Moment.FrameRate }
+export type Mapping = Pick<Placed,"start"|"from"|"rate"> | Looped
+
+/** The first film frame touched by a clip shows its in point. The sound
+ * check follows this mapping beyond a stop to detect a picture playing on. */
+export const sourceTime = (clip:Mapping, now:Clock):number => {
   const from = Duration.toSeconds(clip.from)
   const first = Moment.fromFrameUnsafe(Moment.toFrame(clip.start, now.fps), now.fps).flicks
   const elapsed = Math.max(0, now.at.flicks - first) / Moment.flicksPerSecond
   const advanced = elapsed * clip.rate
-  if ("loop" in clip) {
-    const span = Duration.toSeconds(clip.to) - from
-    if (span <= 0) return from
-    if (!raster) return from + (advanced % span)
-    // Work in Duration's nanoseconds so a whole turn lands on the in point.
-    return from + (Math.round(advanced * 1e9) % Math.round(span * 1e9)) / 1e9
-  }
-  const to = out ?? from + ((clip.end.flicks - clip.start.flicks) / Moment.flicksPerSecond) * clip.rate
-  // Raster frames hold until the next presentation timestamp. The last
-  // representable instant before the cut excludes a picture starting on it.
-  // Nests and vector animations retain their film-frame hold.
-  const last = raster ? (Math.round(to * 1e9)-1)/1e9 : (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps
-  return Math.min(from + advanced, Math.max(from,last))
+  if (!("loop" in clip)) return from + advanced
+  // Work in Duration's nanoseconds so a whole turn lands on the in point.
+  const span = Math.round((Duration.toSeconds(clip.to) - from)*1e9)
+  return span > 0 ? from + (Math.round(advanced * 1e9) % span) / 1e9 : from
 }
 
-/**
- * The frame of a nest that ends at `end` its picture draws at its second `time`: the one that time
- * falls in, give or take a microsecond, held before its first and past its last.
- */
+/** Hold the last representable instant before the exclusive source cut.
+ * Film time rounds independently, so even two equal ends can hold different pictures. */
+export const timeAt = (clip:Clip, now:Clock, vector = false):number => {
+  const time = sourceTime(clip,now)
+  if ("loop" in clip) return time
+  const to = Duration.toSeconds(clip.to)
+  const last = vector ? (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps : (Math.round(to * 1e9)-1)/1e9
+  const held = Math.max(Duration.toSeconds(clip.from), last)
+  return now.at.flicks >= clip.end.flicks ? held : Math.min(time, held)
+}
+
+/** Compare at the same precision as the source interval, including for NTSC rates. */
 export const nestFrame = (time: number, fps: Moment.FrameRate, end: Moment.Moment): number => {
   const frames = Math.max(1, framesBefore(end, fps))
-  return Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
+  const frame = Math.floor(time*fps)
+  const following = Math.round((frame+1)/fps*1e9) <= Math.round(time*1e9)
+  return Math.min(frames-1,Math.max(0,following ? frame+1 : frame))
 }

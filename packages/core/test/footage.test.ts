@@ -1250,3 +1250,36 @@ it.effect("samples silent nested footage at two speeds, with an exclusive hold a
    expect(yield* read(1)).toEqual([1,5])
    expect(yield* read(120)).toEqual([119,1])
  }).pipe(Effect.scoped,Effect.provide(services)))
+
+it.effect("keeps each exact source out point through the clip schema when two film ends coincide",()=>
+ Effect.gen(function*(){
+   const directory=yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+   for(const silent of [true,false]){
+     const {file}=yield* recording(directory,silent?"mute":"sound",{rate:"30",silent})
+     const source=Assets.video("CloseCuts",file)
+     for(const order of [[0,1],[1,0]]){
+       const prepared=yield* prepare(()=>Film.shot(Split(false),Effect.gen(function*(){
+         const clips=yield* Effect.forEach(order,ns=>Footage.play(source,{rate:10,to:Duration.nanos(1000000000n+BigInt(ns))}))
+         const [heard,muted]=clips
+         if(!heard || !muted) return expect.fail("missing pair")
+         expect(heard.end).toEqual(muted.end)
+         expect([heard.to,muted.to]).toEqual(order.map(ns=>Duration.nanos(1000000000n+BigInt(ns))))
+         const roundTrip=Schema.toCodecJson(Footage.Clip)
+         const copy=Effect.fnUntraced(function*(clip:Footage.Clip){
+           const json=yield* Schema.encodeEffect(roundTrip)(clip).pipe(Effect.orDie)
+           return yield* Schema.decodeEffect(roundTrip)(json).pipe(Effect.orDie)
+         })
+         yield* Effect.sleep("300 millis")
+         return {heard:yield* copy(heard),muted:yield* copy(muted)}
+       })))
+       const [video]=prepared.assets.videos.values()
+       if(video?.kind!=="raster") return expect.fail("missing video")
+       for(const frame of [3,5]){
+         const scene=yield* prepared.sceneAt(Film.FrameIndex.make(frame))
+         const times=scene.root.children.flatMap(child=>child._tag==="Video"?[child.time]:[])
+         const shown=yield* Effect.forEach(times,t=>Effect.map(video.frameAt(Duration.seconds(t)),f=>f.index))
+         expect(shown).toEqual(order.map(ns=>29+ns))
+       }
+     }
+   }
+ }).pipe(Effect.scoped,Effect.provide(services)))

@@ -1121,7 +1121,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   clip(clip: Clip, now: Now): this {
     // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
     // `source` asked for is no longer what's drawn, so it's no longer what's checked.
-    return merge(this, { asset: clip.video, time: timeAt(clip, now,false), playback: clip.playback }).prop("corte/clip",{clip,now}).prop(
+    return merge(this, { asset: clip.video, time: timeAt(clip, now), playback: clip.playback }).prop("corte/clip",{clip,now}).prop(
       "corte/bindings",
       undefined,
     )

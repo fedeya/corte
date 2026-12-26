@@ -1,7 +1,6 @@
 import type * as Assets from "../assets/assets.ts"
 import * as Presentation from "../assets/presentation.ts"
 import * as Cause from "effect/Cause"
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Inspectable from "effect/Inspectable"
@@ -519,7 +518,7 @@ interface Watched {
   readonly start: number
   readonly end: number
   /** Its mapping, carried on past its end, as a picture drawn from where it was placed shows it. */
-  readonly placed: Clips.Clip
+  readonly placed: Clips.Mapping
   /** How loud it plays at a moment, in flicks, as the mix plays it: its gain, and the fades of its role and of the master. */
   readonly loudness: ((flicks: number) => number) | undefined
   /** Frames covered by the scheduled sound. */
@@ -580,9 +579,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
                 loop: true,
               }
             : {
-                video: placed.sound,
                 start: placed.start,
-                end: Moment.add(placed.start, Duration.days(1)),
                 from: placed.from,
                 rate: placed.rate ?? 1,
               },
@@ -647,7 +644,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
     }
     const now = { at: Moment.fromFrameUnsafe(frame, fps), fps }
     for (const clip of seen) {
-      const placed = Clips.timeAt(clip.placed, now)
+      const placed = Clips.sourceTime(clip.placed, now)
       const matches = drawnNow.filter(({ asset, playback, time }) => {
         if (asset !== clip.video) return false
         if (playback !== undefined) return playback._tag === "Sound" && playback.index === clip.playback.index
@@ -659,7 +656,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
               other !== clip &&
               other.video === asset &&
               playsOn(other, frame) &&
-              Math.abs(Clips.timeAt(other.placed, now) - time) < 1e-6,
+              Math.abs(Clips.sourceTime(other.placed, now) - time) < 1e-6,
           )
         )
       })
@@ -680,7 +677,7 @@ const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined
           (other) =>
             other.video === clip.video &&
             playsOn(other, frame) &&
-            Math.abs(Clips.timeAt(other.placed, now) - placed) < 1e-6,
+            Math.abs(Clips.sourceTime(other.placed, now) - placed) < 1e-6,
         )
       ) {
         clip.past.push(frame)
