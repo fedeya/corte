@@ -9,14 +9,18 @@ use crate::{
 };
 use napi::bindgen_prelude::Result;
 use std::sync::OnceLock;
+use wgpu::util::DeviceExt;
 
 mod portable;
+mod triangles;
 
 const BINDING: u32 = 18;
 pub(super) const PORTABLE: &str = include_str!("portable.wgsl");
 
 fn hardware(device: &wgpu::Device) -> bool {
-    device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    device
+        .features()
+        .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
 }
 
 pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayoutEntry {
@@ -24,7 +28,9 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayoutEntry {
         crate::gpu::entry(
             BINDING,
             wgpu::ShaderStages::FRAGMENT,
-            wgpu::BindingType::AccelerationStructure { vertex_return: false },
+            wgpu::BindingType::AccelerationStructure {
+                vertex_return: false,
+            },
         )
     } else {
         crate::gpu::storage_entry(BINDING, wgpu::ShaderStages::FRAGMENT)
@@ -40,7 +46,10 @@ pub(super) fn shader(device: &wgpu::Device, source: String) -> String {
 }
 
 fn with_queries(source: &str) -> String {
-    format!("enable wgpu_ray_query;\n{}", source.replace(PORTABLE, include_str!("query.wgsl")))
+    format!(
+        "enable wgpu_ray_query;\n{}",
+        source.replace(PORTABLE, include_str!("query.wgsl"))
+    )
 }
 
 #[test]
@@ -52,7 +61,8 @@ fn ray_queries_link_in_the_surface_and_fog_programs() {
         include_str!("../post/post.wgsl"),
         include_str!("../scatter/scatter.wgsl")
     ));
-    let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::default() | naga::valid::Capabilities::RAY_QUERY,
@@ -66,16 +76,25 @@ pub(crate) struct Geometry {
     usage: wgpu::BufferUsages,
     cutout: bool,
     reads_alpha: bool,
-    triangles: Vec<[[f32; 3]; 3]>,
+    triangles: Vec<triangles::Triangle>,
 }
 impl Geometry {
-    pub(crate) fn new(device: &wgpu::Device, vertices: &[Vertex], indices: &[u32], cutoff: f32) -> Self {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        vertices: &[Vertex],
+        indices: &[u32],
+        cutoff: f32,
+    ) -> Self {
         Self {
             reads_alpha: cutoff > 0.0,
-            triangles: if hardware(device) {
-                Vec::new()
+            // Regular hardware geometry uses the original GPU buffers. Only
+            // the portable index and meshes that need strips read positions.
+            triangles: if !hardware(device)
+                || triangles::read(vertices, indices).any(triangles::thin)
+            {
+                triangles::read(vertices, indices).collect()
             } else {
-                portable::triangles(vertices, indices)
+                Vec::new()
             },
             blas: OnceLock::new(),
             usage: if hardware(device) {
@@ -93,12 +112,33 @@ impl Geometry {
     fn build(&self, gpu: &Gpu, mesh: &Mesh) -> Result<&wgpu::Blas> {
         self.blas
             .get_or_init(|| {
-                let stride = VERTEX_FLOATS as u64 * 4;
+                let split;
+                let (vertices, stride, indices, index_count) = if self.triangles.is_empty() {
+                    (&mesh.vertices, VERTEX_FLOATS as u64 * 4, Some(&mesh.indices), Some(mesh.count))
+                } else {
+                    let mut faces = Vec::new();
+                    let limits = gpu.device.limits();
+                    let limit = (limits.max_buffer_size / size_of::<triangles::Triangle>() as u64)
+                        .min(limits.max_blas_primitive_count as u64)
+                        .min(u32::MAX as u64 / 3);
+                    for &t in &self.triangles {
+                        triangles::divide(t, &mut faces);
+                        if faces.len() as u64 > limit {
+                            return Err("Panel shadow triangles exceed this GPU's limit after splitting thin faces".into());
+                        }
+                    }
+                    split = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("panel caster strips"),
+                        contents: bytemuck::cast_slice(&faces),
+                        usage: wgpu::BufferUsages::BLAS_INPUT,
+                    });
+                    (&split, size_of::<crate::world::Vec3>() as u64, None, None)
+                };
                 let size = wgpu::BlasTriangleGeometrySizeDescriptor {
                     vertex_format: wgpu::VertexFormat::Float32x3,
-                    vertex_count: (mesh.vertices.size() / stride) as u32,
-                    index_format: Some(wgpu::IndexFormat::Uint32),
-                    index_count: Some(mesh.count),
+                    vertex_count: (vertices.size() / stride) as u32,
+                    index_format: indices.map(|_| wgpu::IndexFormat::Uint32),
+                    index_count,
                     flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
                 };
                 let blas = gpu.device.create_blas(
@@ -115,10 +155,10 @@ impl Geometry {
                     blas: &blas,
                     geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
                         size: &size,
-                        vertex_buffer: &mesh.vertices,
+                        vertex_buffer: vertices,
                         first_vertex: 0,
                         vertex_stride: stride,
-                        index_buffer: Some(&mesh.indices),
+                        index_buffer: indices,
                         first_index: Some(0),
                         transform_buffer: None,
                         transform_buffer_offset: None,
@@ -149,18 +189,28 @@ pub(crate) enum Index {
     Portable(wgpu::Buffer),
 }
 impl Index {
-    pub(super) fn new(gpu: &Gpu, exposure: &Exposure, meshes: &[Mesh], mapped: bool) -> Result<Self> {
+    pub(super) fn new(
+        gpu: &Gpu,
+        exposure: &Exposure,
+        meshes: &[Mesh],
+        mapped: bool,
+    ) -> Result<Self> {
         let mut casters = Vec::new();
         if !mapped && exposure.world.area_lights.iter().any(|light| light.shadow) {
             for row in &exposure.instances {
                 if row.flags as u32 & CASTS_SHADOW == 0 {
                     continue;
                 }
-                let mesh = meshes.get(row.mesh as usize).ok_or_else(|| failure("missing panel caster mesh"))?;
+                let mesh = meshes
+                    .get(row.mesh as usize)
+                    .ok_or_else(|| failure("missing panel caster mesh"))?;
                 if mesh.count == 0 {
                     continue;
                 }
-                let geometry = mesh.geometry.as_ref().ok_or_else(|| failure("missing panel geometry"))?;
+                let geometry = mesh
+                    .geometry
+                    .as_ref()
+                    .ok_or_else(|| failure("missing panel geometry"))?;
                 casters.push((row, mesh, geometry));
             }
         }
@@ -178,7 +228,9 @@ impl Index {
         if !hardware(&gpu.device) {
             return Ok(Self::Portable(portable::build(
                 &gpu.device,
-                casters.iter().map(|(row, _, g)| (*row, g.triangles.as_slice())),
+                casters
+                    .iter()
+                    .map(|(row, _, g)| (*row, g.triangles.as_slice())),
             )?));
         }
         let count = casters.len() as u32;
@@ -196,7 +248,10 @@ impl Index {
         Self::instances(gpu, &casters)
     }
 
-    fn instances(gpu: &Gpu, casters: &[(&crate::layout::Instance, &Mesh, &Geometry)]) -> Result<Self> {
+    fn instances(
+        gpu: &Gpu,
+        casters: &[(&crate::layout::Instance, &Mesh, &Geometry)],
+    ) -> Result<Self> {
         let count = casters.len() as u32;
         let mut tlas = gpu.device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: Some("shadow casters"),
@@ -207,7 +262,12 @@ impl Index {
         for (i, (row, mesh, geometry)) in casters.iter().enumerate() {
             let mut matrix = [0.0; 12];
             matrix.copy_from_slice([row.model_x, row.model_y, row.model_z].as_flattened());
-            tlas[i] = Some(wgpu::TlasInstance::new(geometry.build(gpu, mesh)?, matrix, 0, 255));
+            tlas[i] = Some(wgpu::TlasInstance::new(
+                geometry.build(gpu, mesh)?,
+                matrix,
+                0,
+                255,
+            ));
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.build_acceleration_structures([], [&tlas]);
@@ -228,7 +288,12 @@ impl Index {
 // These casters get their final vertices or coverage in the raster pipeline.
 // Use its actual shadow pass across the emitter rather than tracing rest poses.
 pub(super) fn mapped_panels(exposure: &Exposure, meshes: &[Mesh]) -> u32 {
-    let panels = exposure.world.area_lights.iter().filter(|light| light.shadow).count() as u32;
+    let panels = exposure
+        .world
+        .area_lights
+        .iter()
+        .filter(|light| light.shadow)
+        .count() as u32;
     if panels > 0
         && exposure.instances.iter().any(|row| {
             row.flags as u32 & CASTS_SHADOW != 0

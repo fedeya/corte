@@ -626,6 +626,7 @@ const prepareFlag = Effect.gen(function* () {
     flag,
     metal = false,
     rotation = tilted,
+    viewHeight = 0.04,
   }: {
     x: number
     height?: number
@@ -635,11 +636,12 @@ const prepareFlag = Effect.gen(function* () {
     flag?: Partial<Space.Thing>
     metal?: boolean
     rotation?: Vec
+    viewHeight?: number
   }) {
     const width = 33
     const canvas = { width, height: width, rgba: new Uint8Array(width * width * 4) }
     yield* fill(canvas, {
-      camera: { position: eye, target: [0, 0, 0], projection: { kind: "orthographic", height: 0.04 } },
+      camera: { position: eye, target: [0, 0, 0], projection: { kind: "orthographic", height: viewHeight } },
       light: dark,
       lights: fillLight ? [light, fillLight] : [light],
       things: [
@@ -751,23 +753,31 @@ it.effect.skipIf(!spaceReady)("keeps a concave sweep free of self-shadow at part
       ]),
     })
     const { fill } = yield* spaceSource("Sweep", { meshes: { sweep }, textures: {} })[PrepareId]
-    const draw = Effect.fnUntraced(function* (shadow: boolean) {
+    const draw = Effect.fnUntraced(function* (shadow: boolean, antialias: boolean) {
       const width = 128
       const height = 96
       const rgba = new Uint8Array(width * height * 4)
-      yield* fill({ width, height, rgba }, {
-        camera: { position: [2, 3, 5], target: [0, 0.6, -1.4], projection: { kind: "perspective", fov: 12 } },
-        light: dark,
-        lights: [{ ...overhead, position: [-2, 3, 2], target: [0, 0.6, -1.4], intensity: 0.4, shadow }],
-        things: [{ mesh: "sweep", color: "#FFFFFF" }],
-        antialias: true,
-      })
-      return rgba.filter((_, i) => i % 4 === 1)
+      yield* fill(
+        { width, height, rgba },
+        {
+          camera: { position: [2, 3, 5], target: [0, 0.6, -1.4], projection: { kind: "perspective", fov: 12 } },
+          light: dark,
+          lights: [{ ...overhead, position: [-2, 3, 2], target: [0, 0.6, -1.4], intensity: 0.4, shadow }],
+          things: [{ mesh: "sweep", color: "#FFFFFF" }],
+          antialias,
+        },
+      )
+      return rgba
     })
-    const clear = yield* draw(false)
-    const lit = yield* draw(true)
-    expect(Math.min(...clear)).toBeGreaterThan(70)
-    expect(lit.filter((value, i) => value + 2 < (clear[i] ?? 0)).length).toBe(0)
+    for (const antialias of [true, false]) {
+      const clear = yield* draw(false, antialias)
+      const lit = yield* draw(true, antialias)
+      expect(Math.min(...clear)).toBeGreaterThan(70)
+      expect(
+        lit.findIndex((value, i) => value !== clear[i]),
+        `antialias=${antialias}`,
+      ).toBe(-1)
+    }
   }).pipe(Effect.provide(services)),
 )
 
@@ -776,7 +786,7 @@ it.effect.skipIf(!spaceReady)("keeps a close blocker between the receiver and th
     const draw = yield* prepareFlag
     // At this height the camera ray passes outside the flag, but all the
     // rays to the panel cross it. A large uniform bias would skip it.
-    const close = { x: 0, rotation: [-90, 0, 0], height: 0.001, flag: { scale: 0.001 } } as const
+    const close = { x: 0, rotation: [-90, 0, 0], height: 0.00005, flag: { scale: 0.0001 }, viewHeight: 0.001 } as const
     expect((yield* draw({ ...close, flag: { ...close.flag, shadow: { cast: false } } })).value).toBeGreaterThan(0.01)
     expect((yield* draw(close)).value).toBe(0)
   }).pipe(Effect.provide(services)),
