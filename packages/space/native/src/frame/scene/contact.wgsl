@@ -26,7 +26,7 @@ fn fs_record(in: Lit) -> @location(0) vec4f {
   let at = record_layout.x + id * record_layout.y;
   records[at] = vec4f(in.normal, in.uv.x);
   records[at+1u] = vec4f(in.local_position, in.uv.y);
-  records[at+2u] = in.color;
+  records[at+2u] = in.color_depth;
   records[at+3u] = in.material;
   records[at+4u] = in.extra;
   records[at+5u] = in.coat;
@@ -46,12 +46,13 @@ fn surface_at(corner: u32, weights: vec3f, point: vec3f) -> Lit {
   let local = field(ids, weights, 1u);
   var out: Lit;
   out.world = point;
-  out.depth = (frame.view * vec4f(point, 1.0)).z;
+  out.receiver = point;
+  out.color_depth = field(ids, weights, 2u);
+  out.color_depth.w = (frame.view * vec4f(point, 1.0)).z;
   out.clip = vec4f(picture_at(point), 0.0, 1.0);
   out.normal = normal.xyz;
   out.local_position = local.xyz;
   out.uv = vec2f(normal.w, local.w);
-  out.color = field(ids, weights, 2u);
   out.material = boundary[ids.x+3u];
   out.extra = boundary[ids.x+4u];
   out.coat = field(ids, weights, 5u);
@@ -146,5 +147,5 @@ fn fs_contact(@builtin(position) pixel: vec4f) -> Contact {
   let shaded = lighting(at, hit.front, 1.0, -way);
   let color = painted_layer(at, shaded, 1.0, -way);
   let distance = offset + hit.distance;
-  return Contact(vec4f(mix(color.rgb, frame.fog, mist(at.depth, at.world.y)), distance), distance / NO_HIT);
+  return Contact(vec4f(mix(color.rgb, frame.fog, mist(at.color_depth.w, at.world.y)), distance), distance / NO_HIT);
 }

@@ -3,6 +3,7 @@ import type { RectAreaLight } from "../world.ts"
 
 /** A rectangle light as the shaders read it: its middle, half its sides, and its face's light. */
 export interface Panel {
+  readonly shadow: boolean
   readonly center: V.Vec
   readonly right: V.Vec
   readonly top: V.Vec
@@ -12,7 +13,12 @@ export interface Panel {
 export const panelOf = (lamp: RectAreaLight): Panel => {
   const [x, y] = V.facing(V.subtract(lamp.target ?? [0, 0, 0], lamp.position), lamp.up ?? [0, 1, 0])
   const half = (v: V.Vec, k: number): V.Vec => [v[0] * k, v[1] * k, v[2] * k]
-  return { center: lamp.position, right: half(x, lamp.width / 2), top: half(y, lamp.height / 2) }
+  return {
+    shadow: lamp.shadow ?? true,
+    center: lamp.position,
+    right: half(x, lamp.width / 2),
+    top: half(y, lamp.height / 2),
+  }
 }
 
 /**
@@ -39,8 +45,8 @@ export const formFactor = ({ center, right, top }: Panel, point: V.Vec, normal: 
 }
 
 /**
- * How bright its face is, for its `intensity` to be how bright it lights where it's aimed: a white
- * matte card at its target, facing its middle, looks `intensity` times as bright as its color.
+ * A white matte card at the target facing the panel's middle sees `intensity` times its color
+ * when the whole panel is unobstructed. Scale the panel's radiance by the inverse form factor.
  */
 export const radianceOf = (lamp: RectAreaLight, panel: Panel = panelOf(lamp)): number => {
   const target = lamp.target ?? [0, 0, 0]

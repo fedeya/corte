@@ -1585,6 +1585,7 @@ const frameOf = (
       center: panel.center,
       right: panel.right,
       top: panel.top,
+      shadow: panel.shadow,
       color: [red * radiance, green * radiance, blue * radiance],
       scatter: lamp.scatter ?? 1,
     })

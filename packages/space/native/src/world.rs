@@ -309,6 +309,7 @@ pub(crate) struct Lamp {
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AreaLamp {
+    pub(crate) shadow: bool,
     /// Its middle, in the world.
     pub(crate) center: Vec3,
     /// Half its width, along its right edge.

@@ -2599,7 +2599,7 @@ A point light shines in every direction. A wall can block the bulb on one side a
 
 ### Rectangle lights
 
-A softbox, an LED panel, a window: light from a lit rectangle, as big as it is. `h.rectAreaLight` is one, its middle at `position`, its face toward `target`, `width` by `height` in world units. Its `intensity` says how bright it lights where it's aimed, so the size says how soft that light is: a big or near panel wraps a soft, wide gradient round a thing, a small or far one a harder, narrower one that falls off by the square of the distance, and a shiny thing shows it as a highlight its shape and size, crisp on a smooth surface and spread on a rough one.
+Use `h.rectAreaLight` for a softbox, an LED panel or a window. The rectangle measures `width` by `height` in world units, with its middle at `position` and its face toward `target`. Its `intensity` sets the brightness at the target with a clear path from the entire panel. A large or nearby panel wraps a soft, wide gradient around an object. A small or distant one gives a harder, narrower gradient. A shiny surface shows the panel's shape in the highlight, crisp on a smooth surface and spread out on a rough one.
 
 ```ts
 import { Animation, Space, Video } from "corte-video"
@@ -2629,27 +2629,33 @@ export const Bottle = Space.view({
 
 | Field | Says |
 |---|---|
-| `width`, `height` | Its size in world units: `height` runs as near to `up` as it can, `width` across it. Bigger is softer, not brighter where it's aimed |
-| `intensity` | How bright it lights where it's aimed, 1 by default: a white matte card at its `target`, facing it, looks as bright as its `color`, whatever its size and distance. What's nearer it than its target is brighter, what's farther darker |
+| `width`, `height` | Its size in world units. The height runs as near to `up` as it can, the width across it. A larger panel gives softer light |
+| `intensity` | At the default of 1, a white matte card at `target` facing the panel looks as bright as its `color` when nothing blocks the panel, regardless of its size and distance |
 | `.target(...)` | What its face points at: `{ local }`, a point of its group, or `{ world }` |
 | `.up(direction)` | Turns it round its aim, a direction in its group as its position is: `[0, 1, 0]` by default. A strip over a table running across it takes `.up([1, 0, 0])`. Aimed straight along `up`, as a top light aimed down is, its height runs along z, so give a top light an `up` |
+| `shadow` | Whether objects block the panel. Defaults to `true`. Set it to `false` for an unobstructed fill |
 | `scatter` | Its share of a fog that scatters, 1 by default, as a lamp's |
 
 It shines from its front only, and is brightest straight ahead. In a group it's placed, turned and sized with the group: a group twice as big makes it twice as wide and tall, and a group stretched one way stretches its sides, though it stays a rectangle.
 
-What it doesn't do, so a film doesn't wait for it:
+**Things block the panel by default.** Move a black card between the panel and a product. Its edge cuts across the reflection while the rest of the panel still lights the floor. Widen the panel to spread the penumbra along its width, turn it with `.up([1, 0, 0])` to turn that spread with it, or bring the card close to the floor to sharpen the edge. For fill that passes through things, use `.style({ width: 2, height: 1, color: "#FFFFFF", shadow: false })`. The usual mesh choices apply. Use `.shadow({ cast: false })` to keep an object from blocking light, or `.shadow({ receive: false })` to light it from the entire face.
 
-- **It casts no shadow.** Nothing in its way blocks it, and it has no `shadow` to set: a film that gives it one is told so. For a shadow on the floor, add a spot or a point light with `shadow: true` where the panel is, at a share of the light, or `occlusion` for the dark where things meet.
+- **Rigid objects.** Space traces segments to 32 positions across the panel where something could block it. It can add 16 near a grazing edge and 32 each for a narrow highlight and a narrow clear coat reflection. Each pixel keeps its pattern across frames. A thin bar or gap can fall between samples, and moving edges can show grain. Space uses GPU ray queries when available and a triangle hierarchy in the shader elsewhere.
+- **Cutouts and moving vertices.** For a skinned mesh, a vertex shader or a surface whose alpha can cut holes, Space draws depth from 60 positions on the panel. Each sees six faces of 256 × 256 pixels, about 90 MiB per mapped panel before packing. A rigid mesh with a known opaque picture or a shader that only changes color can still use rays.
+- **When both kinds cast shadows**, Space keeps the rays for the share of light that passes through every depth view. A fully clear mask leaves the rigid object's reflection pattern intact. For the rest, Space checks both kinds of blocker at the same fixed positions. If one view is fully blocked, only those fixed positions count. Check close contact and small highlights in motion. A cutout edge can move between depth samples and let light through even when it should block the whole panel.
+- **Cost.** A mixed shot can pay for both the depth views and the full set of rays. If the shot exceeds the device's tracing limits, Space can move whole meshes to depth views when a caster already needs them or when a caster uses a known opaque picture for alpha testing or a color-only shader. Those meshes have the same limits on contact detail. With only plain rigid geometry, exceeding the limit gives an error. For a fill that needs no shadows, set `shadow: false`.
 - **It isn't drawn.** The camera doesn't see the panel, only what it lights and its highlight in shiny things. To show it in the picture, put a plane there, `unlit`, in its color. A group that reflects its `surroundings` then shows that plane as well as the panel's own highlight, twice as bright where they meet: keep the plane out of what such a group sees, or leave it out.
-- **It shows in a fog that scatters** in front of its face, as if all its light came from its middle, and unshadowed there too.
+- **It shows in a fog that scatters** in front of its face, as if all its light came from its middle, with visibility sampled along the path through the fog.
 
-Each pixel's light is worked out exactly over the rectangle: matte light by Lambert's formula, glossy light through linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016), fitted to Space's own GGX. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too; seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. `corte frame` lists each rectangle light with its size, the ways its face points and its height runs, its color and intensity, and that it casts no shadow. A 1080p frame takes a few tenths of a millisecond more for each panel, and nothing without one. A material's layers shape that light as they shape a lamp's: `anisotropy` stretches the highlight along the surface (the round lobe stretched as GGX's anisotropic one is), a thin film colors it, and `sheen` adds the fibres' glow, worked out from the panel's middle.
+`corte frame` lists each panel's size, face direction, height direction, color, intensity and shadow setting. In `corte frame --json`, `lights[].shadowed` reports whether shadows are enabled for that panel at the first shutter sample. It doesn't tell you whether a particular pixel is in shadow. For example, a panel with `shadowed: true` can light the entire floor when the card moves out of the way.
+
+For an unobstructed panel, Space integrates light over the rectangle using Lambert's formula for matte light and linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016) fitted to Space's own GGX for glossy light. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too. Seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. A material's layers shape that light as they shape a lamp's. `anisotropy` stretches the highlight along the surface, a thin film colors it, and `sheen` adds the fibres' glow, worked out from the panel's middle.
 
 ### Shadow controls
 
-The sun, point lights and spots cast shadows by default. That includes the sun you get when you omit `light` without a panorama or imported lights. To keep that sun but remove its shadows, use `light: { direction: [-1, 2, 1.5], shadow: false }`. Use `light: false` to remove both sun and ambient light.
+The sun, point lights, spots and rectangle lights cast shadows by default. That includes the sun you get when you omit `light` without a panorama or imported lights. To keep that sun but remove its shadows, use `light: { direction: [-1, 2, 1.5], shadow: false }`. Use `light: false` to remove both sun and ambient light.
 
-Omitting `shadow`, setting it to `true` and passing `{}` use the same automatic settings. Give a light a `Space.Shadow` preset for a particular edge or resolution. Maps share an array on the GPU. Each additional shadowed lamp costs memory and drawing time. For large light rigs use `shadow: false` on fills that need no shadows.
+For the sun, a point light or a spot, omitting `shadow`, setting it to `true` and passing `{}` use the same automatic settings. Give one of these lights a `Space.Shadow` preset for a particular edge or resolution. A rectangle light takes only `true` or `false`, and its size shapes the edge. Maps share an array on the GPU. Each additional shadowed lamp costs memory and drawing time. For large light rigs use `shadow: false` on fills that need no shadows.
 
 ```ts
 import { Space } from "corte-video"
@@ -2714,7 +2720,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 | `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
 | a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
 
-What blocks a point light, spot or the sun shadows the fog behind it by default. Lights imported from glTF and rectangle lights still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+What blocks a point light, a spot, a rectangle light or the sun shadows the fog behind it by default. Set `shadow: false` on a light to let it shine through. Lights imported from glTF still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
 `corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. Transparent surfaces share a grid of scattered light at 64 depths, sampled about every eight pixels. A stack of panes can reuse the same lighting. Interpolation can soften narrow beams and shadow edges in the fog seen through them.
 

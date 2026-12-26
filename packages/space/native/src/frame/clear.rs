@@ -107,7 +107,7 @@ impl Clear {
                     } else {
                         shader.and_then(|s| s.transmission.as_ref()).unwrap_or(&self.transmission)
                     };
-                    pipelines.get(many, batch.double_sided, batch.mirrored != view.mirrored)
+                    pipelines.get(scene.way(view, batch, shader, many == 1))
                 })?;
                 first += 1;
             }
@@ -115,7 +115,7 @@ impl Clear {
                 pass.set_bind_group(0, clear.as_ref().unwrap_or(&view.group), &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..end], Some(view), |batch, shader| {
                     let pipelines = shader.map_or(&self.pipelines, |s| &s.clear);
-                    pipelines.get(many, batch.double_sided, batch.mirrored != view.mirrored)
+                    pipelines.get(scene.way(view, batch, shader, many == 1))
                 })?;
             }
             first = end;
@@ -149,7 +149,7 @@ impl Clear {
         scene.draw_batches(&mut pass, instances, [batch], Some(view), |batch, shader| {
             let volume = shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume);
             let pipeline = if paths.is_some() { &volume.launch } else { &volume.first };
-            pipeline.get(many, batch.double_sided, batch.mirrored != view.mirrored)
+            pipeline.get(scene.way(view, batch, shader, many == 1))
         })
     }
 }

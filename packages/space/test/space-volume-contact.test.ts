@@ -32,18 +32,17 @@ const red: Space.Thing = { mesh: "wall", position: [0, 0, -30], color: "#FF0000"
 const green: Space.Thing = { mesh: "unit", color: "#00FF00", material: { unlit: true } }
 const sky = { kind: "gradient", zenith: "black", horizon: "black", ground: "black" } as const
 const side = 65
-const center = Effect.fnUntraced(function* (
-  camera: Space.Camera,
-  antialias: boolean,
-  cards: ReadonlyArray<Space.Thing>,
-) {
-  const rgba = new Uint8Array(side * side * 4)
-  yield* (yield* World[PrepareId]).fill(
-    { width: side, height: side, rgba },
-    { camera, light: false, sky, antialias, things: [red, ...cards, water] },
-  )
-  const at = ((side * side - 1) / 2) * 4
-  return [...rgba.subarray(at, at + 3)]
+const prepareCenter = Effect.gen(function* () {
+  const { fill } = yield* World[PrepareId]
+  return Effect.fnUntraced(function* (camera: Space.Camera, antialias: boolean, cards: ReadonlyArray<Space.Thing>) {
+    const rgba = new Uint8Array(side * side * 4)
+    yield* fill(
+      { width: side, height: side, rgba },
+      { camera, light: false, sky, antialias, things: [red, ...cards, water] },
+    )
+    const at = ((side * side - 1) / 2) * 4
+    return [...rgba.subarray(at, at + 3)]
+  })
 })
 
 it.effect.skipIf(!spaceReady)("keeps the center ray across the diagonal of a panel facing an oblique camera", () =>
@@ -119,6 +118,7 @@ it.effect.skipIf(!spaceReady)(
   "distinguishes opposite sides of a one-pixel stripe and both neighbors at a grid corner",
   () =>
     Effect.gen(function* () {
+      const center = yield* prepareCenter
       for (const projection of lenses) {
         for (const antialias of [false, true]) {
           for (const roll of [0, 20, 45, 70]) {
@@ -181,6 +181,7 @@ it.effect.skipIf(!spaceReady)(
 
 it.effect.skipIf(!spaceReady)("shades the actual hidden instance, skipping a cutout and a back face", () =>
   Effect.gen(function* () {
+    const center = yield* prepareCenter
     for (const projection of lenses) {
       for (const aa of [false, true]) {
         const camera: Space.Camera = { position: [0, 0, 5], projection }

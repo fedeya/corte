@@ -65,7 +65,6 @@ fn lamp_light(lamp: Light, point: vec3<f32>) -> vec4<f32> {
   return vec4<f32>(l, strength);
 }
 @group(0) @binding(4) var lamp_maps: texture_depth_2d_array;
-@group(0) @binding(5) var<storage, read> lamp_matrices: array<mat4x4<f32>>;
 @group(0) @binding(6) var<storage, read> palette: array<mat4x4<f32>>;
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
@@ -94,8 +93,12 @@ struct Lit {
   @location(0) world: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,
-  @location(3) color: vec4<f32>,
-  @location(4) depth: f32,
+  // Alpha already travels in tint.a. Pack view depth here to leave
+  // locations 11–14 for film attributes and room for front_facing.
+  @location(3) color_depth: vec4f,
+  // On an MSAA edge the center can be outside this triangle, behind its
+  // neighbor on a concave surface. Only the ray needs a covered point.
+  @location(4) @interpolate(perspective, centroid) receiver: vec3f,
   @location(5) material: vec4<f32>,
   // Finish map flags, relief, optics, layer and unlit mode are constant across the triangle.
   @location(6) @interpolate(flat) extra: vec4f,
@@ -260,12 +263,13 @@ fn lit_vertex(vertex: Vertex, instance: Instance) -> Lit {
     out.clip = vec4f(2.0, 2.0, 0.5, 1.0);
   }
   out.world = placed.position;
+  out.receiver = placed.position;
   out.normal = placed.normal;
   out.uv = placed.uv;
   out.local_position = placed.local_position;
   out.tint = placed.tint;
-  out.color = vec4<f32>(placed.color.xyz * placed.tint.rgb, placed.tint.a);
-  out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
+  let depth = (frame.view * vec4f(placed.position, 1.0)).z;
+  out.color_depth = vec4f(placed.color.xyz * placed.tint.rgb, depth);
   out.material = instance.material;
   out.extra = vec4f(instance.n2.w, instance.extra.yzw);
   // @film-varyings
@@ -339,7 +343,7 @@ fn lamp_face(ray: vec3f) -> u32 {
 fn lamp_shadow(lamp: Light, world: vec3f) -> vec4f {
   let point = lamp.spot < 0.5;
   let face = select(0u, lamp_face(world - lamp.position), point);
-  let projection = lamp_matrices[u32(lamp.first_view) + face];
+  let projection = lamp_matrix(u32(lamp.first_view) + face);
   let clip = projection * vec4f(world, 1.0);
   if (clip.w <= 0.0) { return vec4f(-1.0); }
   let ndc = clip.xyz / clip.w;
@@ -489,10 +493,14 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
   return normalize(tilted);
 }
 
+// Whether what's drawn can be cut away, set as a pipeline is made. The GPU lights only what ends up
+// in sight if no shader can throw a pixel away, so what's whole is drawn by one that can't.
+override CUTS: bool = true;
+
 // What a thing cuts away from itself, wherever it's drawn: beyond the clip plane, outside a
 // sprite's circle, and what a film's cutout throws away.
 fn cut(in: Lit) {
-  if (!kept(in)) { discard; }
+  if (CUTS && !kept(in)) { discard; }
 }
 
 fn kept(in: Lit) -> bool {
@@ -663,7 +671,7 @@ fn lighting(in: Lit, front: bool, open: f32, toward_eye: vec3f) -> Shaded {
     surface = -surface;
     normal = -normal;
   }
-  var albedo = texel.rgb * in.color.rgb;
+  var albedo = texel.rgb * in.color_depth.rgb;
   // What it glows in, as much as its emission says: its own color, or the one its surface glows
   // in, pixel by pixel, as a glTF's emissive factor and texture say.
   var glow = select(albedo, own.glow * glowing, own.glows > 0.5) * in.material.z;
@@ -819,9 +827,10 @@ fn lighting(in: Lit, front: bool, open: f32, toward_eye: vec3f) -> Shaded {
       coat_glint += specular(surface, toward_eye, l, coat_roughness, vec3<f32>(0.04)).r * coat * coat_lit;
     }
   }
-  // The rectangle lights, which nothing shadows (area/area.wgsl).
-  let area = area_lighting(in.world, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
+  // The rectangle lights (area/area.wgsl).
+  let area = area_lighting(in.clip.xy, receives, in.world, in.receiver, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
   incident += area.incident;
+  blocked += area.blocked;
   light += area.light;
   glint += area.glint;
   coat_glint += area.coat_glint;
@@ -899,7 +908,7 @@ fn composite(in: Lit, shaded: Shaded, alpha: f32) -> vec4f {
 }
 
 fn painted_layer(in: Lit, shaded: Shaded, alpha: f32, toward_eye: vec3f) -> vec4f {
-  var opacity = clamp(alpha * in.color.a, 0.0, 1.0);
+  var opacity = clamp(alpha * in.tint.a, 0.0, 1.0);
   var color = shaded.color;
   // @film-composite
   return vec4f(color, opacity);
@@ -918,7 +927,7 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  if (alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (CUTS && alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
@@ -926,7 +935,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   out.color = composite(in, shaded, 1.0);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
   out.normal = view_normal(in, shaded);
-  out.depth = in.depth;
+  out.depth = in.color_depth.w;
   return out;
 }
 
@@ -939,15 +948,15 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   // where it reaches the cutoff, as `fs_scene` has it, an alpha of 1 at a cutoff of 1 included.
   let across = fwidth(alpha);
   let edge = select(clamp((alpha - own.cutoff) / max(across, 1e-4) + 0.5, 0.0, 1.0), select(0.0, 1.0, alpha >= own.cutoff), across < 1e-4);
-  let coverage = select(edge, 1.0, own.cutoff <= 0.0);
-  if (coverage <= 0.0) {
+  let coverage = select(edge, 1.0, !CUTS || own.cutoff <= 0.0);
+  if (CUTS && coverage <= 0.0) {
     discard;
   }
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
   var out: Samples;
   out.color = vec4<f32>(composite(in, shaded, 1.0).rgb, coverage);
   out.normal = view_normal(in, shaded);
-  out.depth = in.depth;
+  out.depth = in.color_depth.w;
   return out;
 }
 
@@ -956,10 +965,10 @@ fn clear_color(in: Lit, front: bool) -> vec4f {
   if (alpha <= 0.0) { discard; }
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
   let layer = composite(in, illuminate(in, front, 1.0), alpha);
-  let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));
+  let color = mix(layer.rgb, frame.fog, mist(in.color_depth.w, in.world.y));
   // The destination already includes all the scattered light. Replace the
   // covered share of its foreground light so only the air behind us fades.
-  let foreground = volume_light(ambient_map, in.clip.xy, in.depth);
+  let foreground = volume_light(ambient_map, in.clip.xy, in.color_depth.w);
   return vec4f((color + foreground) * layer.a, layer.a);
 }
 
@@ -977,7 +986,7 @@ fn fs_clear_depth(in: Lit, @builtin(front_facing) front: bool) -> PaneSurface {
   let shaded = illuminate(in, front, 1.0);
   let layer = composite(in, shaded, alpha);
   if (layer.a <= 0.0) { discard; }
-  return PaneSurface(in.depth, view_normal(in, shaded));
+  return PaneSurface(in.color_depth.w, view_normal(in, shaded));
 }
 
 // What the occlusion pass reads, one sample a pixel over a frame wider than the picture: the
@@ -989,25 +998,25 @@ struct Front {
 
 @fragment
 fn fs_front(in: Lit, @builtin(front_facing) front: bool) -> Front {
-  if (alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (CUTS && alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   cut(in);
   let surface = select(-1.0, 1.0, front) * normalize(in.normal);
   var out: Front;
   out.normal = vec4<f32>((frame.view * vec4<f32>(surface, 0.0)).xyz, 1.0);
-  out.depth = vec2<f32>(in.depth, 0.0);
+  out.depth = vec2<f32>(in.color_depth.w, 0.0);
   return out;
 }
 
 // The nearest faces turned away from the camera, where the things behind the nearest surfaces end.
 @fragment
 fn fs_back(in: Lit) -> @location(0) vec2<f32> {
-  if (alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (CUTS && alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   cut(in);
-  return vec2<f32>(0.0, in.depth);
+  return vec2<f32>(0.0, in.color_depth.w);
 }
 
 struct Counted {

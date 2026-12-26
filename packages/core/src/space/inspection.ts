@@ -416,9 +416,10 @@ export interface SpatialContents {
     readonly receive: boolean
   }>
   /**
-   * Lights in world order and whether objects can block them, even in clear air. A rectangle
-   * light gives its size, the way its face points, `facing`, and the way its height runs, `up`,
-   * both in the world, and how bright it lights where it's aimed; it casts no shadow.
+   * Lights in world order at the first shutter sample. `shadowed` says whether Space tests for
+   * objects blocking the light. It doesn't say whether a particular pixel lies in shadow.
+   * A rectangle light gives its size, face direction (`facing`) and height direction (`up`) in
+   * world coordinates. Its `intensity` assumes a clear path from the entire panel to its target.
    */
   readonly lights?: ReadonlyArray<LampLight | RectangleLight>
   /**
@@ -459,9 +460,11 @@ export interface RectangleLight {
   readonly facing: Space.Vec3
   readonly up: Space.Vec3
   readonly color: string
+  /** Brightness at the target with the whole panel in view. */
   readonly intensity: number
   readonly scatter: number
-  readonly shadowed: false
+  /** Whether Space checks for blockers at the first shutter sample. A pixel may still see the whole panel. */
+  readonly shadowed: boolean
   readonly shadow?: never
 }
 

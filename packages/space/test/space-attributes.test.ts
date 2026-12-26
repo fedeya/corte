@@ -241,3 +241,43 @@ export const checkBindings = (
   // @ts-expect-error Camera effects have no vertex or instance rows.
   Space.post("Post", { params, wgsl: Space.wgsl``, attributes: { x: { step: "vertex", size: 1 } } })
 }
+
+it.effect.skipIf(!spaceReady)(
+  "keeps four attributes and a checked list on glass and its refracted hit under a panel",
+  () =>
+    Effect.gen(function* () {
+      const colors = Space.input.list("colors", { size: 3 })
+      const column = { step: "instance", size: 4 } as const
+      const paint = Space.shader("PanelGlass", {
+        attributes: { a: column, b: column, c: column, d: column },
+        surface: Space.wgsl`surface.color = ${colors.load}(0u) * attributes.a.x * attributes.b.y * attributes.c.z * attributes.d.w;`,
+      }).with({
+        colors: Space.list([0, 1, 0], { size: 3 }),
+        a: [1, 0, 0, 0],
+        b: [0, 1, 0, 0],
+        c: [0, 0, 1, 0],
+        d: [0, 0, 0, 1],
+      })
+      const film = yield* prepare(() =>
+        world.environment({ light: false, antialias: true }).children(
+          h.rectAreaLight
+            .position([0, 2, 3])
+            .target({ local: [0, 0, 0] })
+            .style({ width: 1, height: 1, intensity: 0.5, color: "#FFFFFF", shadow: true }),
+          h.box.position([1.5, 0, 0]),
+          plane.position([0, 0, -1]).shadow(false).material(paint),
+          h.box
+            .shadow(false)
+            .material({ ior: 1, roughness: 0, volume: { absorption: { color: "#808080", distance: 1 } } })
+            .material(paint),
+        ),
+      )
+      const { look } = yield* skiaOver(film.assets)
+      const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+      const [red, green, blue] = image.at(48, 48)
+      expect(red).toBe(0)
+      expect(green).toBeGreaterThan(100)
+      expect(green).toBeLessThan(150)
+      expect(blue).toBe(0)
+    }).pipe(Effect.provide(services)),
+)

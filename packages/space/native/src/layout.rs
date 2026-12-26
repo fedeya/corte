@@ -409,11 +409,15 @@ laid_out! {
         center: Vec3,
         scatter: f32,
         right: Vec3,
-        _right: f32,
+        shadow: f32,
         top: Vec3,
-        _top: f32,
+        first_view: f32,
         color: Vec3,
-        _color: f32,
+        layer: f32,
+        first_ray: f32,
+        ray_count: f32,
+        first_map: f32,
+        map_count: f32,
     }
 }
 
@@ -474,6 +478,19 @@ mod tests {
     #[test]
     fn a_rectangle_light_is_laid_out_as_the_shaders_read_it() {
         same_as_shaders(AreaUniform::FIELDS, size_of::<AreaUniform>(), "AreaLight");
+    }
+
+    #[test]
+    fn the_shared_lamp_buffer_advances_one_panel_before_the_next_panel_or_matrix() {
+        // The shader unpacks vectors by hand. Its AreaLight struct alone cannot check that stride.
+        let module = scene();
+        let (_, data) = module.global_variables.iter().find(|(_, v)| v.name.as_deref() == Some("lamp_data")).unwrap();
+        assert_eq!(data.binding, Some(naga::ResourceBinding { group: 0, binding: 5 }));
+        let naga::TypeInner::Array { stride, .. } = module.types[data.ty].inner else { panic!("expected a lamp array") };
+        let (_, area) = module.constants.iter().find(|(_, c)| c.name.as_deref() == Some("AREA_STRIDE")).unwrap();
+        let naga::Expression::Literal(naga::Literal::U32(vectors)) = module.global_expressions[area.init] else { panic!("expected a panel stride") };
+        assert_eq!((vectors * stride) as usize, size_of::<AreaUniform>());
+        assert_eq!((4 * stride) as usize, size_of::<Matrix>());
     }
 
     #[test]

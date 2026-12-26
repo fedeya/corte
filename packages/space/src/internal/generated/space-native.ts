@@ -105,6 +105,7 @@ interface Lamp {
 }
 
 interface AreaLamp {
+  shadow: boolean
   /** Its middle, in the world. */
   center: [number, number, number]
   /** Half its width, along its right edge. */

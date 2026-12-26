@@ -59,8 +59,8 @@ fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f, foregroun
   if (radius <= 0.0) {
     if (landing.solid) { return original; }
     if (frame.scatter > 0.0 && all(abs(pixel - in.clip.xy) < vec2f(1e-4))) { return original; }
-    let air = volume_light(scene_aux, pixel, in.depth);
-    return behind_at(pixel, in.depth, original, air);
+    let air = volume_light(scene_aux, pixel, in.color_depth.w);
+    return behind_at(pixel, in.color_depth.w, original, air);
   }
   // A golden-angle disk, rotated per pixel to break up repeated edges. Keep
   // the pattern fixed across frames, even when the camera moves.
@@ -81,8 +81,8 @@ fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f, foregroun
       }
       sum += tap;
     } else {
-      let air = volume_light(scene_aux, sample, in.depth);
-      sum += behind_at(sample, in.depth, original, air);
+      let air = volume_light(scene_aux, sample, in.color_depth.w);
+      sum += behind_at(sample, in.color_depth.w, original, air);
     }
     axis = turn * axis;
   }
@@ -114,7 +114,7 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) 
   let shaded = pane.shaded;
   let layer = pane.layer;
   let original = textureLoad(behind, vec2i(in.clip.xy), 0);
-  let foreground = volume_light(scene_aux, in.clip.xy, in.depth);
+  let foreground = volume_light(scene_aux, in.clip.xy, in.color_depth.w);
   let behind_pane = beyond_pane(original, foreground);
   let air_light = foreground + crossed.gaps;
   var back = transmitted(in, shaded, landings.green, behind_pane, air_light);
@@ -127,7 +127,7 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) 
   }
   // The background already contains foreground fog. Keep that share
   // outside the medium, and fog the newly scattered light on its way out.
-  let amount = mist(in.depth, in.world.y);
+  let amount = mist(in.color_depth.w, in.world.y);
   let absorbed = 1.0 - crossed.through;
   back = vec4f(back.rgb * crossed.through + crossed.gaps + amount * frame.fog * absorbed + (1.0 - amount) * crossed.light,
     1.0 - dot(crossed.through, vec3f(1.0 / 3.0)) * (1.0 - back.a));
@@ -155,15 +155,15 @@ fn plain_glass(in: Lit, front: bool) -> vec4f {
   return transmission_color(in, pane, empty, bent(in, pane.shaded));
 }
 
-// Volumes need both center and centroid. Pack depth and UVs into the
+// Volumes need both center and centroid. Pack UVs into the
 // unused fourth components so four film columns, sample index and facing
 // still fit the 16 inter-stage variables.
 struct VolumeVertex {
   @invariant @builtin(position) clip: vec4f,
-  @location(0) world_depth: vec4f,
+  @location(0) world: vec3f,
   @location(1) normal_u: vec4f,
   @location(2) local_v: vec4f,
-  @location(3) color: vec4f,
+  @location(3) color_depth: vec4f,
   @location(4) @interpolate(perspective, centroid) covered: vec4f,
   @location(5) material: vec4f,
   @location(6) @interpolate(flat) extra: vec4f,
@@ -178,13 +178,13 @@ fn vs_volume(vertex: Vertex, instance: Instance, @builtin(vertex_index) index: u
   let in = lit_vertex(vertex, instance);
   var out: VolumeVertex;
   out.clip = in.clip;
-  out.world_depth = vec4f(in.world, in.depth);
+  out.world = in.world;
   out.normal_u = vec4f(in.normal, in.uv.x);
   out.local_v = vec4f(in.local_position, in.uv.y);
   // Carry one vertex index flat to identify the rasterized surface in
   // the tree. The normal scale is constant across the whole draw.
   out.covered = vec4f(in.world, in.extra.y);
-  out.color = in.color;
+  out.color_depth = in.color_depth;
   out.material = in.material;
   out.extra = vec4f(in.extra.x, f32(index), in.extra.zw);
   out.coat = in.coat;
@@ -197,12 +197,12 @@ fn vs_volume(vertex: Vertex, instance: Instance, @builtin(vertex_index) index: u
 fn unpack_volume(in: VolumeVertex) -> Lit {
   var out: Lit;
   out.clip = in.clip;
-  out.world = in.world_depth.xyz;
-  out.depth = in.world_depth.w;
+  out.world = in.world;
+  out.receiver = in.covered.xyz;
   out.normal = in.normal_u.xyz;
   out.local_position = in.local_v.xyz;
   out.uv = vec2f(in.normal_u.w, in.local_v.w);
-  out.color = in.color;
+  out.color_depth = in.color_depth;
   out.material = in.material;
   out.extra = vec4f(in.extra.x, in.covered.w, in.extra.zw);
   out.coat = in.coat;
@@ -228,7 +228,7 @@ fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
   let denom = dot(plane, way);
   var out = input;
   if (denom != 0.0) {
-    let at = world_of(view_at(pixel, input.depth));
+    let at = world_of(view_at(pixel, input.color_depth.w));
     out.world = at + way * (dot(plane, input.world - at) / denom);
   }
   if (!MULTISAMPLED) { return out; }
@@ -250,14 +250,14 @@ fn volume_entry(vertex: VolumeVertex, front: bool) -> Lit {
         offset = vec2f(dot(cross(delta, dy), plane), dot(cross(dx, delta), plane)) / area;
       }
     }
-    out.depth = (frame.view * vec4f(out.world, 1.0)).z;
+    out.color_depth.w = (frame.view * vec4f(out.world, 1.0)).z;
   }
   // All perspective interpolants are affine in the same triangle plane.
   out.uv += offset.x * dpdx(input.uv) + offset.y * dpdy(input.uv);
   out.normal += offset.x * dpdx(input.normal) + offset.y * dpdy(input.normal);
   out.tangent += offset.x * dpdx(input.tangent) + offset.y * dpdy(input.tangent);
   out.local_position += offset.x * dpdx(input.local_position) + offset.y * dpdy(input.local_position);
-  out.color += offset.x * dpdx(input.color) + offset.y * dpdy(input.color);
+  out.color_depth = vec4f(input.color_depth.rgb + offset.x * dpdx(input.color_depth.rgb) + offset.y * dpdy(input.color_depth.rgb), out.color_depth.w);
   out.coat.z += offset.x * dpdx(input.coat.z) + offset.y * dpdy(input.coat.z);
   out.tint += offset.x * dpdx(input.tint) + offset.y * dpdy(input.tint);
   // @film-entry
@@ -295,7 +295,7 @@ fn filled_glass(input: VolumeVertex, front: bool, sample: u32) -> vec4f {
 @fragment
 fn fs_first(input: VolumeVertex, @builtin(front_facing) front: bool) {
   let in = volume_entry(input, front);
-  var alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) * in.color.a;
+  var alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) * in.tint.a;
   cut(in);
   // @film-coverage
   if (alpha <= 0.0) { discard; }

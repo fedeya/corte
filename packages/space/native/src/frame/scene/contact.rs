@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 
 pub(in crate::frame) struct Contacts {
     pub(super) record: Pane,
-    pub(super) shade: Pane,
+    pub(super) shade: super::Lit,
 }
 
 pub(crate) struct Paths<T = wgpu::TextureView> {
@@ -351,7 +351,13 @@ impl Paths {
                             shader
                                 .map_or(contacts, |s| &s.contacts)
                                 .shade
-                                .get(true, false)
+                                .get(super::Way {
+                                    many: false,
+                                    double_sided: true,
+                                    mirrored: false,
+                                    traces: scene.traces,
+                                    cuts: true,
+                                })
                         },
                     )?;
                 }
@@ -363,7 +369,7 @@ impl Paths {
                         &target,
                         super::super::CLEARED,
                     );
-                    pass.set_pipeline(&scene.gpu.passes.scatter.refracted);
+                    pass.set_pipeline(scene.gpu.passes.scatter.refracted(scene));
                     pass.set_bind_group(0, group, &[]);
                     pass.draw(0..3, 0..1);
                 }

@@ -103,6 +103,10 @@ enum Alpha {
 }
 
 pub(super) struct Surface {
+    /// Whether it can cut pixels away.
+    pub(super) cuts: bool,
+    /// A vertex block invalidates the bounds of the uploaded mesh.
+    pub(super) moves: bool,
     pub(super) solid: scene::Lit,
     pub(super) contacts: scene::Contacts,
     pub(super) layers: scene::Layers,
@@ -187,7 +191,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
   out.tint = vec4f(changed.tint.rgb, instance.tint.a);
   t = changed.tangent;";
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams()/*@fragment-attributes*/);";
-const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
+const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.color_depth.w),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams()/*@fragment-attributes*/);
   shiny = shiny || (paintable && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
@@ -196,7 +200,7 @@ const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in
   roughness = clamp(painted.roughness, 0.02, 1.0);
   metalness = clamp(painted.metalness, 0.0, 1.0);";
 
-const COMPOSITE: &str = "let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
+const COMPOSITE: &str = "let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.color_depth.w, shaded.shadow);";
 
 // A surface-only discard leaves an invisible caster behind. Inspect the parsed
 // statements so comments and local names never trigger the diagnostic. Follow
@@ -244,7 +248,7 @@ impl Sources {
     }
 
     pub(super) fn compile(self, device: &wgpu::Device, label: &str) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
-        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(super::visibility::shader(device, source).into()) });
         let shared = compile(self.shared);
         let vertex = self.vertex.map(compile).unwrap_or_else(|| shared.clone());
         (vertex, shared)
@@ -816,8 +820,12 @@ impl Stage {
                 // a solid, one-sided thing antialiased, the way most are drawn, is made now, inside
                 // the error scope, so a film's mistake is told here, naming its shader.
                 let solid = things.lit(scene::Mode::Solid);
-                solid.get(1, false, false);
+                // A vertex block can write its alpha too.
+                let cuts = def.cutout.is_some() || def.vertex.is_some();
+                solid.get(scene::Way { many: true, double_sided: false, mirrored: false, traces: false, cuts });
                 Pipeline::Surface(Box::new(Surface {
+                    cuts,
+                    moves: def.vertex.is_some(),
                     solid,
                     contacts: things.contacts(),
                     layers: things.layers(),
