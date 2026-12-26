@@ -1,4 +1,5 @@
 import type { Material, Surface, Texture } from "@corte/core/Space"
+import { linearChannels } from "@corte/core/internal/space-engine"
 import { toLinear } from "@corte/runtime/Color"
 import type * as V from "@corte/runtime/Vector"
 import { LayerMaps, Optics } from "../internal/generated/space-native.ts"
@@ -173,7 +174,7 @@ export const opticsBlock = (options: {
   ]
 }
 
-/** The least of a color's channels a volume lets through, so no channel takes all of the light. */
+/** Keep the extinction finite for an exactly black channel. */
 const leastThrough = 1e-4
 
 /**
@@ -183,9 +184,9 @@ const leastThrough = 1e-4
  * much of each color it scatters a unit, its `scatter` of what it takes.
  */
 export const volumeRow = (volume: NonNullable<Material["volume"]>): ReadonlyArray<number> => {
-  const through = volume.color === undefined ? [1, 1, 1] : M.linear(volume.color)
+  const through = volume.color === undefined ? [1, 1, 1] : (linearChannels(volume.color) ?? M.linear(volume.color))
   const distance = volume.distance ?? 1
-  const extinction = [0, 1, 2].map((c) => -Math.log(Math.max(through[c] ?? 1, leastThrough)) / distance)
+  const extinction = [0, 1, 2].map((c) => -Math.log(through[c] === 0 ? leastThrough : (through[c] ?? 1)) / distance)
   const albedo = volume.scatter === undefined ? [0, 0, 0] : M.linear(volume.scatter)
   const at = (c: number) => extinction[c] ?? 0
   return [

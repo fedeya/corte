@@ -1,4 +1,4 @@
-import { Color, Opaque } from "./scene/color.ts"
+import { Attenuation, Color, Opaque } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
 import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import { type ClosedCurve, Curve, type OpenCurve } from "@corte/shapes/Spline"
@@ -185,7 +185,7 @@ export interface Surface {
   /**
    * How thick it is pixel by pixel, as a glTF material's volume `thicknessTexture` holds it: its
    * green, times its material's `thickness`, so the view through it bends more where it's
-   * thicker. A thing whose `material` or `materials` say a `thickness` sets it all over, and the
+   * thicker. With volume attenuation, zero selects a thin wall and a positive sample uses the measured path. A thing whose `material` or `materials` say a `thickness` sets it all over, and the
    * picture's goes unread.
    */
   readonly thicknessMap?: Uint8Array
@@ -725,7 +725,7 @@ export const Material = Schema.Struct({
    */
   volume: Schema.optionalKey(
     Schema.Struct({
-      color: Schema.optionalKey(Opaque),
+      color: Schema.optionalKey(Attenuation),
       distance: Schema.optionalKey(Positive),
       scatter: Schema.optionalKey(Opaque),
       forward: Schema.optionalKey(Forward),

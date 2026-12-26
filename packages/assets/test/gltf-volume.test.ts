@@ -54,7 +54,7 @@ const passing = ({ surfaces: [surface] = [] }: Space.Mesh, material?: Space.Mate
     false,
   ).transmission
 
-const fill = { color: "#BC89FF", distance: 2 }
+const fill = { color: "color(srgb-linear 0.5 0.25 1)", distance: 2 }
 const thick = { factor: 0.5 }
 
 it.effect.each<readonly [string, Glass, Space.Material["volume"]]>([

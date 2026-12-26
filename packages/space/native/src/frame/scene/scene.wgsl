@@ -439,6 +439,7 @@ struct Shaded {
   tint: vec3f,
   ray: vec3f,
   // The way `ray` goes, whatever its length; a volume bends the view as far as it measures.
+  filled: bool,
   ray_way: vec3f,
   blur: f32,
   normal: vec3<f32>,
@@ -839,8 +840,10 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     out.blur = max(roughness * roughness - 0.0004, 0.0) * clamp(2.0 * (ior - 1.0), 0.0, 1.0);
     let spread = dispersion_spread(ior, optics[0].w);
     // A volume measures how far the view goes through it, so it parts the colors without a thickness.
-    let filled = (u32(optics[3].w + 0.5) & OPTICS_VOLUME) != 0u;
-    if (spread > 0.0 && (optics[3].z > 0.0 || filled)) {
+    // A zero thickness texel marks a thin wall. Positive texels use the actual geometry.
+    out.filled = (u32(optics[3].w + 0.5) & OPTICS_VOLUME) != 0u &&
+      ((layers.maps & LAYER_THICKNESS) == 0u || layers.thickness > 0.0);
+    if (spread > 0.0 && (optics[3].z > 0.0 || out.filled)) {
       out.dispersed = true;
       out.ray_red = refracted(toward_eye, normal, max(ior - spread, 1.0), optics);
       out.ray_blue = refracted(toward_eye, normal, ior + spread, optics);

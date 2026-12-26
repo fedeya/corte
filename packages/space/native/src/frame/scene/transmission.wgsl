@@ -120,7 +120,7 @@ fn filled_glass(in: Lit, front: bool) -> vec4f {
   }
   var crossed: Medium;
   crossed.through = vec3f(1.0);
-  if (front && pane.shaded.through > 0.0) {
+  if (front && pane.shaded.filled && pane.shaded.through > 0.0) {
     let volume = volume_of(in);
     let ray = normalize(pane.shaded.ray_way);
     crossed = traverse(in, volume, pane.shaded.normal, ray, true);

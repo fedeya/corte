@@ -4,7 +4,7 @@ import { KHRMaterialsTransmission, KHRMaterialsVolume } from "@gltf-transform/ex
 import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
-import { model } from "../../../tests/fixtures/gltf-surfaces.ts"
+import { lights, model } from "../../../tests/fixtures/gltf-surfaces.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 
@@ -294,6 +294,66 @@ it.effect.skipIf(!spaceReady)("draws an opaque glTF's volume only once a film le
         expect(Math.abs(linear(seen[channel]!) - want)).toBeLessThan(0.01)
       }
     }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)(
+  "keeps linear glTF attenuation across long paths and treats zero thickness texels as thin walls",
+  () =>
+    Effect.gen(function* () {
+      const sheet = yield* model((document) => {
+        const texture = document.createTexture().setImage(lights).setMimeType("image/png")
+        const fill = document
+          .createExtension(KHRMaterialsVolume)
+          .createVolume()
+          .setThicknessFactor(1)
+          .setThicknessTexture(texture)
+          .setAttenuationColor([0.996, 1, 1])
+          .setAttenuationDistance(0.008)
+        const glass = document.createExtension(KHRMaterialsTransmission).createTransmission().setTransmissionFactor(1)
+        return [
+          document
+            .createMaterial("Tint")
+            .setMetallicFactor(0)
+            .setExtension("KHR_materials_volume", fill)
+            .setExtension("KHR_materials_transmission", glass),
+        ]
+      })
+      const source = spaceSource("Thin walls", { meshes: { ...meshes, sheet, pair: Space.combine([{ mesh: sheet }]) } })
+      for (const mesh of ["sheet", "pair"]) {
+        const { at } = yield* drawn(through(mesh, {}), source)
+        const [red = 0] = at(18, 32)
+        expect(linear(red)).toBeCloseTo(0.996 ** 250, 2)
+        expect(at(46, 32)).toEqual([255, 255, 255, 255])
+        const white = yield* drawn(through(mesh, { volume: { color: "#FFFFFF" } }), source)
+        expect(white.at(18, 32)).toEqual([255, 255, 255, 255])
+      }
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("finds the bed in the last visible part of a refracted ray", () =>
+  Effect.gen(function* () {
+    const angle = Math.PI / 3
+    const tilt = angle - Math.asin(Math.sin(angle) / ior)
+    const path = 1.06
+    const depth = path * Math.cos(tilt)
+    const height = 2 * 1.14 * Math.sin(tilt)
+    const length = yield* measured({ mesh: "sheet", rotation: [0, 60, 0] }, depth, height)
+    expect(Math.abs(length - path)).toBeLessThan(0.02)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("resolves both short and long scattering distances in open water", () =>
+  Effect.gen(function* () {
+    const sea = through(
+      "sheet",
+      { ior: 1.33, roughness: 1, volume: { color: "#0000FE", scatter: "#808080" } },
+      "nothing",
+    )
+    const { at } = yield* drawn({ ...sea, light: { direction: [0, 0, 1], color: "#FFFFFF", ambient: 0 } })
+    const red = Array.from({ length: 41 }, (_, i) => at(12 + i, 32)[0] ?? 0)
+    expect(Math.max(...red) - Math.min(...red)).toBeLessThan(10)
+    expect(Math.min(...red)).toBeGreaterThan(80)
   }).pipe(Effect.provide(services)),
 )
 

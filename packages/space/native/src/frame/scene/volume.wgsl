@@ -117,9 +117,20 @@ fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32) -> f32 {
   var before = start_at;
   for (var k = 1; k <= SOLID_STEPS; k++) {
     let f = f32(k) / f32(SOLID_STEPS);
-    let t = mix(start_at, limit, f * f * f * f);
-    let seen = behind_solid(in.world + way * t, in.depth);
-    if (seen.y == 0.0) { return -1.0; }
+    var t = mix(start_at, limit, f * f * f * f);
+    var seen = behind_solid(in.world + way * t, in.depth);
+    let clipped = seen.y == 0.0;
+    if (clipped) {
+      // The bed can be visible between the last sample and the viewport edge.
+      var inside = before;
+      var outside = t;
+      for (var i = 0; i < 16; i++) {
+        let middle = 0.5 * (inside + outside);
+        if (behind_solid(in.world + way * middle, in.depth).y > 0.0) { inside = middle; } else { outside = middle; }
+      }
+      t = inside;
+      seen = behind_solid(in.world + way * t, in.depth);
+    }
     if (seen.x >= 0.0) {
       var low = before;
       var high = t;
@@ -136,6 +147,7 @@ fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32) -> f32 {
         return high;
       }
     }
+    if (clipped) { break; }
     before = t;
   }
   return -1.0;
@@ -159,14 +171,18 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
   let reach = min(path, 12.0 / max(min(taken.x, min(taken.y, taken.z)), 1e-6));
   let back = -ray;
   let fill = ambient_light(n);
-  let jitter = noise(in.clip.xy);
+  // Space samples logarithmically from the shortest scattering length
+  // to the longest. A uniform source should stay uniform across pixels.
+  let rates = select(vec3f(0.0), volume.extinction, volume.scattering > vec3f(0.0));
+  let fastest = max(rates.x, max(rates.y, rates.z));
+  let range = log(1.0 + fastest * reach);
   var dimmed = vec3f(1.0);
   var light = vec3f(0.0);
   var near = 0.0;
   for (var k = 0; k < MEDIUM_STEPS; k++) {
     let t = f32(k + 1) / f32(MEDIUM_STEPS);
-    let far = reach * t * t;
-    let at = mix(near, far, jitter);
+    let far = select((exp(t * range) - 1.0) / fastest, reach * t, range < 1e-3);
+    let at = 0.5 * (near + far);
     let point = in.world + ray * (entry + at);
     let under = at * cos_ray;
     var source = sent_all_round(volume, fill, under);

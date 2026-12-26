@@ -36,7 +36,7 @@ export {
   slotsOf,
   wgslType,
 } from "../pixels/uniforms.ts"
-export { Color, Opaque, channels, parseOpaque } from "../scene/color.ts"
+export { Color, Opaque, channels, linearChannels, parseOpaque } from "../scene/color.ts"
 export { type Row, check as checkVariants, counts as variantCounts, byVariant } from "../scene/instances.ts"
 export { definition, type Registered } from "../scene/deformation.ts"
 export { Faces } from "../assets/faces.ts"

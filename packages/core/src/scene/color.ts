@@ -148,6 +148,20 @@ export const Opaque = Color.check(
   Schema.makeFilter((input) => parseOpaque(input) !== undefined || "Expected an opaque CSS color for RGB input"),
 )
 
+// A linear attenuation factor close to one accumulates over the entire path.
+// Rounding it to an eight-bit display color can lose all absorption.
+export const linearChannels = (input: string): readonly [number, number, number] | undefined => {
+  const value = parseCss(input.toLowerCase())
+  if (value?.mode !== "lrgb" || (value.alpha ?? 1) !== 1) return undefined
+  const { r = 0, g = 0, b = 0 } = value
+  return [r, g, b].every((c) => c >= 0 && c <= 1) ? [r, g, b] : undefined
+}
+
+export const Attenuation = Schema.Union([
+  Schema.String.check(Schema.makeFilter((input) => linearChannels(input) !== undefined)),
+  Opaque,
+])
+
 /** A color's red, green and blue, from 0 to 1. */
 export const channels = (color: string): readonly [number, number, number] => {
   const value = parse(color) ?? "#000000"
