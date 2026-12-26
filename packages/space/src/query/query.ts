@@ -14,7 +14,7 @@ import type { Entry, Use } from "../vocabulary.ts"
 import * as Copies from "./copies.ts"
 import * as Geometry from "./geometry.ts"
 import { UnhittablePartError } from "./errors.ts"
-import { type Copy, copiesOf, namesAt } from "./parts.ts"
+import { type Copy, copiesOf, keysOf, namesAt, rowsOf } from "./parts.ts"
 
 export { UnhittablePartError }
 
@@ -60,11 +60,12 @@ export type Ray = typeof Ray.Type
  * it to `Space.surfacePoint` with the part's placements to follow that point of the part as it
  * moves.
  *
- * Which part: `keys` are the keys of the elements round it and its own, outermost first, the
- * unkeyed left out; `rows` the row of each `h.instances` round it, outermost first; `surface` the
- * name of its mesh's surface there and `node` the model node it's in, when they have one;
- * `triangle` its triangle among the mesh's, as `Space.read` or the shape gives them; `uv` its
- * texture coordinates there, when the mesh has some.
+ * Which part: `keys` are the keys of the elements and of the `h.instances` rows round it and its
+ * own, outermost first, the unkeyed left out; `rows` the index each of those rows has in its list
+ * at this moment, outermost first, keyed or not. Find a copy again by its row's key: the index is
+ * another's once the rows are reordered. `surface` is the name of its mesh's surface there and
+ * `node` the model node it's in, when they have one; `triangle` its triangle among the mesh's, as
+ * `Space.read` or the shape gives them; `uv` its texture coordinates there, when the mesh has some.
  *
  * @category models
  */
@@ -251,8 +252,8 @@ const describe = (copy: Copy, meeting: Geometry.Meeting, side: (face: Vec3, poin
     faceNormal,
     front: side(faceNormal, point),
     local: { point: M.point(copy.own, p), normal: turn(copy.ownTurn, smooth) },
-    keys: copy.keys,
-    rows: copy.rows,
+    keys: keysOf(copy.path),
+    rows: rowsOf(copy.path),
     ...names,
     triangle,
     ...(uvs === undefined || uvs.length === 0 ? {} : { uv: [blend(uvs, 2, 0), blend(uvs, 2, 1)] as const }),

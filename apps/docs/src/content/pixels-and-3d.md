@@ -1672,6 +1672,29 @@ export const Trees = Space.view({
 
 Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each row can set `position`, `rotation`, `scale`, `target` and `up`. The batch itself moves like a group. To follow a point on one copy, include its row between the batch and the part in `Space.placement([batch, row, part])`.
 
+When rows change order, or some come and go, give each a `key`: a string no other row of that batch has, whichever variant it shows. The row stays the same copy wherever it moves in the list, and a query names it. Without a key, a copy is known by its row's index.
+
+```ts
+import { Space } from "corte-video"
+import { Option, Result } from "effect"
+
+const h = Space.tags
+interface Car { readonly id: string; readonly position: Space.Vec3 }
+const parked = (cars: ReadonlyArray<Car>) =>
+  h.instances.placements(cars.map(car => ({ key: car.id, position: car.position })))
+    .children(h.box.key("roof"))
+
+// Which car a drop falling at `x` lands on, however the cars are sorted.
+export const under = (cars: ReadonlyArray<Car>, x: number) =>
+  Space.hittable(parked(cars)).pipe(
+    Result.map(Space.hit({ origin: [x, 10, 0], direction: [0, -1, 0] })),
+    // ["red", "roof"]: the row's key, then the part's.
+    Result.map(Option.map(hit => hit.keys)),
+  )
+```
+
+A nested batch starts its own keys, so every car can have a wheel called `"front"`. Two rows of one batch with the same key fail the frame and the query, saying which rows.
+
 A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
 
 An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
@@ -1984,7 +2007,7 @@ A frame depends only on its time, so a frame drawn alone, out of order or betwee
 
 ### Resting on a surface and asking what's there
 
-A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its keys, its batch rows, its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
+A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its keys (those of its [batch rows](#repeating-a-3d-component) among them), its batch rows' indices, its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
 
 ```ts
 import { Deform, Space, Video } from "corte-video"
