@@ -172,8 +172,8 @@ it("refuses a repeated key in a world given as data", () => {
     camera,
     things: [{ things: [{ mesh: "box", color: "red" }], placements: [{ key: "a" }, { key }] }],
   })
-  expect(Schema.decodeUnknownResult(Space.World)(world("b"))._tag).toBe("Success")
-  const wrong = Schema.decodeUnknownResult(Space.World)(world("a"))
+  expect(Schema.decodeResult(Space.World)(world("b"))._tag).toBe("Success")
+  const wrong = Schema.decodeResult(Space.World)(world("a"))
   expect(Result.isFailure(wrong) ? wrong.failure.message : "").toContain('have the same key "a"')
 })
 
