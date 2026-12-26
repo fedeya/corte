@@ -95,6 +95,7 @@ const picture = (stream: typeof Video.Type, format: string) => {
     still: pictureFormats.test(format) && !/gif|apng/.test(format),
     exactRate: ratio(stream.avg_frame_rate) ?? ratio(stream.r_frame_rate),
     codec: stream.codec_name,
+    format: stream.pix_fmt,
     alpha: libvpx !== undefined || alphaFormat.test(stream.pix_fmt ?? ""),
     libvpx,
   }
@@ -230,8 +231,8 @@ export const readSound = Effect.fnUntraced(function* (sound: SoundFile) {
   return decoded
 })
 
-/** The first picture at its native resolution, as RGBA or planar linear-light samples. */
-export const readTexture = Effect.fnUntraced(function* (source: string | URL, format: "rgba" | "gbrpf32le") {
+/** A file's first picture: where it is, its native resolution, its codec and the pixels it's decoded to. */
+const textureHeader = Effect.fnUntraced(function* (source: string | URL) {
   const path = yield* pathOf(source).pipe(
     Effect.mapError((cause) => new TextureUnreadableError({ path: String(source), cause })),
   )
@@ -240,8 +241,13 @@ export const readTexture = Effect.fnUntraced(function* (source: string | URL, fo
     Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? error : unreadable(error))),
   )
   if (picture?.codec === undefined) return yield* unreadable("The file has no picture with a known codec")
-  const { width, height, codec } = picture
-  const expected = width * height * (format === "rgba" ? 4 : 12)
+  const { width, height, codec, format } = picture
+  return { path, width, height, codec, format }
+})
+
+/** The first picture's pixels in `format`, `expected` bytes of them. */
+const texturePixels = Effect.fnUntraced(function* (path: string, format: string, expected: number) {
+  const unreadable = (cause: unknown) => new TextureUnreadableError({ path, cause })
   const pixels = yield* Effect.try({ try: () => new Uint8Array(expected), catch: unreadable })
   const bytes = yield* decodeInto(
     path,
@@ -256,5 +262,76 @@ export const readTexture = Effect.fnUntraced(function* (source: string | URL, fo
     }),
   )
   if (bytes !== expected) return yield* new TextureSizeError({ path, bytes, expected })
+  return pixels
+})
+
+/** The first picture at its native resolution, as RGBA. */
+export const readTexture = Effect.fnUntraced(function* (source: string | URL) {
+  const { path, width, height, codec } = yield* textureHeader(source)
+  const pixels = yield* texturePixels(path, "rgba", width * height * 4)
   return { width, height, codec, pixels }
+})
+
+/** The codecs whose pictures hold light brighter than white: a panorama's, not a texture's. */
+export const highRange: ReadonlySet<string> = new Set(["hdr", "exr"])
+
+/**
+ * How FFmpeg lays a picture of floats out: the floats a texel takes, whether they're together or
+ * each in a plane of its own, and which of them are its red, green and blue.
+ */
+interface FloatLayout {
+  readonly samples: number
+  readonly packed: boolean
+  readonly rgb: readonly [red: number, green: number, blue: number]
+}
+const planarRgb: FloatLayout = { samples: 3, packed: false, rgb: [2, 0, 1] }
+// Every layout of floats FFmpeg has, by the name of its pixel format. An alpha is stepped over: the
+// colors are the light the file holds, already weighed by it.
+const floatLayouts: ReadonlyMap<string, FloatLayout> = new Map([
+  ["gbrp", planarRgb],
+  ["gbrap", { samples: 4, packed: false, rgb: [2, 0, 1] }],
+  ["rgb", { samples: 3, packed: true, rgb: [0, 1, 2] }],
+  ["rgba", { samples: 4, packed: true, rgb: [0, 1, 2] }],
+  ["gray", { samples: 1, packed: true, rgb: [0, 0, 0] }],
+  ["ya", { samples: 2, packed: true, rgb: [0, 0, 0] }],
+])
+
+/** The pixels to ask FFmpeg for, and how to read them: a picture of floats as it's decoded. */
+const floatPixels = (format: string) => {
+  const [, name = "", bits, order] = /^(.+)f(16|32)(le|be)$/.exec(format) ?? []
+  const layout = floatLayouts.get(name)
+  return layout === undefined
+    ? { format: "gbrpf32le", layout: planarRgb, half: false, little: true, native: false }
+    : { format, layout, half: bits === "16", little: order === "le", native: true }
+}
+
+/**
+ * The first picture at its native resolution as floats, red, green and blue a texel. A picture
+ * FFmpeg decodes to floats keeps the values it decodes, below 0 and past 1 too: they're read as
+ * they're decoded, since FFmpeg converts between formats of floats through integers, which clip to 0 to 1,
+ * and can't convert from some at all. The array is the caller's own.
+ */
+export const readFloatTexture = Effect.fnUntraced(function* (source: string | URL) {
+  const { path, width, height, codec, format = "" } = yield* textureHeader(source)
+  const { layout, half, little, native, format: read } = floatPixels(format)
+  // An EXR of whole numbers has no light past white to lose. One of floats in a layout FFmpeg adds
+  // later would be clipped as it's converted.
+  if (!native && highRange.has(codec) && /f(16|32)/.test(format)) {
+    return yield* new TextureUnreadableError({ path, cause: `FFmpeg decodes it as ${format}, which corte can't read` })
+  }
+  const { samples, packed, rgb: channels } = layout
+  const size = half ? 2 : 4
+  const texels = width * height
+  const pixels = yield* texturePixels(path, read, texels * samples * size)
+  const view = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+  const rgb = new Float32Array(texels * 3)
+  const step = (packed ? samples : 1) * size
+  for (const [channel, sample] of channels.entries()) {
+    const start = sample * (packed ? 1 : texels) * size
+    for (let texel = 0; texel < texels; texel++) {
+      const at = start + texel * step
+      rgb[texel * 3 + channel] = half ? view.getFloat16(at, little) : view.getFloat32(at, little)
+    }
+  }
+  return { width, height, codec, rgb }
 })
