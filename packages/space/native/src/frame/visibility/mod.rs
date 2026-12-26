@@ -24,17 +24,17 @@ pub(super) fn capacity(device: &wgpu::Device) -> Capacity {
     Capacity::new(hardware(device), &device.limits())
 }
 
-const BINDING: u32 = 18;
+const BINDING: u32 = 16;
 pub(super) const PORTABLE: &str = include_str!("portable.wgsl");
 
-fn hardware(device: &wgpu::Device) -> bool {
+pub(crate) fn hardware(device: &wgpu::Device) -> bool {
     device
         .features()
         .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
 }
 
-pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayoutEntry {
-    if hardware(device) {
+pub(crate) fn layout(queries: bool) -> wgpu::BindGroupLayoutEntry {
+    if queries {
         crate::gpu::entry(
             BINDING,
             wgpu::ShaderStages::FRAGMENT,

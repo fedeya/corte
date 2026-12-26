@@ -23,6 +23,7 @@ pub(super) struct Scatter {
     /// Marches the fog, and slices it by depth: each without rays, then with them, which are made
     /// the first time a panel's shadow is traced through a fog.
     march: Made,
+    refracted: Made,
     volume: Made,
     device: wgpu::Device,
     module: wgpu::ShaderModule,
@@ -44,6 +45,7 @@ impl Scatter {
         let add = include_str!("add.wgsl");
         let textures = &kit.layouts.post[3];
         Scatter {
+            refracted: Default::default(),
             march: Default::default(),
             volume: Default::default(),
             device: device.clone(),
@@ -53,8 +55,12 @@ impl Scatter {
         }
     }
 
+    pub(super) fn refracted(&self, scene: &Scene) -> &wgpu::RenderPipeline {
+        self.pipeline(&self.refracted, "fs_refracted", scene, wgpu::TextureFormat::Rgba32Float)
+    }
+
     /// The one of `made` that draws `scene`, which runs `entry`, made now if none has yet.
-    fn pipeline<'a>(&self, made: &'a Made, entry: &str, scene: &Scene) -> &'a wgpu::RenderPipeline {
+    fn pipeline<'a>(&self, made: &'a Made, entry: &str, scene: &Scene, format: wgpu::TextureFormat) -> &'a wgpu::RenderPipeline {
         made[usize::from(scene.traces)].get_or_init(|| self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("scatter"),
             layout: Some(&self.layout),
@@ -66,7 +72,7 @@ impl Scatter {
                 module: &self.module,
                 entry_point: Some(entry),
                 compilation_options: wgpu::PipelineCompilationOptions { constants: &[super::area::rays(scene.traces)], ..Default::default() },
-                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
             multiview_mask: None,
             cache: None,
@@ -93,7 +99,7 @@ impl Scatter {
         super::timing::within("fog volume");
         {
             let mut pass = super::pass(encoder, "fog volume", atlas, CLEARED);
-            pass.set_pipeline(self.pipeline(&self.volume, "fs_volume", scene));
+            pass.set_pipeline(self.pipeline(&self.volume, "fs_volume", scene, COLOR));
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -110,7 +116,7 @@ impl Scatter {
         let group = scene.frame_group(post.frame, targets, Some((&targets.images[1 - current], &targets.normal)), None);
         {
             let mut pass = super::pass(encoder, "scatter", scattered, CLEARED);
-            pass.set_pipeline(self.pipeline(&self.march, "fs_scatter", scene));
+            pass.set_pipeline(self.pipeline(&self.march, "fs_scatter", scene, COLOR));
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }

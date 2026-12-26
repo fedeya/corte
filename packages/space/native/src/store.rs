@@ -379,7 +379,7 @@ impl Stage {
         let indices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("indices"),
             contents: if indices.is_empty() { &[0; 12] } else { bytemuck::cast_slice(&indices) },
-            usage: wgpu::BufferUsages::INDEX | input,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE | input,
         });
         let mut meshes = self.meshes.write().map_err(|_| failure("the meshes are unusable after a panic"))?;
         meshes.push(Mesh { geometry: Some(geometry), vertices, indices, count, cuts, surface });

@@ -1,9 +1,10 @@
 import type { Material, Surface, Texture } from "@corte/core/Space"
+import { linearChannels } from "@corte/core/internal/space-engine"
 import { toLinear } from "@corte/runtime/Color"
 import type * as V from "@corte/runtime/Vector"
 import { LayerMaps, Optics } from "../internal/generated/space-native.ts"
 import * as M from "./math.ts"
-import { packedGrid, strengthOf } from "./surfaces.ts"
+import { packedGrid, plainScattering, strengthOf } from "./surfaces.ts"
 
 // What a thing's material says over its base, worked out once for drawing and inspection: how far
 // its highlights stretch and which way, the thin film over it, its sheen, and how much the light
@@ -146,6 +147,8 @@ export const opticsBlock = (options: {
   readonly thickness: number
   readonly shiny: boolean
   readonly matte: boolean
+  /** Whether a volume row (`volumeRow`) follows the block. */
+  readonly volume?: boolean
 }): ReadonlyArray<number> => {
   const a = (index: number) => options.axes?.[index] ?? 0
   return [
@@ -164,7 +167,70 @@ export const opticsBlock = (options: {
     options.transmission,
     options.ior,
     options.thickness,
-    (options.shiny ? Optics.shiny : 0) | (options.matte ? Optics.matte : 0) | (options.layers >= 0 ? Optics.layers : 0),
+    (options.shiny ? Optics.shiny : 0) |
+      (options.matte ? Optics.matte : 0) |
+      (options.layers >= 0 ? Optics.layers : 0) |
+      (options.volume === true ? Optics.volume : 0),
+  ]
+}
+
+/** Keep the extinction finite for an exactly black channel. */
+const leastThrough = 1e-4
+
+type Volume = NonNullable<Material["volume"]>
+
+const channelsOf = (color: string): V.Vec => linearChannels(color) ?? M.linear(color)
+const none: V.Vec = [0, 0, 0]
+// A distance too short for the GPU's numbers is as good as this many times a unit.
+const most = 1e30
+const each = (color: V.Vec, one: (channel: number) => number): V.Vec => [one(color[0]), one(color[1]), one(color[2])]
+
+/**
+ * How much of each color a volume takes and scatters a unit of the world's length, of what's there,
+ * and none by a part that's off: white light is its absorption's `color` after its `distance`, as
+ * glTF's attenuation says it, and the strongest channel of its scattering's `tint` is scattered once
+ * each `distance` on average.
+ */
+export const coefficientsOf = ({ absorption, scattering }: Volume) => {
+  const strongest = (color: V.Vec) => each(color, (channel) => channel / Math.max(...color))
+  return {
+    absorption:
+      absorption === undefined || absorption === false
+        ? none
+        : each(channelsOf(absorption.color), (through) =>
+            through === 1 ? 0 : Math.min(-Math.log(through === 0 ? leastThrough : through) / absorption.distance, most),
+          ),
+    scattering:
+      scattering === undefined || scattering === false
+        ? none
+        : each(strongest(channelsOf(scattering.tint ?? plainScattering.tint)), (share) =>
+            Math.min(share / scattering.distance, most),
+          ),
+  }
+}
+
+/**
+ * The palette row after an optics block that volume.wgsl reads a volume from, sixteen floats: how
+ * much of each color a unit of the world's length dims, by taking it or scattering it; how much
+ * more ahead than aside it scatters; and how much of each color it scatters a unit.
+ */
+export const volumeRow = (volume: Volume): ReadonlyArray<number> => {
+  const { absorption, scattering } = coefficientsOf(volume)
+  return [
+    absorption[0] + scattering[0],
+    absorption[1] + scattering[1],
+    absorption[2] + scattering[2],
+    volume.scattering ? (volume.scattering.forward ?? plainScattering.forward) : 0,
+    ...scattering,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
   ]
 }
 

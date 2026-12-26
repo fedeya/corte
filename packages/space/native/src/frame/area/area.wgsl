@@ -28,7 +28,27 @@ struct AreaLight {
   map_count: f32,
 }
 
-@group(0) @binding(16) var<storage, read> area_lights: array<AreaLight>;
+// Share one fragment storage slot so portable visibility, refracted contacts
+// and two film buffers fit together. Each panel occupies five full vectors.
+@group(0) @binding(5) var<storage, read> lamp_data: array<vec4f>;
+const AREA_STRIDE = 5u;
+
+fn area_light(index: u32) -> AreaLight {
+  let at = index * AREA_STRIDE;
+  let center = lamp_data[at];
+  let right = lamp_data[at + 1u];
+  let top = lamp_data[at + 2u];
+  let color = lamp_data[at + 3u];
+  let ranges = lamp_data[at + 4u];
+  return AreaLight(center.xyz, center.w, right.xyz, right.w, top.xyz, top.w,
+    color.xyz, color.w, ranges.x, ranges.y, ranges.z, ranges.w);
+}
+
+fn lamp_matrix(index: u32) -> mat4x4f {
+  let at = u32(frame.area_lights) * AREA_STRIDE + index * 4u;
+  return mat4x4f(lamp_data[at], lamp_data[at+1u], lamp_data[at+2u], lamp_data[at+3u]);
+}
+
 // The table area/mod.rs uploads from ltc.bin: AREA_TABLE cells a side, by roughness along a row
 // and by the square root of one minus the cosine to the eye down a column, two vec4 a cell: the
 // inverse transform's corners, then how much the lobe reflects and Schlick's share of it.
@@ -209,7 +229,7 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, norma
   let coat_lobe = area_lobe(coat_roughness, dot(surface, eye));
   let coat_reflects = coat * (0.04 * (coat_lobe.norm - coat_lobe.fresnel) + coat_lobe.fresnel);
   for (var index = 0u; index < count; index++) {
-    let lamp = area_lights[index];
+    let lamp = area_light(index);
     // Its face shines one way: a point behind it gets nothing.
     if (dot(at - lamp.center, cross(lamp.right, lamp.top)) <= 0.0) {
       continue;
@@ -350,7 +370,7 @@ fn panel_coverage(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface:
   let pushed = origin + surface * (2.0 * length(point-origin) / f32(side));
   let face = 6u*i + lamp_face(pushed-point);
   let tile = u32(lamp.layer) + face;
-  let clip = lamp_matrices[u32(lamp.first_view)+face] * vec4f(pushed,1.0);
+  let clip = lamp_matrix(u32(lamp.first_view)+face) * vec4f(pushed,1.0);
   if (clip.z <= 0.0) { return 1.0; }
   let ndc = clip.xyz / clip.w;
   let xy = vec2f(f32(tile%columns), f32((tile/columns)%columns)) * f32(side);
@@ -374,7 +394,7 @@ fn panel_open(lamp: AreaLight, origin: vec3f, first: u32, count: u32) -> bool {
   let sides = transpose(mat4x3f(outward(a, b, out), outward(b, c, out), outward(c, d, out), outward(d, a, out)));
   let front = dot(face, middle);
   for (var i = first; i < first + count; i++) {
-    let m = lamp_matrices[i];
+    let m = lamp_matrix(i);
     let at = m[3].xyz - origin;
     // How far it is past each face, against the ball round the box, then the box itself.
     let past = sides * at;

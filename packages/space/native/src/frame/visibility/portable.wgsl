@@ -3,7 +3,7 @@ struct CasterNode {
   b: vec4f,
   c: vec4f,
 }
-@group(0) @binding(18) var<storage, read> caster_nodes: array<CasterNode>;
+@group(0) @binding(16) var<storage, read> caster_nodes: array<CasterNode>;
 
 fn visible_segment(origin: vec3f, delta: vec3f) -> bool {
   let inv = 1.0 / select(delta, vec3f(1e-30), abs(delta) < vec3f(1e-30));

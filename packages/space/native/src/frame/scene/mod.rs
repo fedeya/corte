@@ -2,6 +2,11 @@
 //! the shadows', the solid and the clear, are made with: the scene's shaders and how they read a
 //! vertex and an instance.
 
+mod boundary;
+pub(super) mod contact;
+pub(super) use contact::Contacts;
+pub(super) use boundary::Builder;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -12,7 +17,7 @@ use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
 use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
-use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, VOLUME, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Cuts, Material, Mesh, SkyResources};
 use crate::targets::Targets;
 use crate::world::World;
@@ -30,6 +35,8 @@ pub(crate) fn scene_source() -> String {
             include_str!("iridescence.wgsl"), "\n",
             include_str!("sheen.wgsl"), "\n",
             include_str!("../scatter/light.wgsl"), "\n",
+            include_str!("boundary.wgsl"), "\n", include_str!("trace.wgsl"), "\n", include_str!("contact.wgsl"), "\n",
+            include_str!("volume.wgsl"), "\n",
             include_str!("transmission.wgsl"), "\n",
             include_str!("dispersion.wgsl"),
         ), super::area::SOURCE, super::visibility::PORTABLE)
@@ -53,6 +60,10 @@ struct Maker {
     fs: wgpu::ShaderModule,
     frame: wgpu::PipelineLayout,
     transmission: wgpu::PipelineLayout,
+    volume: wgpu::PipelineLayout,
+    boundary: wgpu::PipelineLayout,
+    record: wgpu::PipelineLayout,
+    contact: wgpu::PipelineLayout,
 }
 
 /// A pipeline made the first time it's asked for.
@@ -94,7 +105,7 @@ impl Way {
 impl Lit {
     /// The pipeline that draws in `way`, made now if no frame has drawn this way yet.
     pub(super) fn get(&self, way: Way) -> &wgpu::RenderPipeline {
-        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission) && super::timing::counting();
+        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission | Mode::Volume { .. }) && super::timing::counting();
         // What's clear is blended whole or not at all, and never hides what it's drawn over.
         let way = Way { cuts: way.cuts || self.mode != Mode::Solid, ..way };
         let slot = &self.made[usize::from(counted)][way.index()];
@@ -145,6 +156,13 @@ pub(super) enum Mode {
     Solid,
     Blend,
     Transmission,
+    Boundary,
+    Record,
+    Contact,
+    Launch,
+    /// The depths of a volume's first surface at each sample, which `Volume` then draws.
+    First,
+    Volume { fog: bool },
     ClearDepth,
     Front,
     Back,
@@ -171,7 +189,7 @@ impl Things {
                 immediate_size: 0,
             })
         };
-        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission) };
+        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission), volume: layout(&layouts.volume), boundary: layout(&layouts.boundary), record: layout(&layouts.record), contact: layout(&layouts.contact) };
         Things { maker: Arc::new(maker) }
     }
 
@@ -183,21 +201,45 @@ impl Things {
         Pane { maker: self.maker.clone(), mode, made: Default::default() }
     }
 
+    pub(super) fn contacts(&self) -> Contacts {
+        Contacts { record: self.pane(Mode::Record), shade: self.lit(Mode::Contact) }
+    }
+
+    pub(super) fn volume(&self) -> Volume {
+        Volume { launch: self.lit(Mode::Launch), boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: [false, true].map(|fog| self.lit(Mode::Volume { fog })) }
+    }
+
     pub(super) fn layers(&self) -> Layers {
         Layers { front: self.pane(Mode::Front), back: self.pane(Mode::Back) }
     }
 }
 
+pub(super) struct Volume {
+    pub(super) launch: Lit,
+    boundary: Pane,
+    pub(super) first: Lit,
+    pub(super) transmission: [Lit; 2],
+}
+
 impl Maker {
     fn pipeline(&self, mode: Mode, way: Way, counted: bool) -> wgpu::RenderPipeline {
         let samples = if way.many { MSAA } else { 1 };
-        let layout = if mode == Mode::Transmission { &self.transmission } else { &self.frame };
+        let layout = match mode {
+            Mode::Transmission => &self.transmission,
+            Mode::First | Mode::Launch | Mode::Volume { .. } => &self.volume,
+            Mode::Boundary => &self.boundary,
+            Mode::Record => &self.record,
+            Mode::Contact => &self.contact,
+            _ => &self.frame,
+        };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let clear = matches!(mode, Mode::Blend | Mode::Transmission);
+        let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Volume { .. });
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
+        let rays = [const { Some(wgpu::ColorTargetState { format: DEPTH_VIEW, blend: None, write_mask: wgpu::ColorWrites::ALL }) }; 8];
+        let boundary_targets = [Some(wgpu::TextureFormat::Rgba32Float.into())];
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
         let clear_depth_targets = [Some(DEPTH_VIEW.into()), Some(NORMAL.into())];
         let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
@@ -214,20 +256,23 @@ impl Maker {
             _ => (!way.double_sided).then_some(wgpu::Face::Back),
         };
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
+        let points = matches!(mode, Mode::Boundary | Mode::Record);
+        let inputs = buffers(&vertex, &instance);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
+                Mode::First => "volume's first surface",
                 _ if clear => "clear",
                 _ => "solid",
             }),
             layout: Some(layout),
-            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face: winding(way.mirrored), cull_mode, ..Default::default() },
+            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some(match mode { Mode::Boundary => "vs_boundary", Mode::Record => "vs_record", Mode::Contact => "vs_contact", Mode::First | Mode::Launch | Mode::Volume { .. } => "vs_volume", _ => "vs_scene" }), compilation_options: Default::default(), buffers: if mode == Mode::Contact { &[] } else { &inputs } },
+            primitive: wgpu::PrimitiveState { topology: if points { wgpu::PrimitiveTopology::PointList } else { wgpu::PrimitiveTopology::TriangleList }, front_face: winding(way.mirrored), cull_mode, ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
-            depth_stencil: Some(wgpu::DepthStencilState {
+            depth_stencil: (!points).then_some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
+                depth_compare: Some(if mode == Mode::Contact { wgpu::CompareFunction::Less } else if matches!(mode, Mode::Volume { .. }) { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::Greater }),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -238,6 +283,13 @@ impl Maker {
                 entry_point: Some(match mode {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
+                    Mode::Boundary => "fs_boundary",
+                    Mode::Record => "fs_record",
+                    Mode::Contact => "fs_contact",
+                    Mode::Launch => "fs_launch",
+                    Mode::First => "fs_first",
+                    Mode::Volume { .. } if counted => "fs_count_volume",
+                    Mode::Volume { .. } => "fs_filled",
                     Mode::Transmission if counted => "fs_count_transmission",
                     Mode::Blend if counted => "fs_count_clear",
                     Mode::Transmission => "fs_transmission",
@@ -247,10 +299,18 @@ impl Maker {
                     Mode::Solid => "fs_scene",
                 }),
                 compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[super::area::rays(way.traces), ("CUTS", f64::from(u8::from(way.cuts)))],
+                    constants: &[
+                        super::area::rays(way.traces),
+                        ("CUTS", f64::from(way.cuts)),
+                        ("MULTISAMPLED", f64::from(way.many)),
+                        ("REFRACTED_FOG", f64::from(mode == Mode::Volume { fog: true })),
+                    ],
                     ..Default::default()
                 },
                 targets: match mode {
+                    Mode::Boundary | Mode::Record | Mode::Contact => &boundary_targets,
+                    Mode::Launch => &rays,
+                    Mode::First => &[],
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
                     Mode::Back => &back_targets,
@@ -280,6 +340,8 @@ pub(super) struct Batch {
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
+    pub(super) volume: bool,
+    optics: f32,
     /// Whether any of its rows reads its vertices from the palette, as a morph's, alpha included.
     morphs: bool,
     /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
@@ -288,9 +350,11 @@ pub(super) struct Batch {
     /// copies that chose its level, as many as the GPU counted into the view's indirect draw.
     chosen: Option<(u32, u32)>,
     first: u32,
-    count: u32,
+    pub(super) count: u32,
 }
 
+#[derive(Clone, Copy)]
+enum Draw { Mesh, Vertices, Contact }
 /// Whether a row's vertices are rows of the palette, as skin.wgsl's `place` reads them.
 fn morphs(row: &Instance) -> bool {
     row.skin < -1.5
@@ -326,12 +390,13 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         // Each pane reads the accumulated image behind it. Even copies of one mesh
         // need separate draws so the next pane sees the preceding one.
         let transmits = ordered && row.flags as u32 & TRANSMITS != 0;
+        let volume = transmits && row.flags as u32 & VOLUME != 0;
         match batches.last_mut() {
             Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => {
                 last.count += 1;
                 last.morphs |= morphs(row);
             }
-            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, morphs: morphs(row), texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
+            _ => batches.push(Batch { optics: row.optics, volume, mesh, points, shader, layer, views, transmits, morphs: morphs(row), texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
         }
     }
     for (row, copied) in copied {
@@ -343,6 +408,8 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
             layer: row.unlit as u32 / 4,
             views: row.views as u32,
             transmits: false,
+            volume: false,
+            optics: row.optics,
             morphs: morphs(row),
             texture: row.texture as i32,
             normal_map: row.normal_map as i32,
@@ -445,7 +512,6 @@ pub(super) struct Scene<'a> {
     /// The palette's row where each capture's patches start, for those that light their things.
     pub(super) patches: Vec<Option<usize>>,
     lights: wgpu::Buffer,
-    area_lights: wgpu::Buffer,
     visibility: super::visibility::Index,
     /// Whether any panel's shadow is traced: only then do its shaders carry rays.
     pub(super) traces: bool,
@@ -457,6 +523,7 @@ pub(super) struct Scene<'a> {
     pub(super) solids: Instances,
     pub(super) clears: Instances,
     /// Transparent rows paired with their posed centers, only for secondary views.
+    palette_words: &'a [f32],
     clear_rows: Vec<&'a Instance>,
 }
 
@@ -474,9 +541,13 @@ pub(super) struct View {
     bit: u32,
 }
 
+fn visible(bit: u32, excluded: &[u32], readers: &[u32], views: u32, layer: u32, shader: u32) -> bool {
+    (views == 0 || views & bit != 0) && !excluded.contains(&layer) && !readers.contains(&shader)
+}
+
 impl View {
     pub(super) fn sees(&self, batch: &Batch) -> bool {
-        (batch.views == 0 || batch.views & self.bit != 0) && !self.excluded.contains(&batch.layer) && !self.readers.contains(&(batch.shader as u32))
+        visible(self.bit, &self.excluded, &self.readers, batch.views, batch.layer, batch.shader as u32)
     }
 }
 
@@ -545,10 +616,15 @@ impl<'a> Scene<'a> {
                 })))
             })
             .collect::<Result<Vec<_>>>()?;
-        let mut lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
-        let ordinary = world.shadow.is_some() || !lamp_matrices.is_empty();
+        let views = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| &s.views);
+        let first = views.clone().count();
+        let ordinary = world.shadow.is_some() || first > 0;
         let mut blockers = plan.traced(exposure, meshes)?;
-        let (panels, panel_views) = super::area::lights(world, plan, targets.size.lamp_size, lamp_matrices.len()/16);
+        let (panels, panel_views) = super::area::lights(world, plan, targets.size.lamp_size, first);
+        // Five vec4s per panel precede the matrices. All view and box indices stay
+        // relative to the first matrix (see lamp_matrix in area.wgsl).
+        let mut lamp_matrices: Vec<f32> = bytemuck::cast_slice(&panels).to_vec();
+        lamp_matrices.extend(views.flatten());
         lamp_matrices.extend(plan.ray_bounds.iter().flatten());
         let panel_casters = (!panel_views.is_empty()).then(|| {
             lamp_matrices.extend(plan.bounds.as_deref().unwrap_or_default().iter().flatten());
@@ -561,6 +637,7 @@ impl<'a> Scene<'a> {
             blockers.clear();
         }
         Ok(Scene {
+            palette_words: &exposure.palette,
             gpu,
             world,
             meshes,
@@ -579,7 +656,6 @@ impl<'a> Scene<'a> {
             traces,
             panel_casters,
             panel_views,
-            area_lights: storage(device, "area lights", bytemuck::cast_slice(&panels), std::mem::size_of::<crate::layout::AreaUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
             casters: Instances::new(gpu, instances, &copied, |row| ordinary && row.flags as u32 & CASTS_SHADOW != 0, false),
             solids: Instances::new(gpu, instances, &copied, |row| row.flags as u32 & CLEAR == 0, false),
@@ -615,6 +691,10 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+        self.bind_frame(frame, shadows, behind, volume, None, None)
+    }
+
+    pub(super) fn bind_frame(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>, boundary: Option<&wgpu::Buffer>, contacts: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
             self.visibility.entry(),
@@ -625,17 +705,30 @@ impl<'a> Scene<'a> {
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadows.lamp_maps) },
             wgpu::BindGroupEntry { binding: 5, resource: self.lamp_matrices.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 6, resource: self.palette.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: super::area::LIGHTS_BINDING, resource: self.area_lights.as_entire_binding() },
             wgpu::BindGroupEntry { binding: super::area::TABLE_BINDING, resource: gpu.area_table.as_entire_binding() },
         ];
         entries.extend(sky_lighting(self.sky.bindings(FRAME_SKY, &gpu.sky_sampler)));
         let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
         entries.push(wgpu::BindGroupEntry { binding: CAPTURES_BINDING, resource: wgpu::BindingResource::TextureView(captures) });
+        let depth;
         let layout = if let Some((color, auxiliary)) = behind {
-            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary)] {
+            depth = shadows.depth_view.texture().create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default()
+            });
+            let depths = contacts.unwrap_or(&depth);
+            for (binding, view) in [(11, color), (12, depths), (13, auxiliary)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
             }
-            &gpu.layouts.transmission
+            if let Some(tree) = boundary {
+                entries.push(wgpu::BindGroupEntry { binding: 18, resource: tree.as_entire_binding() });
+                &gpu.layouts.volume
+            } else {
+                &gpu.layouts.transmission
+            }
+        } else if let (Some(tree), Some(rays)) = (boundary, contacts) {
+            entries.push(wgpu::BindGroupEntry { binding: 18, resource: tree.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(rays) });
+            &gpu.layouts.contact
         } else {
             entries.push(wgpu::BindGroupEntry { binding: AMBIENT_BINDING, resource: wgpu::BindingResource::TextureView(volume.unwrap_or(&shadows.occlusion)) });
             &gpu.layouts.frame
@@ -738,12 +831,16 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn draw_batches<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
+        self.draw_geometry(pass, instances, batches, view, Draw::Mesh, pick)
+    }
+
+    fn draw_geometry<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, draw: Draw, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
         let mut bound: Option<Option<usize>> = None;
         for batch in batches {
             if view.is_some_and(|v| !v.sees(batch)) {
                 continue;
             }
-            if bound != Some(batch.copies) {
+            if !matches!(draw, Draw::Contact) && bound != Some(batch.copies) {
                 let rows = match batch.copies {
                     Some(index) => self.copies.get(index).ok_or_else(|| failure(format!("no copies {index}")))?.slice(..),
                     None => instances.buffer.slice(..),
@@ -775,22 +872,34 @@ impl<'a> Scene<'a> {
             };
             pass.set_bind_group(2, surface, &[]);
             pass.set_bind_group(3, &self.material(batch.normal_map)?.group, &[]);
+            if matches!(draw, Draw::Contact) {
+                pass.draw(0..3, 0..1);
+                super::COUNTERS.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                continue;
+            }
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             match (batch.copies, batch.chosen) {
+
                 (Some(index), Some((row, rows))) => {
                     // The view's run of this row's copies, as many as chose it: a shadow casts what
                     // the camera chose, as rows' levels do.
                     let views = self.world.copies.get(index).map_or(1, |copies| copies.views());
                     let view = view.map_or(0, |v| v.bit.trailing_zeros()).min(views - 1);
+                    let draw_kind = draw;
                     let draw = u64::from(view * rows + row);
                     let row_bytes = (super::compute::COPY_ROW_FLOATS * 4) as u64;
                     let buffer = self.copies.get(index).ok_or_else(|| failure(format!("no copies {index}")))?;
                     let draws = self.copy_draws.get(index).and_then(Option::as_ref).ok_or_else(|| failure(format!("no draws for copies {index}")))?;
                     pass.set_vertex_buffer(1, buffer.slice(draw * u64::from(batch.count) * row_bytes..));
                     bound = None;
-                    pass.draw_indexed_indirect(draws, draw * 20);
+                    if matches!(draw_kind, Draw::Vertices) {
+                        pass.draw(0..boundary::vertex_count(mesh), 0..batch.count);
+                    } else {
+                        pass.draw_indexed_indirect(draws, draw * 20);
+                    }
                 }
+                _ if matches!(draw, Draw::Vertices) => pass.draw(0..boundary::vertex_count(mesh), batch.first..batch.first + batch.count),
                 _ => pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count),
             }
             super::COUNTERS.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -48,6 +48,10 @@ pub(crate) struct Layouts {
     /// A view of a world: the frame's uniform, the shadow maps, the lamps, the joints and the sky.
     pub(crate) frame: wgpu::BindGroupLayout,
     pub(crate) transmission: wgpu::BindGroupLayout,
+    pub(crate) record: wgpu::BindGroupLayout,
+    pub(crate) contact: wgpu::BindGroupLayout,
+    pub(crate) boundary: wgpu::BindGroupLayout,
+    pub(crate) volume: wgpu::BindGroupLayout,
     /// Texture inputs left for authored shaders after binding the scene and material.
     pub(crate) surface_inputs: usize,
     pub(crate) glass_inputs: usize,
@@ -165,7 +169,7 @@ pub(crate) fn sky_lighting<T>([reflection, _, sampler, harmonics]: [T; 4]) -> [T
     [reflection, sampler, harmonics]
 }
 
-fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+fn frame_entries(transmission: bool, queries: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let fragment = wgpu::ShaderStages::FRAGMENT;
     let mut entries = vec![
@@ -176,15 +180,15 @@ fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
         storage_entry(5, fragment),
         storage_entry(6, both),
-        storage_entry(crate::frame::area::LIGHTS_BINDING, fragment),
         storage_entry(crate::frame::area::TABLE_BINDING, fragment),
+        crate::frame::visibility::layout(queries),
     ];
     entries.extend(sky_lighting(sky_entries(FRAME_SKY)));
     entries.push(texture_entry(CAPTURES_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::CubeArray));
     let raw = wgpu::TextureSampleType::Float { filterable: false };
     if transmission {
         for binding in 11..=13 {
-            entries.push(texture_entry(binding, if binding == 13 { wgpu::TextureSampleType::Float { filterable: true } } else { raw }, wgpu::TextureViewDimension::D2));
+            entries.push(texture_entry(binding, if binding == 13 { wgpu::TextureSampleType::Float { filterable: true } } else { raw }, if binding == 12 { wgpu::TextureViewDimension::D2Array } else { wgpu::TextureViewDimension::D2 }));
         }
     } else {
         entries.push(texture_entry(AMBIENT_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2));
@@ -203,9 +207,44 @@ fn shader_inputs(limit: u32, frame: &[wgpu::BindGroupLayoutEntry]) -> usize {
 #[cfg(test)]
 #[test]
 fn captures_preserve_shader_inputs_on_sixteen_texture_devices() {
-    assert_eq!(shader_inputs(16, &frame_entries(false)), 6);
-    assert_eq!(shader_inputs(16, &frame_entries(true)), 4);
-    assert_eq!(shader_inputs(18, &frame_entries(true)), 6);
+    assert_eq!(shader_inputs(16, &frame_entries(false, false)), 6);
+    assert_eq!(shader_inputs(16, &frame_entries(true, false)), 4);
+    assert_eq!(shader_inputs(18, &frame_entries(true, false)), 6);
+    assert_eq!(shader_inputs(16, &volume_entries(false)), 4);
+    assert_eq!(shader_inputs(18, &volume_entries(false)), 6);
+}
+
+fn volume_entries(queries: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+    let mut entries = frame_entries(true, queries);
+    entries.push(storage_entry(18, wgpu::ShaderStages::FRAGMENT));
+    entries
+}
+
+fn contact_entries(queries: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+    let mut contact = frame_entries(false, queries);
+    contact.retain(|entry| entry.binding != AMBIENT_BINDING);
+    contact.push(storage_entry(18, wgpu::ShaderStages::FRAGMENT));
+    contact.push(texture_entry(20, wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2Array));
+    contact
+}
+
+#[test]
+fn panel_visibility_and_refraction_leave_room_for_film_values_and_status() {
+    for queries in [false, true] {
+        for entries in [volume_entries(queries), contact_entries(queries)] {
+            let mut bindings = std::collections::HashSet::new();
+            let mut storage = 0;
+            for entry in entries {
+                assert!(bindings.insert(entry.binding));
+                if entry.visibility.contains(wgpu::ShaderStages::FRAGMENT)
+                    && matches!(entry.ty, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { .. }, .. })
+                {
+                    storage += 1;
+                }
+            }
+            assert!(storage + 2 <= wgpu::Limits::default().max_storage_buffers_per_shader_stage);
+        }
+    }
 }
 
 impl Layouts {
@@ -213,16 +252,27 @@ impl Layouts {
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let filtered = wgpu::TextureSampleType::Float { filterable: true };
         let limit = device.limits().max_sampled_textures_per_shader_stage;
-        let frame = |transmission| {
-            let mut entries = frame_entries(transmission);
-            entries.push(crate::frame::visibility::layout(device));
-            entries
-        };
-        let solid = frame(false);
-        let glass = frame(true);
+        let queries = crate::frame::visibility::hardware(device);
+        let solid = frame_entries(false, queries);
+        let glass = frame_entries(true, queries);
+        let volume = volume_entries(queries);
+        let contact = contact_entries(queries);
         Layouts {
             frame: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &solid }),
             transmission: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("transmission"), entries: &glass }),
+            volume: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("volume"), entries: &volume }),
+            contact: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("contact"), entries: &contact }),
+            record: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("contact vertices"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(6, wgpu::ShaderStages::VERTEX),
+                    uniform_entry(19, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    entry(21, fragment, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }),
+                    storage_entry(22, wgpu::ShaderStages::VERTEX), uniform_entry(23, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            }),
+            boundary: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("boundary"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(6, wgpu::ShaderStages::VERTEX), uniform_entry(19, wgpu::ShaderStages::VERTEX)],
+            }),
             surface_inputs: shader_inputs(limit, &solid),
             glass_inputs: shader_inputs(limit, &glass),
             cast: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

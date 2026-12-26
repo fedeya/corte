@@ -85,7 +85,7 @@ const extent = (values: Float32Array): Bounds => {
 const invalid = (reason: string) => empty(1, "Space.density: " + reason)
 
 /**
- * Reconstruct a scalar grid from a list of xyz positions. Each particle spreads
+ * Reconstruct a particle volume on a scalar grid from xyz positions. Each particle spreads
  * `particleVolume` cubic world units over a sphere of influence of the given `radius`
  * using the normalized Poly6 kernel. Contributions add. A uniformly filled interior
  * approaches 1 when the volume matches the spacing cubed and several neighbors fit

@@ -33,6 +33,11 @@ const measure = Flag.Boolean("measure").pipe(
 // as a region `--region` takes again.
 // A material's number as `corte frame` prints it: no more than three places.
 const round = (value: number) => Number(value.toFixed(3))
+/** How much of red, green and blue a volume takes or scatters a unit, which spans any size. */
+const aUnit = (coefficients: readonly [number, number, number]) =>
+  coefficients.every((c) => c === 0)
+    ? "nothing"
+    : coefficients.map((c) => Number(c.toPrecision(3))).join(" ") + " a unit"
 
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
   ...(asked._tag === "Views" ? { views: asked.names } : {}),
@@ -586,10 +591,13 @@ export const frame = Command.make(
                 opacity,
                 transmission,
                 effectiveTransmission,
+                transmissionVariesBy,
                 ior,
                 thickness,
                 dispersion,
                 effectiveDispersion,
+                volume,
+                effectiveVolume,
                 roughness,
                 metalness,
                 unlit,
@@ -600,10 +608,26 @@ export const frame = Command.make(
                   surface,
                   "opacity " + opacity,
                   "transmission " + transmission,
-                  "effective " + effectiveTransmission,
+                  transmissionVariesBy === undefined
+                    ? "effective " + effectiveTransmission
+                    : "varies across it by its " + transmissionVariesBy.join(", "),
                   "ior " + ior,
                   "thickness " + thickness,
                   dispersion > 0 && "dispersion " + dispersion + " (effective " + effectiveDispersion + ")",
+                  volume !== undefined &&
+                    [
+                      "volume",
+                      !volume.absorption && !volume.scattering && "clear",
+                      volume.absorption === false && "absorption off",
+                      volume.absorption &&
+                        `absorbs to ${volume.absorption.color} after ${volume.absorption.distance} (${aUnit(volume.absorption.coefficients)})`,
+                      volume.scattering === false && "scattering off",
+                      volume.scattering &&
+                        `scatters ${volume.scattering.tint} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
+                      !effectiveVolume && "(nothing lets light through to it)",
+                    ]
+                      .filter(Boolean)
+                      .join(" "),
                   "roughness " + roughness,
                   "metalness " + metalness,
                   unlit && "unlit",

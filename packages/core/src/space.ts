@@ -1,4 +1,4 @@
-import { Color, Opaque } from "./scene/color.ts"
+import { Color, Opaque, Proportions, Unrounded } from "./scene/color.ts"
 import * as Grid from "@corte/shapes/Grid"
 import { Wall as WallSchema, PlaneShape, SolidShape, NonNegative, Positive, Vector } from "@corte/shapes/Solids"
 import { type ClosedCurve, Curve, type OpenCurve } from "@corte/shapes/Spline"
@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema"
 import type { PrimitiveGeometry, MorphGeometry } from "@corte/assets/internal/mesh-geometry"
 import type { Clip, Skin } from "@corte/assets/internal/meshes"
 import { Camera } from "./space/camera.ts"
-import { Share } from "./space/pose.ts"
+import { Forward, Share } from "./space/pose.ts"
 import { maxPoints } from "./space/resources.ts"
 import { ComputedColumn } from "./space/shader.ts"
 
@@ -185,8 +185,9 @@ export interface Surface {
   /**
    * How thick it is pixel by pixel, as a glTF material's volume `thicknessTexture` holds it: its
    * green, times its material's `thickness`, so the view through it bends more where it's
-   * thicker. A thing whose `material` or `materials` say a `thickness` sets it all over, and the
-   * picture's goes unread.
+   * thicker. With a `volume`, zero selects a thin wall and a positive sample
+   * uses the measured path. A thing whose `material` or `materials` say a `thickness` sets it all
+   * over, and the picture's goes unread.
    */
   readonly thicknessMap?: Uint8Array
   /**
@@ -508,12 +509,14 @@ export { type ClosedCurve, Curve, type OpenCurve }
  *   soapFilm: { iridescence: { thickness: 380, ior: 1.33 } }, // strongest on a dark base or metal
  *   velvet: { matte: true, sheen: { color: "#FFB0C8", roughness: 0.6 } },
  *   prism: { transmission: 1, thickness: 0.5, ior: 1.6, dispersion: 0.6 },
+ *   wine: { roughness: 0.02, ior: 1.34, volume: { absorption: { color: "#7A0A1E", distance: 0.05 } } },
  * } satisfies Record<string, Space.Material>
  * ```
  *
  * `corte frame --json` says how each visible surface resolved it: `optics` (opacity, transmission,
- * ior, thickness, dispersion and `effectiveDispersion`), `layers` (anisotropy, its direction
- * `along`, `"none"` where the mesh has no texture coordinates, iridescence and sheen) and `unread`.
+ * ior, thickness, dispersion and `effectiveDispersion`, a volume and `effectiveVolume`), `layers`
+ * (anisotropy, its direction `along`, `"none"` where the mesh has no texture coordinates,
+ * iridescence and sheen) and `unread`.
  *
  * @also pbr
  * @category worlds
@@ -648,8 +651,9 @@ export const Material = Schema.Struct({
   opacity: Schema.optionalKey(Share),
   /**
    * Fraction of the nonmetallic base that transmits light, from 0 (opaque) to 1 (glass).
-   * The base color tints the view behind the surface and roughness blurs it. Unlit and
-   * matte surfaces do not transmit. Each camera samples its own already drawn image.
+   * The base color tints the view behind the surface, unless a `volume` colors it, and roughness
+   * blurs it. Unlit and matte surfaces do not transmit. A thin pane samples the image already drawn
+   * by its camera. 0 by default, and 1 with a `volume`.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -664,7 +668,8 @@ export const Material = Schema.Struct({
   ior: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1))),
   /**
    * Distance along the refracted ray in the mesh's local units. Zero (default) is a thin
-   * sheet with no displacement. The placement scales this distance with the mesh.
+   * sheet with no displacement. The placement scales this distance with the mesh. A `volume`
+   * measures its own depth instead.
    *
    * @also refraction depth
    */
@@ -675,10 +680,103 @@ export const Material = Schema.Struct({
    * 0.33, water and diamond 0.36, polycarbonate 0.63, and 0 none, by default. Above 1 it splits
    * more than any common material does. Red bends least and blue most, each by its own index of
    * refraction round `ior`, so the colors part where the view through it bends: only through a
-   * surface with `transmission` and a `thickness`, which `corte frame` reports as its effective
-   * dispersion.
+   * surface with `transmission`, and a `thickness` or a `volume`, which `corte frame` reports as its
+   * effective dispersion.
    */
   dispersion: Schema.optionalKey(NonNegative),
+  /**
+   * What fills it, as water, wine, blood, honey or milk fill what holds them. Two things happen to
+   * light in there, each said on its own, and each more the farther the light goes: `absorption`
+   * takes it away and colors what's left, `scattering` turns it aside. Wine and tinted glass
+   * only absorb, milk hardly absorbs and scatters a lot, and the sea does both. So a pool is pale at
+   * its edge and deep at its middle, a drop bright where it's thin and dark where it's thick,
+   * without painting either. Distances are the world's, as glTF's `attenuationDistance` is: a thing
+   * scaled up holds more of it. With neither, it's clear, and only bends the view.
+   *
+   * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
+   * it itself. The view bends once at entry. Instead of reading `thickness`, corte measures
+   * the ray through the placed triangles. It stops at the first opaque surface it hits,
+   * including hidden and offscreen objects within the view's depth range. Use a closed shell
+   * wound outward in one material draw, or a single open surface like a sea over its bed.
+   * Without a bed or an exit the medium has no end. For a camera inside it, use world fog.
+   *
+   * Like a layer, it's merged over the volume before it, a thing's or its model's. A part left out
+   * stays as it was, so one that says only its `scattering` keeps the `absorption` under it. `false`
+   * turns a part off, a model's too, and leaves the other part and the bending as they were.
+   * `undefined` takes your own edit back, `false` included, and what the model says shows again. An
+   * `absorption` is said whole. A `scattering` that leaves out its `tint` or `forward` keeps the ones
+   * under it, and over a `false` starts from its defaults, white and 0. `corte frame --json` lists it
+   * under `optics`, `false` where a part is off, with how much it takes and scatters of each color a
+   * unit, and `effectiveVolume` false where nothing lets light through to it.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * // A drop of blood 8 mm across, bright red at its rim and dark at its middle.
+   * export const drop = Space.tags.sphere.geometry({ radius: 0.004 }).material({
+   *   roughness: 0.06, ior: 1.35,
+   *   volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, tint: "#FF004B" } },
+   * })
+   * // Milk: light goes a millimetre in it before it's turned aside, and none is taken.
+   * export const milk = Space.tags.sphere.material({
+   *   roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, tint: "#FFF8E8" } },
+   * })
+   * // A sea, its depth measured to the bed under it.
+   * export const sea = Space.tags.plane.material({
+   *   roughness: 0.03, ior: 1.33,
+   *   volume: {
+   *     absorption: { color: "#2E8C8A", distance: 4 },
+   *     scattering: { distance: 8, tint: "#88DDFF", forward: 0.6 },
+   *   },
+   * })
+   * ```
+   *
+   * @also liquid, participating medium
+   */
+  volume: Schema.optionalKey(
+    Schema.Struct({
+      /**
+       * The light it takes: after `distance` units of the world in it, white light has turned
+       * `color`, and after twice as far, `color` times itself. Clear water turns pale blue-green
+       * after some metres, blood dark red after a couple of millimetres. White takes nothing. A
+       * color written as linear light, `color(srgb-linear 0.996 1 1)`, isn't rounded. `false` takes
+       * none, whatever the volume under it does.
+       *
+       * @also attenuation, Beer-Lambert, tinted glass
+       */
+      absorption: Schema.optionalKey(
+        Schema.Union([Schema.Struct({ color: Unrounded, distance: Positive }), Schema.Literal(false)]),
+      ),
+      /**
+       * The light it turns aside: `distance` is how far light goes in it, in units of the world,
+       * before it's scattered once, on average, whatever it absorbs. Shorter is cloudier: a
+       * millimetre in milk, metres in the sea. What's behind it fades by that much, and where the
+       * sun, points and spots reach, shadows of what's solid included, and the sky from above, it
+       * glows with what it sends to the eye.
+       *
+       * `tint`, white by default, says how much of each color it scatters beside the others: its
+       * strongest channel at `distance` and the rest less often, in linear light. So a dark tint
+       * scatters as much as a bright one of its hue, only `distance` says how much, and black is
+       * refused. It shows where the volume is thin. Where it's deep and nothing is absorbed, all the
+       * light comes back out whatever this says, and it's white: `absorption` colors it there.
+       * `forward` is how much more of the light goes on ahead than aside, as the fog's
+       * `scatter.forward`: from 0, every way alike, by default, to 0.9. `false` turns none aside,
+       * whatever the volume under it does.
+       *
+       * @also subsurface scattering, translucency, cloudy, milky
+       */
+      scattering: Schema.optionalKey(
+        Schema.Union([
+          Schema.Struct({
+            tint: Schema.optionalKey(Proportions),
+            distance: Positive,
+            forward: Schema.optionalKey(Forward),
+          }),
+          Schema.Literal(false),
+        ]),
+      ),
+    }),
+  ),
   /**
    * Matte, as chalk or clay, whatever else says it shines: no glints and no reflections, its
    * roughness, metalness, anisotropy, iridescence and their maps unread. It's how a thing without

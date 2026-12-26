@@ -16,6 +16,7 @@ import {
   placed,
   type Row,
   Share,
+  Forward,
   Hinge as Hinged,
   Slide as Sliding,
 } from "@corte/core/internal/space-engine"
@@ -895,10 +896,7 @@ export const Fog = Schema.Struct({
   far: Positive,
   height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
   scatter: Schema.optionalKey(
-    Schema.Struct({
-      strength: Schema.optionalKey(NonNegative),
-      forward: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.9 }))),
-    }),
+    Schema.Struct({ strength: Schema.optionalKey(NonNegative), forward: Schema.optionalKey(Forward) }),
   ),
 }).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near"))
 export type Fog = typeof Fog.Type

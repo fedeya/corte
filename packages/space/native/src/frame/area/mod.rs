@@ -7,8 +7,7 @@ use crate::world::World;
 /// The shaders' source for rectangle lights: on surfaces, then in the air.
 pub(crate) const SOURCE: &str = concat!(include_str!("area.wgsl"), "\n", include_str!("fog.wgsl"));
 
-/// Where the frame binds its rectangle lights, then the table.
-pub(crate) const LIGHTS_BINDING: u32 = 16;
+/// Where the frame binds the glossy light table.
 pub(crate) const TABLE_BINDING: u32 = 17;
 
 /// Whether a pipeline's shader traces panels' shadows: area.wgsl's constant, set as it's made.

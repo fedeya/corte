@@ -28,14 +28,26 @@ export const packedGrid = (a: Grid, b: Grid) => {
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
 }
 
+type Volume = NonNullable<Material["volume"]>
+/**
+ * What a scattering says without a word: white, and every way alike. One said over a `false` says
+ * all of it, so that neither what was turned off nor what's further under shows through it again.
+ */
+export const plainScattering = { tint: "#FFFFFF", forward: 0 } as const
+const volumeOver = (outer: Volume, inner: Volume): Volume => {
+  const before = inner.scattering === false ? plainScattering : inner.scattering
+  return { ...inner, ...outer, ...(outer.scattering ? { scattering: { ...before, ...outer.scattering } } : {}) }
+}
+
 /**
  * What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, a coat's,
- * anisotropy's, iridescence's and sheen's too.
+ * anisotropy's, iridescence's, sheen's, volume's and its scattering's too. An absorption goes over
+ * whole: its color is what's left at its own distance. `false` turns either off.
  */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner
   if (inner === undefined) return outer
-  const { coat, anisotropy, iridescence, sheen } = outer
+  const { coat, anisotropy, iridescence, sheen, volume } = outer
   return {
     ...inner,
     ...outer,
@@ -43,6 +55,7 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
     ...(anisotropy && inner.anisotropy ? { anisotropy: { ...inner.anisotropy, ...anisotropy } } : {}),
     ...(iridescence && inner.iridescence ? { iridescence: { ...inner.iridescence, ...iridescence } } : {}),
     ...(sheen && inner.sheen ? { sheen: { ...inner.sheen, ...sheen } } : {}),
+    ...(volume && inner.volume ? { volume: volumeOver(volume, inner.volume) } : {}),
   }
 }
 
@@ -53,7 +66,8 @@ export const strengthOf = (layer: { readonly strength?: number } | undefined) =>
 /**
  * Resolve imported finish factors and film overrides once for drawing and inspection: `mapped`
  * says which of a surface's roughness and metalness maps it has.
- * A uniform metal blocks transmission. A map or surface shader can change that per pixel.
+ * A uniform metal blocks transmission. A map or surface shader can change that per pixel. A volume
+ * lets light through unless the material says how much.
  */
 export const finishOf = (
   outer: Material | undefined,
@@ -66,7 +80,10 @@ export const finishOf = (
   const roughnessMap = mapped.roughness && !matte && outer?.roughness === undefined
   const variable = metallicMap || shader
   const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
-  const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
+  const transmission =
+    matte || material?.unlit || (!variable && metalness === 1)
+      ? 0
+      : (material?.transmission ?? (material?.volume === undefined ? 0 : 1))
   // The base finish. A film can add shine where its mapped thickness and strength are positive.
   const shiny =
     !matte &&

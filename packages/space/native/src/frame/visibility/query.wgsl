@@ -1,4 +1,4 @@
-@group(0) @binding(18) var casters: acceleration_structure;
+@group(0) @binding(16) var casters: acceleration_structure;
 
 fn visible_segment(origin: vec3f, delta: vec3f) -> bool {
   var query: ray_query;

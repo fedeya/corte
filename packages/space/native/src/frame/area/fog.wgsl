@@ -32,7 +32,7 @@ fn area_reaching(lamp: AreaLight, point: vec3f) -> vec4f {
 fn area_scatter(ray: Ray, span: vec2f, offset: f32) -> vec3f {
   var light = vec3f(0.0);
   for (var index = 0u; index < u32(frame.area_lights); index++) {
-    let lamp = area_lights[index];
+    let lamp = area_light(index);
     if (lamp.scatter <= 0.0 || all(lamp.color == vec3f(0.0))) {
       continue;
     }
