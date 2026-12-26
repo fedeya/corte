@@ -28,5 +28,6 @@ fn fs_resolve(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> 
     let glow = mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
     color = vec4<f32>(color.rgb + glow * frame.bloom_strength, max(color.a, min(1.0, dot(glow, vec3<f32>(0.33)) * frame.bloom_strength)));
   }
-  return color * frame.weight;
+  // Expose the light, including glow, without changing coverage.
+  return vec4<f32>(color.rgb * exp2(frame.exposure), color.a) * frame.weight;
 }

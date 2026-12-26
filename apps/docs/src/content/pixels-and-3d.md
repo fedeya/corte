@@ -3028,7 +3028,11 @@ const Moving = Space.view({
     const seconds = h.reads.time.age
     return h.world.camera({
       position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 },
-    }).environment({ light: { direction: [-0.5, 1, 0.7] } }).children(
+    }).environment({
+      light: { direction: [-0.5, 1, 0.7] },
+      tone: "agx",
+      exposure: seconds >= 1 && seconds < 1.02 ? 4 : 0,
+    }).children(
       h.box.position([Math.sin(seconds * 4) * 2, 0.5, 0]).rotation([0, seconds * 180, 0])
         .material({ color: "#E8574A" }),
     )
@@ -3041,6 +3045,35 @@ export const Spin = Video.view({
 ```
 
 `open` is the share of a frame the shutter stays open. Each sample costs a full drawing. Zero opening or a single sample draws once.
+
+For a flash, compute `exposure` from the spatial component's clock, just like the box's position above. Use `h.space(...).shutter(...)` for this. Each sample scales its linear light by `2 ** exposure` after bloom, leaving opacity alone. The shutter averages that light and applies one `tone` curve. Keep `tone` and `antialias` the same across samples. An enclosing `Video.shutter` averages finished pictures after tone mapping.
+
+A flash that falls between samples can still be missed. `corte frame` shows the resulting picture but does not list the exposure of each sample.
+
+The shutter opens around the frame's time. A flash that starts at that instant and lasts `"1 frame"` can therefore light parts of two pictures. To brighten exactly one picture, compute the exposure in the enclosing video view and pass it as a prop.
+
+```ts
+import { Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const Storm = Space.view({
+  name: "Storm",
+  props: Schema.Struct({ stops: Schema.Finite }),
+  reads: { time: Video.Time },
+  view: h => h.world
+    .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } })
+    .environment({ tone: "agx", exposure: h.props.stops })
+    .children(h.box.rotation([0, h.reads.time.age * 180, 0])),
+})
+export const Strike = Video.view({
+  name: "Strike",
+  reads: { time: Video.Time },
+  view: h => {
+    const stops = Video.within(h.reads.time, { start: "1 second", length: "1 frame" }) ? 4 : 0
+    return h.space(Storm(h, { props: { stops } })).shutter({ samples: 8 })
+  },
+})
+```
 
 ### Models from files
 

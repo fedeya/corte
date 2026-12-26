@@ -139,6 +139,25 @@ pub(crate) struct Exposure {
     pub(crate) attributes: Vec<std::sync::Arc<[f32]>>,
 }
 
+/// The settings shared by the shutter's samples and the output pass.
+#[derive(Clone, Copy)]
+struct Shutter {
+    samples: u32,
+    tone: f32,
+    output_stops: f32,
+}
+
+impl Shutter {
+    fn new(exposures: &[Exposure]) -> Self {
+        let (tone, stops) = exposures.first().map_or((0.0, 0.0), |e| (e.world.tone, e.world.exposure));
+        // A common gain commutes with averaging. Keep it after the half-float accumulator
+        // for exactly the same rounding as a fixed exposure, including a single sample
+        // which can skip resolve altogether.
+        let output_stops = if exposures.iter().all(|e| e.world.exposure == stops) { stops } else { 0.0 };
+        Self { samples: exposures.len() as u32, tone, output_stops }
+    }
+}
+
 pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     pass_into(encoder, label, [target], load)
 }
@@ -404,8 +423,8 @@ impl Stage {
                 color: texture.color,
             })
             .collect();
-        self.render_with(width, height, exposures, &textures, |gpu, targets, scope| {
-            gpu.passes.straight.run(gpu, targets, exposures, scope, into)
+        self.render_with(width, height, exposures, &textures, |gpu, targets, shutter, scope| {
+            gpu.passes.straight.run(gpu, targets, shutter, scope, into)
         })
     }
 
@@ -416,20 +435,20 @@ impl Stage {
         }
         let exposures = parse_exposures(frames)?;
         let mut into = vec![0u8; (width as usize) * (height as usize) * 4];
-        self.render_with(width, height, &exposures, frame_textures, |gpu, targets, scope| {
-            gpu.passes.straight.run(gpu, targets, &exposures, scope, &mut into)
+        self.render_with(width, height, &exposures, frame_textures, |gpu, targets, shutter, scope| {
+            gpu.passes.straight.run(gpu, targets, shutter, scope, &mut into)
         })?;
         Ok(into)
     }
 
     /// Gives the output pass exclusive use of this frame's targets until it finishes consuming them.
-    pub(crate) fn render_with<A>(
+    fn render_with<A>(
         &self,
         width: u32,
         height: u32,
         exposures: &[Exposure],
         frame_textures: &[NativeTexture<'_>],
-        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
+        output: impl FnOnce(&Gpu, &Targets, Shutter, wgpu::ErrorScopeGuard) -> Result<A>,
     ) -> Result<A> {
         let gpu = gpu()?;
         let device = &gpu.device;
@@ -498,7 +517,7 @@ impl Stage {
         exposures: &[Exposure],
         casters: &[visibility::PanelCasters],
         frame_textures: &[NativeTexture<'_>],
-        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
+        output: impl FnOnce(&Gpu, &Targets, Shutter, wgpu::ErrorScopeGuard) -> Result<A>,
     ) -> Result<A> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -533,24 +552,24 @@ impl Stage {
             }
             materials
         };
+        let shutter = Shutter::new(exposures);
         let mut checks = compute::Checks::default();
         for (index, (exposure, plan)) in exposures.iter().zip(casters).enumerate() {
-            self.expose(gpu, targets, exposure, plan, &frame_materials, index as u32, exposures.len() as u32, &mut checks)?;
+            self.expose(gpu, targets, exposure, plan, &frame_materials, index as u32, shutter, &mut checks)?;
         }
         timing::within("output");
-        let drawn = output(gpu, targets, scope)?;
+        let drawn = output(gpu, targets, shutter, scope)?;
         // What the computes counted, read back only when the frame ran any.
         if !checks.is_empty() {
             checks.read(gpu)?;
         }
-        timing::finish(gpu, exposures.len() as u32)?;
+        timing::finish(gpu, shutter.samples)?;
         Ok(drawn)
     }
 
-    /// Draws one world into the picture, the exposure at `index` of `exposures`, added to it with
-    /// the weight of one.
+    /// Draws one world into the picture, the sample at `index` of `shutter`.
     #[allow(clippy::too_many_arguments)]
-    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, casters: &visibility::PanelCasters, frame_materials: &[Material], index: u32, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, casters: &visibility::PanelCasters, frame_materials: &[Material], index: u32, shutter: Shutter, checks: &mut compute::Checks) -> Result<()> {
         let first = index == 0;
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
@@ -578,7 +597,7 @@ impl Stage {
             }
         }
         let mut scene = Scene::new(gpu, exposure, casters, &meshes, &materials, frame_materials, sky, &calls, targets)?;
-        let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
+        let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, shutter);
         frame.capture_base = scene::capture_base(exposure) as f32;
         frame.shutter_sample = index as f32;
         let view = scene.view(&frame, targets);
@@ -596,7 +615,7 @@ impl Stage {
         for call in &calls {
             call.fill(&mut encoder);
         }
-        let mut main = steps(&scene, targets, first, exposures);
+        let mut main = steps(&scene, targets, first, shutter.samples);
         // Other cameras, then what the groups that reflect what's round them see, then the main
         // view, which reads both: each lit by shadows cast once.
         if !world.passes.is_empty() || !world.captures.is_empty() {

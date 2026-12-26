@@ -70,9 +70,9 @@ pub(super) fn widened(frame: &FrameUniform, margin: [u32; 2]) -> FrameUniform {
     FrameUniform { view_proj, projection, size: wide, occlusion_margin: margin, ..*frame }
 }
 
-/// The frame's uniform for a world drawn `width` by `height`, one exposure of `exposures`, under
+/// The frame's uniform for a world drawn `width` by `height`, one sample of `shutter`, under
 /// `picture`, its sky from a picture if it has one.
-pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, width: u32, height: u32, exposures: u32) -> FrameUniform {
+pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, width: u32, height: u32, shutter: super::Shutter) -> FrameUniform {
     // Every pass after the solid things works in the picture's pixels.
     let samples = 1.0;
     let shadow = world.shadow.as_ref();
@@ -98,7 +98,7 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         projection: world.projection,
         size: [width as f32, height as f32],
         samples,
-        weight: 1.0 / exposures as f32,
+        weight: 1.0 / shutter.samples as f32,
         toward: world.light.toward,
         ambient: world.light.ambient,
         sun: world.light.sun,
@@ -113,7 +113,7 @@ pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, w
         shadow_bias: shadow.map_or(0.0, |s| s.bias),
         shadow_normal_bias: shadow.map_or(0.0, |s| s.normal_bias),
         tone: world.tone,
-        exposure: world.exposure,
+        exposure: world.exposure - shutter.output_stops,
         picture_x: [turn[0], turn[1], turn[2]],
         picture_y: [turn[3], turn[4], turn[5]],
         picture_z: [turn[6], turn[7], turn[8]],
