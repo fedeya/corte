@@ -1,6 +1,8 @@
 import * as Cause from "effect/Cause"
+import * as Effect from "effect/Effect"
+import * as Animation from "@corte/core/Animation"
 import * as Easing from "@corte/core/Easing"
-import type * as Moment from "@corte/core/Moment"
+import * as Moment from "@corte/core/Moment"
 import type { SurfacePoint, Vec3 } from "@corte/core/Space"
 import * as Video from "@corte/core/Video"
 import type * as Kinematics from "@corte/rigging/Kinematics"
@@ -253,3 +255,139 @@ export const touch = (options: TouchOptions): Touch => {
   const risen = at === last ? through(timed[last]?.leaving ?? 0, lift) : 0
   return { target: target(at, at, 0, risen), pressures, touching }
 }
+
+type Point = typeof Kinematics.ReachOptions.fields.root.Type
+
+const rate = 240
+const radians = Math.PI / 180
+
+/**
+ * Record a hanging chain in a film's timeline. A gust turns a scarf from its knot to
+ * its tip. Moving the knot pulls the scarf behind it. Read the result with the view's
+ * clock to get the pin followed by one point per link, all in drawing pixels.
+ *
+ * Give pure functions of seconds from the start of this recording. The pin is read
+ * again at the exact picture time, including between steps. The chain starts still
+ * at the initial angle. At 240 steps a second each link after the first follows
+ * its neighbor toward the pin (79%) and the target angle (21%). Sampling interpolates
+ * angles before placing the links, so even a fast turn preserves their lengths.
+ * As with Animation.simulate, reads before the start or after the last step hold
+ * the nearest pose. Give finite pin coordinates at every sample. A nonfinite recorded
+ * angle fails with Animation.SimulationError. Check the angle and the pin motion at
+ * the reported time. This recipe fixes the step rate.
+ *
+ * For a chain that crosses a cut, save `const start = yield* Film.now` just before
+ * recording. Drive the character in each shot with `Video.since(h.reads.time, start)`
+ * so the pin and the drawing share a clock. A cue at a film moment `gust` lands at
+ * `Duration.toSeconds(Moment.distance(start, gust))` seconds in the recording.
+ *
+ * ```ts
+ * import { Film, Path, Video } from "corte-video"
+ * import { Gesture } from "corte-video/kit"
+ * import { Effect } from "effect"
+ *
+ * export default Film.make({
+ *   video: { width: 640, height: 480, fps: 24 },
+ *   timeline: () => Effect.gen(function* () {
+ *     const length = "4 seconds"
+ *     const scarf = yield* Gesture.chain({
+ *       length, pin: t => ({ x: 360 + 50 * Math.sin(t * 3), y: 120 }),
+ *       angle: t => t >= 1 && t < 2 ? 80 : 12,
+ *       size: 235, links: 12, frequency: 4.7, damping: 0.64, inertia: 1.4,
+ *     })
+ *     yield* Film.shot(Video.view({
+ *       name: "Scarf", reads: { time: Video.Time },
+ *       view: h => {
+ *         const [knot, ...tail] = scarf(h.reads.time)
+ *         return h.path.commands([Path.moveTo(knot), ...tail.map(Path.lineTo)])
+ *           .style({ stroke: { paint: "#ec4934", width: 24, join: "round" } })
+ *       },
+ *     }), { length })
+ *   }),
+ * })
+ * ```
+ *
+ * @also follow-through, overlapping action, secondary motion, hair, cloth, ribbon
+ * @category constructors
+ */
+export const chain = Effect.fnUntraced(function* (options: {
+  /** How long to record from this moment of the film. */
+  readonly length: Moment.Span
+  /** Attachment in drawing pixels, such as a posed Rig2D joint's at. */
+  readonly pin: (seconds: number) => Point
+  /** Target in continuous clockwise degrees from down. 90 points left. Use 361 after 359 to cross zero. */
+  readonly angle: (seconds: number) => number
+  /** Total length in drawing pixels, above zero. */
+  readonly size: number
+  /** Whole number of equal segments, at least one. More links also delay the tip. */
+  readonly links: number
+  /** Natural frequency of each spring in Hz, above zero. Higher follows faster. */
+  readonly frequency: number
+  /** Positive damping ratio. One is critical damping. Below one permits overshoot. */
+  readonly damping: number
+  /** Nonnegative multiplier on drag from pin travel. Zero lets only the target turn the chain. */
+  readonly inertia: number
+}) {
+  const { length, pin, angle, size, links, frequency, damping, inertia } = options
+  for (const [name, value] of Object.entries({ size, links, frequency, damping, inertia })) {
+    if (!Number.isFinite(value) || (name === "inertia" ? value < 0 : value <= 0)) {
+      throw new Cause.IllegalArgumentError(
+        `Gesture.chain: give a finite ${name} ${name === "inertia" ? "of zero or more" : "above zero"}`,
+      )
+    }
+  }
+  if (!Number.isSafeInteger(links)) throw new Cause.IllegalArgumentError("Gesture.chain: give a whole number of links")
+  const duration = Moment.toSeconds(Moment.makeUnsafe(length))
+  const anchor = (t: number) => {
+    const p = pin(t)
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+      throw new Cause.IllegalArgumentError(`Gesture.chain: give finite pin coordinates at ${t} seconds`)
+    }
+    return p
+  }
+  const recording = yield* Animation.simulate({
+    rate,
+    length,
+    values: links,
+    start: () =>
+      Effect.sync(() => {
+        const angles = new Float64Array(links).fill(angle(0) * radians)
+        const speeds = new Float64Array(links)
+        let previous = anchor(0)
+        let step = 0
+        const omega = 2 * Math.PI * frequency
+        return {
+          write: (into) => into.set(angles),
+          advance: (dt) => {
+            const t = Math.min(++step / rate, duration)
+            const p = anchor(t)
+            const wind = angle(t) * radians
+            // Project the attachment's travel onto the tangent of a clockwise swing from down.
+            const drag = (inertia * ((p.x - previous.x) * Math.cos(wind) + (p.y - previous.y) * Math.sin(wind))) / size
+            previous = p
+            // Backward Euler for a damped angular spring. Solve from root to tip so each
+            // downstream spring sees the upstream link at the end of the same step.
+            const k = omega * dt
+            let parent = wind
+            for (let i = 0; i < links; i++) {
+              const a = angles[i] ?? 0
+              const target = parent + 0.21 * (wind - parent)
+              const speed = ((speeds[i] ?? 0) + omega * (k * (target - a) + drag)) / (1 + 2 * damping * k + k * k)
+              speeds[i] = speed
+              parent = a + speed * dt
+              angles[i] = parent
+            }
+          },
+        } satisfies Animation.Stepper
+      }),
+  })
+  return (now: Video.Now): readonly [Point, ...Array<Point>] => {
+    let p = anchor(Math.min(duration, Math.max(0, Video.since(now, recording.start))))
+    const points: [Point, ...Array<Point>] = [p]
+    for (const a of Animation.sample(recording, now)) {
+      p = { x: p.x - (size / links) * Math.sin(a), y: p.y + (size / links) * Math.cos(a) }
+      points.push(p)
+    }
+    return points
+  }
+})
