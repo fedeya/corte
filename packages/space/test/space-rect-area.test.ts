@@ -714,10 +714,10 @@ it.effect.skipIf(!spaceReady)(
           const clear = yield* draw({ x: 0, metal, rotation, light: { ...light, shadow: false } })
           for (const texture of [undefined, "solid"] as const) {
             // An opaque texture an alpha could cut sends the scene to the depth maps. Only a few of
-            // their fixed views are near what a narrow lobe reflects, so where the strip falls
-            // between them says how far off one place is: their metal is held to its mean.
+            // their fixed views are near what a narrow lobe reflects, so check both the worst case
+            // and the mean error as the strip moves across the panel.
             const by = texture === undefined ? {} : { texture }
-            const tolerance = metal ? 0.05 : 0.04
+            const tolerance = metal ? (texture === undefined ? 0.05 : 0.23) : 0.04
             const gap = yield* draw({
               x: 0,
               metal,
@@ -741,7 +741,7 @@ it.effect.skipIf(!spaceReady)(
               Math.abs(bar.value / clear.value - (1 - through)),
             ]
             if (metal && texture !== undefined) byMaps.push(...errors)
-            else expect(Math.max(...errors), said).toBeLessThan(tolerance)
+            expect(Math.max(...errors), said).toBeLessThan(tolerance)
             expect(shut.value, `shut ${said}`).toBe(0)
           }
         }

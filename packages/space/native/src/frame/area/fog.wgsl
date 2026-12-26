@@ -61,7 +61,7 @@ fn area_scatter(ray: Ray, span: vec2f, offset: f32) -> vec3f {
       let reaching = area_reaching(lamp, point);
       var visibility = 1.0;
       if (lamp.shadow > 0.0) {
-        let sample = (u32(k)*13u + u32(start*32.0)) % 32u;
+        let sample = (u32(k)*13u + u32(start*48.0)) % 48u;
         visibility = panel_visible(lamp, sample, panel_point(lamp, view_spot(sample)), point, vec3f(0.0));
       }
       light += lamp.color * lamp.scatter * visibility * reaching.w * density(point) * step * phase(reaching.xyz, ray.back);

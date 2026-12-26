@@ -29,18 +29,26 @@ pub(crate) fn table() -> Vec<f32> {
 // For casters whose final geometry or coverage is evaluated by the shadow
 // pass, pack a cube map per view of a panel into the same atlas as local lights.
 pub(super) const SIDE: u32 = 256;
-/// The row of each column's view, as area.wgsl's `PANEL_ROWS` samples them.
-const ROWS: [u32; 32] = [26, 5, 17, 0, 12, 21, 27, 6, 16, 11, 30, 24, 1, 7, 18, 14, 23, 4, 29, 9, 20, 15, 2, 28, 10, 25, 19, 3, 13, 8, 22, 31];
-/// Those views, then one at each corner: where a floor hides all but a sliver of a panel, a corner
-/// is in it.
-const VIEWS: u32 = ROWS.len() as u32 + 4;
+/// One view per row and column. Spread the views over the square to limit both the
+/// distance to the nearest view (small highlights) and the discrepancy of their
+/// projections along different directions (thin bars). See VIEW_ROWS in area.wgsl.
+const ROWS: [u32; 48] = [20, 40, 5, 28, 9, 21, 34, 47, 15, 41, 0, 27, 7, 36, 19, 29, 43, 13, 22, 1, 35, 8, 44, 26, 17, 32, 11, 2, 37, 24, 46, 6, 30, 14, 39, 18, 33, 4, 25, 45, 12, 38, 3, 16, 31, 23, 42, 10];
+/// Additionally cover each edge, including its corners, for grazing receivers.
+const VIEWS: u32 = ROWS.len() as u32 + 12;
 
-/// Where a view stands, in halves of the panel's sides from its middle, as `view_spot` in area.wgsl.
+/// In halves of the panel's sides from its middle, as in WGSL's view_spot.
 fn view_spot(i: u32) -> [f32; 2] {
     let place = |cell: u32| (cell as f32 + 0.5) * 2.0 / ROWS.len() as f32 - 1.0;
-    match ROWS.get(i as usize) {
-        Some(&row) => [place(i), place(row)],
-        None => [(i % 2) as f32 * 2.0 - 1.0, ((i - 32) / 2) as f32 * 2.0 - 1.0],
+    if let Some(&row) = ROWS.get(i as usize) {
+        return [place(i), place(row)];
+    }
+    let edge = i - ROWS.len() as u32;
+    let x = (edge % 2) as f32 * 2.0 - 1.0;
+    let y = ((edge / 2) % 2) as f32 * 2.0 - 1.0;
+    match edge {
+        0..4 => [x, y],
+        4..8 => [x, y * 0.5],
+        _ => [x * 0.5, y],
     }
 }
 
@@ -124,8 +132,8 @@ mod tests {
     #[test]
     fn mapped_panels_share_tiles_but_never_share_a_view() {
         assert_eq!(layers(0, 1), 0);
-        assert_eq!(layers(1, 2048), 4);
-        assert_eq!(layers(4, 4096), 4);
+        assert_eq!(layers(1, 2048), 6);
+        assert_eq!(layers(4, 4096), 6);
         let center = [2.0, -3.0, 4.0];
         for (face, m) in cube(center, 0.125).iter().enumerate() {
             let mut p = center;
@@ -138,12 +146,12 @@ mod tests {
     #[test]
     fn the_shader_reads_each_view_where_it_was_drawn() {
         let rows = ROWS.map(|row| row.to_string()).join(",");
-        assert!(SOURCE.contains(&format!("const PANEL_ROWS = array<u32,32>({rows});")), "area.wgsl has the same rows");
+        assert!(SOURCE.contains(&format!("const VIEW_ROWS = array<u32,48>({rows});")), "area.wgsl has the same rows");
         assert!(SOURCE.contains(&format!("const PANEL_VIEWS: u32 = {VIEWS}u;")), "area.wgsl reads as many views");
         let mut sorted = ROWS;
         sorted.sort_unstable();
-        assert!(sorted.iter().copied().eq(0..32), "one a row");
-        assert_eq!([32, 33, 34, 35].map(view_spot), [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]);
+        assert!(sorted.iter().copied().eq(0..48), "one a row");
+        assert_eq!([48, 49, 50, 51].map(view_spot), [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]);
     }
 
     /// Cells a side of the table, as area.wgsl's `AREA_TABLE` reads it.

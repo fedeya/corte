@@ -258,12 +258,14 @@ fn panel_weight(p: vec3f) -> f32 {
 
 // The row of each column's sample, 32 a side: one a column and one a row, in the order that gives a
 // straight gap or bar across the panel, at any slant, nearest its own share of them. A regular
-// lattice leaves whole bands empty. The depth maps' views stand at the same, ROWS in area/mod.rs.
+// lattice leaves whole bands empty.
 const PANEL_ROWS = array<u32,32>(26,5,17,0,12,21,27,6,16,11,30,24,1,7,18,14,23,4,29,9,20,15,2,28,10,25,19,3,13,8,22,31);
 // The same for a set of 16.
 const SMALL_ROWS = array<u32,16>(3,8,12,1,6,11,15,4,9,0,13,5,10,2,7,14);
-// A panel's views in the depth maps: those 32, then its corners.
-const PANEL_VIEWS: u32 = 36u;
+// Fixed views cannot follow a pixel's reflection. Cover the square more densely
+// and include the perimeter for slivers above the horizon. See ROWS in area/mod.rs.
+const VIEW_ROWS = array<u32,48>(20,40,5,28,9,21,34,47,15,41,0,27,7,36,19,29,43,13,22,1,35,8,44,26,17,32,11,2,37,24,46,6,30,14,39,18,33,4,25,45,12,38,3,16,31,23,42,10);
+const PANEL_VIEWS: u32 = 60u;
 
 // Both sets, over a square from 0 to 1. A pixel's `shift` moves them all alike, round the square's
 // edges, so that over a few pixels every point of the panel is looked at.
@@ -275,8 +277,12 @@ fn small_spot(i: u32, shift: vec2f) -> vec2f {
 }
 // Where a view of the depth maps stands, in halves of the panel's sides from its middle.
 fn view_spot(i: u32) -> vec2f {
-  if (i >= 32u) { return vec2f(f32(i%2u), f32((i-32u)/2u)) * 2.0 - 1.0; }
-  return panel_spot(i, vec2f(0.0)) * 2.0 - 1.0;
+  if (i < 48u) {
+    return (vec2f(f32(i),f32(VIEW_ROWS[i])) + 0.5) / 24.0 - 1.0;
+  }
+  let signs = vec2f(f32(i%2u), f32((i/2u)%2u)) * 2.0 - 1.0;
+  if (i < 52u) { return signs; }
+  return signs * select(vec2f(0.5,1.0),vec2f(1.0,0.5),i < 56u);
 }
 fn panel_point(lamp: AreaLight, uv: vec2f) -> vec3f {
   return lamp.center + lamp.right * uv.x + lamp.top * uv.y;
@@ -388,8 +394,8 @@ fn panel_visibility(pixel: vec2f, lamp: AreaLight, at: vec3f, origin: vec3f, sur
     var part = 1.0;
     if (!traced) {
       uv = view_spot(i);
-      // A corner stands for a quarter of what a sample inside does.
-      if (i >= 32u) { part = 0.25; }
+      // An edge has half a cell inside, a corner a quarter.
+      if (i >= 48u) { part = select(0.5,0.25,i < 52u); }
     } else if (i < 32u) {
       uv = panel_spot(i,shift)*2.0-1.0;
     } else {
