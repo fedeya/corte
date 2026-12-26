@@ -18,7 +18,7 @@ import {
   type InputKeys,
 } from "@corte/core/internal/space-engine"
 import { sameProgram } from "../shader.ts"
-import { runsOf } from "./surfaces.ts"
+import { runsOf, usesPlanar } from "./surfaces.ts"
 import { read } from "../meshes.ts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -187,7 +187,7 @@ const resourcesIn = (shot: Shot) => {
     for (const part of parts) {
       const reflection = part.reflections ?? inherited
       if ("mesh" in part) {
-        if (reflection === "planar" && !part.material?.unlit) planar.add(part.material?.shader?.name)
+        if (usesPlanar(part)) planar.add(part.material?.shader?.name)
         const mirror = mirrorProgram(reflection)
         if (mirror) mirrors.add(mirror)
         if (part.materials) {

@@ -82,31 +82,12 @@ const equation = ({ point, normal }: Plane) => {
 // Shader parameter names supplied by a film must start with a letter.
 export const planar = (call: Call | null | undefined) => call?.params["_reflectionPlane"] !== undefined
 
-// Grids store absolute destinations in units of sheet height. A field has
-// no bound in the scene, and inspection must agree without executing it.
-const localBound = (call: Call, thing: Thing, mesh?: Mesh) => {
-  const grid = thing.deformation
-  if (!grid) return call.maxDisplacement
-  if (!("points" in grid)) {
-    throw problem(
-      call.name,
-      "A deformation field has no displacement bound. Move the plane in a vertex shader with maxDisplacement instead.",
-    )
-  }
-  let height = 0
-  if (typeof thing.mesh !== "string" && thing.mesh.kind === "plane") height = thing.mesh.height ?? 1
-  else if (mesh) {
-    let lo = Infinity,
-      hi = -Infinity
-    for (let i = 1; i < mesh.positions.length; i += 3) {
-      const y = mesh.positions[i] ?? 0
-      lo = Math.min(lo, y)
-      hi = Math.max(hi, y)
-    }
-    height = hi - lo
-  }
-  if (!(height > 0)) throw problem(call.name, "A planar deformation grid needs a sheet with nonzero height")
-  return call.maxDisplacement + height * grid.points.reduce((d, p) => Math.max(d, Math.abs(p.depth)), 0)
+// The deformation has already moved the vertices in the plane's local space.
+// A triangle reaches its greatest distance from the rest plane at a vertex.
+const height = (positions?: Float32Array) => {
+  let bound = 0
+  if (positions) for (let i = 2; i < positions.length; i += 3) bound = Math.max(bound, Math.abs(positions[i] ?? 0))
+  return bound
 }
 
 type Receiver = Plane & { displacement?: number }
@@ -118,19 +99,25 @@ export const forReader = (
   path: Path,
   at: string,
   bind: (plane?: Receiver) => number,
+  moved?: Float32Array,
 ): number | (() => number) => {
   if (!call.passes || !Object.values(call.passes).some((output) => output.pass.mirror === "surface")) return bind()
   if (planar(call) && typeof thing.mesh === "string" && (!mesh || !isPlane(mesh))) {
-    throw problem(
-      call.name,
-      'Use "planar" with h.plane or h.mesh(Space.plane(...)), or choose "surroundings" for other meshes',
-    )
+    throw new InvalidPartError({
+      at,
+      field: "mesh",
+      named: thing.mesh,
+      issue: 'Use "planar" with h.plane or h.mesh(Space.plane(...)), or choose "surroundings" for other meshes',
+    })
   }
   const flat =
     typeof thing.mesh === "string"
       ? mesh && !mesh.scene && mesh.positions.every((v, i) => i % 3 !== 2 || v === 0)
       : thing.mesh.kind === "plane" && !thing.mesh.wall
-  if (!flat || (!planar(call) && (thing.deformation || call.maxDisplacement > 0))) {
+  const needsFlat = Object.entries(call.passes).some(
+    ([key, output]) => output.pass.mirror === "surface" && key !== "_reflectionColor" && key !== "_reflectionDepth",
+  )
+  if (!flat || (needsFlat && (thing.deformation || call.maxDisplacement > 0))) {
     throw new InvalidPartError({
       at,
       field: "shader",
@@ -139,7 +126,7 @@ export const forReader = (
         "A surface mirror needs a flat XY plane. Use h.plane without deformation or supply an explicit mirror plane to Space.pass.",
     })
   }
-  const bound = planar(call) ? localBound(call, thing, mesh) : undefined
+  const bound = planar(call) ? call.maxDisplacement + height(moved) : undefined
   const planes = new Map<string, Receiver>()
   const order: Array<Receiver> = []
   path((parent) => {

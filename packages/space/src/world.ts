@@ -241,7 +241,8 @@ export const SharedReflections = Schema.Union([
  * - `"planar"` on a plane in perspective takes nearby light from a view reflected across its
  *   local XY plane at rest. The base follows the shaded normal and the coat follows the
  *   interpolated geometry normal. Each uses its own roughness and Fresnel response. A vertex
- *   shader can move the plane within its declared displacement. A view holds one layer of
+ *   shader can move the plane within its declared displacement. A field or grid can bend it
+ *   too. Give the material a specular finish such as roughness or a coat. A view holds one layer of
  *   depth. Directions it misses keep the sky, and a hidden object can disappear.
  * - `"mirror"` reflects the camera across each flat XY surface, following its placement. For a
  *   fixed mix use `{ kind: "mirror", strength: 0.7, roughness: 0.2, blur: 2 }`. A miss shows

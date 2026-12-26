@@ -2,6 +2,7 @@ import { localLighting, reflectionSource, planarCall } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
 import {
+  usesPlanar,
   surfacePlacement,
   densityOf,
   bindingOf,
@@ -834,7 +835,7 @@ const prepare = (
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
-      const { override, call: authored, layer, reflection } = bindingOf(thing, piece.name, inherited, here)
+      const { override, call: authored, layer } = bindingOf(thing, piece.name, inherited, here)
       const painted = override?.color ?? thing.color
       const color = painted === undefined ? piece.baseColor : M.linear(painted)
       const chosenTexture = override?.texture ?? thing.texture
@@ -887,7 +888,7 @@ const prepare = (
       }
       const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
-      const call = reflection === "planar" && !material?.unlit ? planarCall(authored) : authored
+      const call = usesPlanar(thing) ? planarCall(authored) : authored
       const source = material?.unlit ? "sky" : reflectionSource(thing.reflections, override?.reflections, lighting)
       const surroundings = source !== "sky"
       // Where its light from all round comes from, by the same rule: an unlit surface takes none.
@@ -941,14 +942,21 @@ const prepare = (
           (outer?.coat?.strength === undefined ? Finish.coat : 0) |
           (outer?.coat?.roughness === undefined ? Finish.coatRoughness : 0))
       const binding = call
-        ? Pass.forReader(call, thing, mesh, path, here, (surface) =>
-            bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface, {
-              vertexCount: mesh.positions.length / 3,
-              instanceCount,
-              first: piece.firstVertex,
-              gather: geometry?.gather,
-              finish: reads,
-            }),
+        ? Pass.forReader(
+            call,
+            thing,
+            mesh,
+            path,
+            here,
+            (surface) =>
+              bindShader(call, layer, pictures, frame, texture ?? piece.texture, here, surface, {
+                vertexCount: mesh.positions.length / 3,
+                instanceCount,
+                first: piece.firstVertex,
+                gather: geometry?.gather,
+                finish: reads,
+              }),
+            warped?.positions,
           )
         : 0
       if (typeof binding === "function" && frame.detail.depth > 0) {

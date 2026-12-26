@@ -308,7 +308,7 @@ interface Ambient {
   ambient(value: Scene3D.Ambient): this
 }
 interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadowed, Ambient {
-  /** Choose sky or local reflections. Planes also accept a flat mirror. See `Space.Reflections`. */
+  /** Choose sky or local reflections. Planes also accept a flat mirror or planar material reflections. See `Space.Reflections`. */
   reflections(value: Reflection): this
   /** Move this copy from its rest shape before its animation and placement. */
   deform(value: Deform.Call | Grid): this
@@ -325,13 +325,11 @@ type SharedReflection = typeof Scene3D.SharedReflections.Type
 type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
 type BendKind = "flat" | "grid" | "field"
 type ReflectionKind = "environment" | "mirror" | "planar"
-type Finish<A, Bend extends BendKind> = Bend extends "field"
-  ? EnvironmentReflection
-  : Bend extends "grid"
+type Finish<A, Bend extends BendKind> = Bend extends "flat"
+  ? A extends { readonly shader: object }
     ? EnvironmentReflection | "planar"
-    : A extends { readonly shader: object }
-      ? EnvironmentReflection | "planar"
-      : Scene3D.Reflections
+    : Scene3D.Reflections
+  : EnvironmentReflection | "planar"
 type ReflectionOf<R> = R extends EnvironmentReflection ? "environment" : R extends "planar" ? "planar" : "mirror"
 
 // Only an unbent sheet can be a mirror or take a deformation grid. Giving it
@@ -384,7 +382,7 @@ type Figure<
      * of destinations for its cells. A mirror can't bend.
      */
     deform<const D extends Deform.Call | (Sheet<K, W> extends true ? Deform.Grid : never)>(
-      value: "mirror" extends Reflection ? never : "planar" extends Reflection ? D & Deform.Grid : D,
+      value: "mirror" extends Reflection ? never : D,
     ): Figure<K, Ready, A, W, S, D extends Deform.Grid ? "grid" : "field", Reflection>
     /**
      * What it's made of and how it's painted: `color`, a `texture` and a `normalMap`, the fields of
@@ -543,26 +541,14 @@ interface Contour<A = Empty> extends Shadowed, Ambient, Surfaced<A> {
   ): Contour<Apply<A, P>>
 }
 
-interface Model<
-  M extends Space.Mesh | ModelFile,
-  A = Empty,
-  S = Empty,
-  Bend extends BendKind = "flat",
-  Reflection extends ReflectionKind = "environment",
->
+interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
-    Shadowed,
-    Ambient {
-  /** A plane can capture the scene across its rest plane for material reflections. */
-  reflections<const R extends Scene3D.Reflections>(
-    value: R & ([M] extends [Space.Plane] ? (Bend extends "field" ? SharedReflection : unknown) : SharedReflection),
-  ): Model<M, A, S, Bend, ReflectionOf<R>>
-  /** Deform a plane with a grid, or move vertices with a field on other finishes. */
-  deform<const D extends Deform.Call | ([M] extends [Space.Plane] ? Deform.Grid : never)>(
-    value: "planar" extends Reflection ? D & Deform.Grid : D,
-  ): Model<M, A, S, D extends Deform.Grid ? "grid" : "field", Reflection>
+    Solid<
+      [M] extends [Space.Plane] ? Deform.Grid : never,
+      [M] extends [Space.Plane] ? Scene3D.Reflections : SharedReflection
+    > {
   /** A mesh in hand is a solid a boolean can take; a model file is read first, with `Space.read`. */
   readonly [solidOperand]: [M] extends [Space.Mesh] ? true : false
   /**
@@ -574,7 +560,7 @@ interface Model<
    * and sides. What it can't draw, `corte frame` lists under `unread`. A model whose faces point
    * the wrong way and show holes takes `doubleSided: true`. See `Space.Material`.
    */
-  material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S, Bend, Reflection>
+  material<const P extends Painting>(value: P & Strict<P>): Model<M, Apply<A, P>, S>
   /**
    * What the surfaces of each name are made of, over `material`: `{ Tires: { matte: true, coat:
    * { strength: 0 } } }` makes a car's tires rubber under a lacquered body, and `{ Display: {
@@ -585,7 +571,7 @@ interface Model<
    */
   materials<const P extends Readonly<Record<string, NamedPainting>>>(
     values: P & { readonly [K in keyof P]: Strict<P[K], NamedPainting> },
-  ): Model<M, A, Surfaces<S, P>, Bend, Reflection>
+  ): Model<M, A, Surfaces<S, P>>
 }
 interface Studio<A = Empty, S = Empty>
   extends

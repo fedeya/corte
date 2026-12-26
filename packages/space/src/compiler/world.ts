@@ -451,6 +451,7 @@ export const compile = (capture: CaptureShot) =>
         resources.pieces,
         resources.clouds,
         resources.blended,
+        resources.fields,
       ),
       inputs,
     }

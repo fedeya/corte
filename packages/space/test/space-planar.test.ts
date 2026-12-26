@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Film, Movie, Space, Video } from "corte-video"
+import { Deform, Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 
@@ -12,6 +12,10 @@ const base = h.plane
 const gray = "#BBBBBB"
 const floor = base.reflections("planar")
 const card = h.plane.position([0, 1, 0]).material({ unlit: true, color: gray })
+const swell = Deform.field("Swell", {
+  params: Schema.Struct({ rise: Schema.Finite }),
+  map: ([x, y, z], { rise }) => [x, y, z + rise],
+})
 const water = Space.shader("Waves", {
   params: Schema.Struct({ rise: Schema.Finite }),
   vertex: { maxDisplacement: ({ rise }) => Math.abs(rise), wgsl: Space.wgsl`vertex.position.z += params.rise;` },
@@ -84,7 +88,13 @@ it.effect.skipIf(!spaceReady)("shares a view across tilted tiles, overriding onl
       expect(shot.reflections.map((r) => r.reflects)).toEqual(["planar", "planar"])
       expect(shot.ambient).toHaveLength(ambient ? 1 : 0)
     }
-    expect((yield* look(floor.material({ unlit: true }), card)).passes).toHaveLength(0)
+    const plain = h.plane.material({ color: gray }).reflections("planar")
+    for (const surface of [floor.material({ unlit: true }), plain, floor.material({ matte: true })]) {
+      const shot = yield* look(surface, card)
+      expect(shot.passes).toHaveLength(0)
+      expect(shot.reflections).toHaveLength(0)
+    }
+    expect((yield* look(plain.material({ matte: true, coat: { strength: 1 } }), card)).passes).toHaveLength(1)
   }).pipe(Effect.provide(services)),
 )
 
@@ -99,6 +109,34 @@ it.effect.skipIf(!spaceReady)("projects the displaced point instead of sampling 
       // Project the card reflected about y = rise with the 30 degree lens.
       const expected = 54 - ((54 / Math.tan(Math.PI / 12)) * 16 * rise) / (80 - 8 * rise)
       expect(Math.abs(center - expected)).toBeLessThanOrEqual(1)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps a high card in view when a deformation field lifts the floor", () =>
+  Effect.gen(function* () {
+    const panel = card.position([0, 4.5, 0]).geometry({ width: 1, height: 0.31 })
+    const finish = { color: "#FFFFFF", metalness: 1, roughness: 0.02 }
+    const lift = swell.with({ rise: 0.6 })
+    const reflected = Effect.fnUntraced(function* (plane: Space.Content) {
+      const shot = yield* look(plane, panel, [0, 3, 8], "#000000")
+      expect(shot.passes).toHaveLength(1)
+      return shot.image.inkRows().filter((y) => y > 80)
+    })
+    const control = yield* reflected(floor.material(finish).position([0, 0.6, 0]))
+    expect(control.length).toBeGreaterThan(0)
+    for (const plane of [
+      floor.material(finish).deform(lift),
+      h
+        .mesh(Space.plane({ width: 40, height: 40 }))
+        .rotation([-90, 0, 0])
+        .material(finish)
+        .deform(lift)
+        .reflections("planar"),
+    ]) {
+      const rows = yield* reflected(plane)
+      expect(Math.abs((rows[0] ?? -10) - (control[0] ?? -100))).toBeLessThanOrEqual(1)
+      expect(Math.abs((rows.at(-1) ?? -10) - (control.at(-1) ?? -100))).toBeLessThanOrEqual(1)
     }
   }).pipe(Effect.provide(services)),
 )

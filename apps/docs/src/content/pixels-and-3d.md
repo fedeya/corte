@@ -2585,9 +2585,9 @@ export const floor = h.plane
   .reflections("planar")
 ```
 
-A normal map or a shader's `surface.normal` bends the base reflection. The coat follows the interpolated geometry normal. For waves, move vertices of a subdivided plane in a shader with `maxDisplacement`, or use a deformation grid. The camera must stay outside the displacement range. The reference plane is the local XY plane at rest, including for `h.mesh(Space.plane(...))`.
+A plain color has no reflection. Give the material roughness or a coat. A matte base can still reflect through a coat. A normal map or a shader's `surface.normal` bends the base reflection. The coat follows the interpolated geometry normal. For waves, move vertices of a subdivided plane in a shader with `maxDisplacement`, or use a deformation field or grid. The camera must stay outside the displacement range. The reference plane is the local XY plane at rest, including for `h.mesh(Space.plane(...))`.
 
-Each distinct plane needs a reflected view with color and depth, taking two shader texture inputs. Coplanar tiles share it. A plane replaces inherited `"surroundings"` reflections and leaves `ambient` alone. The view holds one layer of depth. A hidden object can disappear, particularly near a steep wave or the edge of the view. A miss keeps the sky. Use `"surroundings"` for curved objects or an orthographic shot.
+Each distinct plane needs a reflected view with color and depth, taking two shader texture inputs. Coplanar tiles share it. Planar surfaces and automatic mirrors omit one another from these views. A plane replaces inherited `"surroundings"` reflections and leaves `ambient` alone. The view holds one layer of depth. A hidden object can disappear, particularly near a steep wave or the edge of the view. A miss keeps the sky. Use `"surroundings"` for curved objects or an orthographic shot.
 
 ### Flat mirrors
 
