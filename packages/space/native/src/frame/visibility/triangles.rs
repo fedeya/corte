@@ -46,8 +46,8 @@ fn strips([a, b, c]: Triangle) -> (usize, usize) {
     (count.clamp(2, 64).next_power_of_two(), tip)
 }
 
-pub(super) fn thin(t: Triangle) -> bool {
-    strips(t).0 > 1
+pub(super) fn pieces(t: Triangle) -> usize {
+    strips(t).0 * 2 - 1
 }
 
 pub(super) fn divide(mut t: Triangle, out: &mut Vec<Triangle>) {
@@ -80,6 +80,7 @@ mod tests {
         for _ in 0..3 {
             let mut pieces = Vec::new();
             divide(face, &mut pieces);
+            assert_eq!(pieces.len(), super::pieces(face));
             assert!(pieces.len() > 1);
             let mut sum = 0.0;
             for [a, b, c] in pieces {
@@ -102,7 +103,7 @@ mod tests {
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
         ] {
-            assert!(!thin(face));
+            assert_eq!(pieces(face), 1);
             let mut pieces = Vec::new();
             divide(face, &mut pieces);
             assert_eq!(pieces, [face]);

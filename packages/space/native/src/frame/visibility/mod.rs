@@ -12,8 +12,17 @@ use std::sync::OnceLock;
 use wgpu::util::DeviceExt;
 
 mod boxes;
+mod capacity;
 mod portable;
 mod triangles;
+#[cfg(test)]
+mod tests;
+
+use capacity::{Capacity, Input};
+
+pub(super) fn capacity(device: &wgpu::Device) -> Capacity {
+    Capacity::new(hardware(device), &device.limits())
+}
 
 pub(super) use boxes::boxes;
 
@@ -76,11 +85,11 @@ fn ray_queries_link_in_the_surface_and_fog_programs() {
 
 pub(crate) struct Geometry {
     blas: OnceLock<std::result::Result<wgpu::Blas, String>>,
-    usage: wgpu::BufferUsages,
     cutout: bool,
     reads_alpha: bool,
     /// The low and high corners of the box round its vertices, in the mesh's own axes.
     bounds: [[f32; 3]; 2],
+    input: Input,
     triangles: Vec<triangles::Triangle>,
 }
 impl Geometry {
@@ -90,48 +99,50 @@ impl Geometry {
         indices: &[u32],
         cutoff: f32,
     ) -> Self {
+        Self::prepare(capacity(device), vertices, indices, cutoff)
+    }
+
+    fn prepare(capacity: Capacity, vertices: &[Vertex], indices: &[u32], cutoff: f32) -> Self {
+        let input = capacity.input(vertices, indices);
         Self {
+            input,
             reads_alpha: cutoff > 0.0,
             bounds: boxes::bounds(vertices.iter().map(|v| [v.position[0], v.position[1], v.position[2]])),
             // Regular hardware geometry uses the original GPU buffers. Only
             // the portable index and meshes that need strips read positions.
-            triangles: if !hardware(device)
-                || triangles::read(vertices, indices).any(triangles::thin)
-            {
+            triangles: if matches!(input, Input::Portable(_) | Input::Split(_)) {
                 triangles::read(vertices, indices).collect()
             } else {
                 Vec::new()
             },
             blas: OnceLock::new(),
-            usage: if hardware(device) {
-                wgpu::BufferUsages::BLAS_INPUT
-            } else {
-                wgpu::BufferUsages::empty()
-            },
             cutout: cutoff > 0.0 && vertices.iter().any(|v| v.color[3] < cutoff),
         }
     }
     pub(crate) fn usage(&self) -> wgpu::BufferUsages {
-        self.usage
+        if self.input == Input::Indexed {
+            wgpu::BufferUsages::BLAS_INPUT
+        } else {
+            wgpu::BufferUsages::empty()
+        }
     }
 
     fn build(&self, gpu: &Gpu, mesh: &Mesh) -> Result<&wgpu::Blas> {
         self.blas
             .get_or_init(|| {
                 let split;
-                let (vertices, stride, indices, index_count) = if self.triangles.is_empty() {
+                let (vertices, stride, indices, index_count) = if self.input == Input::Indexed {
                     (&mesh.vertices, VERTEX_FLOATS as u64 * 4, Some(&mesh.indices), Some(mesh.count))
                 } else {
-                    let mut faces = Vec::new();
-                    let limits = gpu.device.limits();
-                    let limit = (limits.max_buffer_size / size_of::<triangles::Triangle>() as u64)
-                        .min(limits.max_blas_primitive_count as u64)
-                        .min(u32::MAX as u64 / 3);
+                    let Input::Split(count) = self.input else {
+                        return Err("Invalid panel geometry for hardware tracing".into());
+                    };
+                    let mut faces = Vec::with_capacity(count);
                     for &t in &self.triangles {
                         triangles::divide(t, &mut faces);
-                        if faces.len() as u64 > limit {
-                            return Err("Panel shadow triangles exceed this GPU's limit after splitting thin faces".into());
-                        }
+                    }
+                    if faces.len() != count {
+                        return Err("Panel triangle count changed during subdivision".into());
                     }
                     split = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("panel caster strips"),
@@ -208,21 +219,25 @@ pub(super) struct PanelCasters {
 
 impl PanelCasters {
     pub(super) fn new(
+        capacity: Capacity,
         exposure: &Exposure,
         meshes: &[Mesh],
         materials: &[crate::store::Material],
         programs: &[std::sync::Arc<super::program::Program>],
     ) -> Result<Self> {
+        let (mut remaining, full) = capacity.budget();
         let mut plan = Self::default();
         if !exposure.world.area_lights.iter().any(|light| light.shadow) {
             return Ok(plan);
         }
-        let mut fixed = Vec::new();
+        let mut fixed = true;
+        let mut exceeded = None;
         for (i, row) in exposure.instances.iter().enumerate() {
             if row.flags as u32 & CASTS_SHADOW == 0 {
                 continue;
             }
             if row.mesh < 0.0 || row.skin != -1.0 || row.points >= 0.0 || row.copies >= 0.0 {
+                fixed = false;
                 plan.mapped.push(i);
                 continue;
             }
@@ -240,6 +255,7 @@ impl PanelCasters {
                     return Err(failure("expected a surface shader on a panel caster"));
                 };
                 if surface.moves {
+                    fixed = false;
                     plan.mapped.push(i);
                     continue;
                 }
@@ -252,13 +268,46 @@ impl PanelCasters {
                 && !materials.get(texture as usize).is_some_and(|m| m.opaque);
             if cut || caster.geometry.cutout || alpha {
                 plan.mapped.push(i);
-                fixed.push(caster);
             } else {
+                match caster.geometry.input.cost() {
+                    Ok(cost) if cost <= remaining => remaining -= cost,
+                    Ok(_) => exceeded = Some(full),
+                    Err(reason) => exceeded = Some(reason),
+                }
                 plan.traced.push(i);
             }
         }
-        if fixed.len() == plan.mapped.len() {
-            plan.bounds = Some(boxes(&fixed));
+        if let Some(reason) = exceeded {
+            if plan.mapped.is_empty() {
+                // Ray-only scenes never paid for an atlas. As before, no
+                // index is needed if all panels face away from the casters.
+                let bounds = boxes(&plan.traced(exposure, meshes)?);
+                if exposure.world.area_lights.iter().any(|lamp| lamp.shadow
+                    && bounds.iter().any(|b| super::area::reaches(lamp, b))) {
+                    return Err(failure(format!("{reason}. Reduce caster detail or turn off shadow on the panel")));
+                }
+                plan.traced.clear();
+            } else {
+                let mesh = |i: usize| exposure.instances[i].mesh as usize;
+                let keep = capacity.admit(plan.traced.iter().map(|&i| {
+                    let caster = Caster::new(&exposure.instances[i], meshes)?;
+                    Ok((mesh(i), caster.geometry.input))
+                }))?;
+                plan.traced.retain(|&i| {
+                    if keep.contains(&mesh(i)) {
+                        true
+                    } else {
+                        plan.mapped.push(i);
+                        false
+                    }
+                });
+                plan.mapped.sort_unstable();
+            }
+        }
+        if fixed {
+            let mapped = plan.mapped.iter().map(|&i| Caster::new(&exposure.instances[i], meshes))
+                .collect::<Result<Vec<_>>>()?;
+            plan.bounds = Some(boxes(&mapped));
         }
         Ok(plan)
     }
@@ -300,28 +349,13 @@ impl Index {
             return Ok(gpu.empty_visibility.get_or_init(|| empty).clone());
         }
         if !hardware(&gpu.device) {
-            return Ok(Self::Portable(portable::build(
-                &gpu.device,
-                casters.iter().map(|caster| (caster.row, caster.geometry.triangles.as_slice())),
-            )?));
-        }
-        let count = casters.len() as u32;
-        if count > gpu.device.limits().max_tlas_instance_count {
-            return Err(failure("Too many panel shadow casters for this GPU"));
-        }
-        if casters
-            .iter()
-            .any(|caster| caster.mesh.count / 3 > gpu.device.limits().max_blas_primitive_count)
-        {
-            return Err(failure(
-                "Panel caster exceeds this GPU's triangle limit. Reduce mesh detail or turn off casting on that mesh",
-            ));
+            return portable::build(&gpu.device, casters).map(Self::Portable);
         }
         Self::instances(gpu, casters)
     }
 
     fn instances(gpu: &Gpu, casters: &[Caster]) -> Result<Self> {
-        let count = casters.len() as u32;
+        let count = u32::try_from(casters.len()).map_err(failure)?;
         let mut tlas = gpu.device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: Some("shadow casters"),
             max_instances: count.max(1),

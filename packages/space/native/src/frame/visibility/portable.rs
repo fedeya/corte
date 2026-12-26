@@ -3,39 +3,46 @@
 //! triangle. A record is three vec4s in portable.wgsl.
 use super::triangles::Triangle;
 use crate::failure;
-use crate::layout::Instance;
 use crate::world::Vec3;
 use napi::bindgen_prelude::Result;
+use wgpu::util::DeviceExt;
 
 type Record = [[f32; 4]; 3];
 
-pub(super) fn build<'a>(
-    device: &wgpu::Device,
-    casters: impl Iterator<Item = (&'a Instance, &'a [Triangle])>,
-) -> Result<wgpu::Buffer> {
-    let mut all = Vec::new();
-    let limit = device.limits().max_storage_buffer_binding_size as usize / size_of::<Record>();
-    for (row, mesh) in casters {
-        if (all.len() + mesh.len()) * 2 > limit {
-            return Err(failure(
-                "Panel shadow geometry exceeds this GPU's storage buffer. Reduce caster detail or turn off shadow on the panel",
-            ));
-        }
+// A binary tree of n leaves has n-1 branches. Skip offsets in a.w
+// must remain exact integers, even with very large storage bindings.
+pub(super) fn capacity(limits: &wgpu::Limits) -> usize {
+    let bytes = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size);
+    let records = (bytes / size_of::<Record>() as u64).min(1 << f32::MANTISSA_DIGITS);
+    records.div_ceil(2) as usize
+}
+
+pub(super) fn build(device: &wgpu::Device, casters: &[super::Caster]) -> Result<wgpu::Buffer> {
+    let faces = casters
+        .iter()
+        .try_fold(0usize, |n, c| n.checked_add(c.geometry.triangles.len()))
+        .filter(|&n| n > 0 && n <= capacity(&device.limits()))
+        .ok_or_else(|| failure("Invalid portable panel triangle count"))?;
+    let mut all = Vec::with_capacity(faces);
+    for caster in casters {
+        let row = caster.row;
+        let mesh = &caster.geometry.triangles;
         let place = |[x, y, z]: Vec3| {
             [row.model_x, row.model_y, row.model_z].map(|[a, b, c, d]| a * x + b * y + c * z + d)
         };
         all.extend(mesh.iter().map(|triangle| triangle.map(place)));
     }
-    let mut records = Vec::with_capacity(all.len() * 2);
-    if !all.is_empty() {
-        tree(&mut all, &mut records);
-    }
-    Ok(super::super::storage(
-        device,
-        "panel shadow triangles",
-        bytemuck::cast_slice(&records),
-        size_of::<Record>(),
-    ))
+    let mut records = Vec::with_capacity(faces * 2 - 1);
+    tree(&mut all, &mut records);
+    Ok(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("panel shadow triangles"),
+            contents: bytemuck::cast_slice(&records),
+            usage: wgpu::BufferUsages::STORAGE,
+        }),
+    )
 }
 
 fn tree(triangles: &mut [Triangle], records: &mut Vec<Record>) {

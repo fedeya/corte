@@ -444,7 +444,8 @@ impl Stage {
             let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
             let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
             let programs = self.programs.read().map_err(|_| failure("shader store unavailable"))?;
-            exposures.iter().map(|e| visibility::PanelCasters::new(e, &meshes, &materials, &programs)).collect::<Result<Vec<_>>>()?
+            let capacity = visibility::capacity(device);
+            exposures.iter().map(|e| visibility::PanelCasters::new(capacity, e, &meshes, &materials, &programs)).collect::<Result<Vec<_>>>()?
         };
         let panel_maps = exposures.iter().zip(&casters).map(|(exposure, plan)| {
             exposure.world.area_lights.iter().filter(|lamp| plan.maps(lamp)).count() as u32
