@@ -474,7 +474,8 @@ export const Instance = Schema.Struct({
   /**
    * Which copy this row is, whatever its place in the list: reorder the rows, or add one before it,
    * and it's still the same copy. No other row of the batch has it, whichever variant it shows.
-   * Without one, a copy is known by its row's index. `Space.Hit` gives it among its `keys`.
+   * Without one, a copy is known by its row's index. `Space.Hit` gives it in its `rows`. A shader's
+   * instance attributes go by index: make them from the same sorted list as the rows.
    */
   key: Schema.optionalKey(Schema.String),
   variant: Schema.optionalKey(Schema.NonEmptyString),

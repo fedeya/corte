@@ -179,7 +179,7 @@ describe("Space.hit", () => {
       const got = Option.getOrThrow(found)
       expect(got.distance).toBeCloseTo(expected.distance, 5)
       expect(length(sub(got.point, add(origin, direction, expected.distance)))).toBeLessThan(1e-5)
-      expect(got.rows).toEqual([expected.copy])
+      expect(got.rows).toEqual([{ index: expected.copy }])
       expect(got.keys).toEqual(["field", "hills"])
       // The winding of the placed triangle fixes both the normal and its sign.
       const tri = triangles.find((t) => t.copy === expected.copy && t.triangle === got.triangle)
@@ -336,7 +336,7 @@ describe("Space.hittable", () => {
     expect(Option.isNone(down(3))).toBe(true)
     const ball = Option.getOrThrow(down(6))
     expect(ball.keys).toEqual(["ball"])
-    expect(ball.rows).toEqual([1])
+    expect(ball.rows).toEqual([{ index: 1 }])
     expect(ball.point[1]).toBeCloseTo(1, 2)
   })
 

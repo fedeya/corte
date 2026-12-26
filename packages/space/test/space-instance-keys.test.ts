@@ -33,9 +33,9 @@ const fleet = (cars: ReadonlyArray<{ readonly id: string; readonly x: number }>)
     .children(h.box.key("tray"))
 
 describe("the key of an h.instances row", () => {
-  it("names the copy a query meets, between the batch's key and its part's, and keeps the row's index", () => {
-    expect(at(fleet(carts), -2)).toMatchObject({ keys: ["fleet", "red", "tray"], rows: [0] })
-    expect(at(fleet(reversed), -2)).toMatchObject({ keys: ["fleet", "red", "tray"], rows: [2] })
+  it("names the copy a query meets beside its row's index, apart from the elements' keys", () => {
+    expect(at(fleet(carts), -2)).toMatchObject({ keys: ["fleet", "tray"], rows: [{ index: 0, key: "red" }] })
+    expect(at(fleet(reversed), -2)).toMatchObject({ keys: ["fleet", "tray"], rows: [{ index: 2, key: "red" }] })
     expect(at(fleet(carts), -2).local).toEqual(at(fleet(reversed), -2).local)
   })
 
@@ -49,21 +49,32 @@ describe("the key of an h.instances row", () => {
           Order.Number,
         ),
       )
-    const rowOfRed = (time: number) => {
-      const { keys, rows } = at(sample(time), -2 + 3 * time)
-      expect(keys).toEqual(["fleet", "red", "tray"])
-      return rows[0]
-    }
-    expect([2, 0, 1, 0, 2].map(rowOfRed)).toEqual([2, 0, 2, 0, 2])
+    const rowOfRed = (time: number) => at(sample(time), -2 + 3 * time).rows
+    const [first, last] = [[{ index: 0, key: "red" }], [{ index: 2, key: "red" }]]
+    expect([2, 0, 1.5, 0, 2].map(rowOfRed)).toEqual([last, first, last, first, last])
+  })
+
+  it("finds the film's own item from a hit, with its exact type", () => {
+    const cars = [
+      { id: "red", x: -2 },
+      { id: "blue", x: 2 },
+    ] as const
+    const scene = Result.getOrThrow(Space.hittable(fleet(Arr.reverse(cars))))
+    const under = (x: number) =>
+      Space.hit(scene, down(x)).pipe(Option.flatMap((hit) => Arr.findFirst(cars, (car) => car.id === hit.rows[0]?.key)))
+    expectTypeOf(under(0)).toEqualTypeOf<Option.Option<(typeof cars)[number]>>()
+    expect(under(-2)).toEqual(Option.some(cars[0]))
+    expect(under(2)).toEqual(Option.some(cars[1]))
+    expect(under(9)).toEqual(Option.none())
   })
 
   it("leaves what a batch without keys answers as it was, and mixes with rows that have one", () => {
     const mixed = h.instances
       .placements([{ position: [-2, 0, 0] }, { key: "0", position: [0, 0, 0] }, { position: [2, 0, 0] }])
       .children(h.box)
-    expect(at(mixed, -2)).toMatchObject({ keys: [], rows: [0] })
-    expect(at(mixed, 0)).toMatchObject({ keys: ["0"], rows: [1] })
-    expect(at(mixed, 2)).toMatchObject({ keys: [], rows: [2] })
+    expect(at(mixed, -2)).toMatchObject({ keys: [], rows: [{ index: 0 }] })
+    expect(at(mixed, 0)).toMatchObject({ keys: [], rows: [{ index: 1, key: "0" }] })
+    expect(at(mixed, 2)).toMatchObject({ keys: [], rows: [{ index: 2 }] })
   })
 
   it("nests: the same key can name a row in each batch, and transforms still accumulate", () => {
@@ -76,13 +87,32 @@ describe("the key of an h.instances row", () => {
     const cars = h.instances
       .placements([{ position: [-4, 0, 0] }, { key: "front", position: [4, 0, 0], scale: 2 }])
       .children(h.group.key("axle").children(wheels))
-    expect(at(cars, -3.5)).toMatchObject({ keys: ["axle", "front"], rows: [0, 0] })
-    expect(at(cars, 5)).toMatchObject({ keys: ["front", "axle", "front"], rows: [1, 0] })
-    expect(at(cars, 3)).toMatchObject({ keys: ["front", "axle", "back"], rows: [1, 1] })
+    expect(at(cars, -3.5)).toMatchObject({ keys: ["axle"], rows: [{ index: 0 }, { index: 0, key: "front" }] })
+    expect(at(cars, 5)).toMatchObject({
+      keys: ["axle"],
+      rows: [
+        { index: 1, key: "front" },
+        { index: 0, key: "front" },
+      ],
+    })
+    expect(at(cars, 3)).toMatchObject({
+      keys: ["axle"],
+      rows: [
+        { index: 1, key: "front" },
+        { index: 1, key: "back" },
+      ],
+    })
+  })
+
+  it("tells a group from a row of the same name", () => {
+    const inGroup = h.group.key("a").children(h.instances.placements([{ key: "b" }]).children(h.box))
+    const inRow = h.instances.placements([{ key: "a" }]).children(h.group.key("b").children(h.box))
+    expect(at(inGroup, 0)).toMatchObject({ keys: ["a"], rows: [{ index: 0, key: "b" }] })
+    expect(at(inRow, 0)).toMatchObject({ keys: ["b"], rows: [{ index: 0, key: "a" }] })
   })
 
   it("keeps each copy's path apart inside, whatever its keys spell", () => {
-    // Hit.keys reads the same for several of these. What a simulation tells copies apart by can't.
+    // A hit can read the same for two of these. What a simulation tells copies apart by can't.
     const row = (key?: string) => h.instances.placements([key === undefined ? {} : { key }])
     const paths = [
       row().children(h.box),
@@ -175,6 +205,14 @@ it("refuses a repeated key in a world given as data", () => {
   expect(Schema.decodeResult(Space.World)(world("b"))._tag).toBe("Success")
   const wrong = Schema.decodeResult(Space.World)(world("a"))
   expect(Result.isFailure(wrong) ? wrong.failure.message : "").toContain('have the same key "a"')
+})
+
+it("reads back what a hit says of its rows, an index of 0 or more and a key when there's one", () => {
+  expectTypeOf<Space.Hit["rows"]>().toEqualTypeOf<ReadonlyArray<{ readonly index: number; readonly key?: string }>>()
+  const hit = Option.getOrThrow(Space.hit(Result.getOrThrow(Space.hittable(fleet(carts))), down(2)))
+  expect(Schema.decodeSync(Space.Hit)(hit)).toEqual(hit)
+  const wrong = Schema.decodeResult(Space.Hit)({ ...hit, rows: [{ index: -1 }] })
+  expect(Result.isFailure(wrong)).toBe(true)
 })
 
 it("takes a string, and only on rows", () => {

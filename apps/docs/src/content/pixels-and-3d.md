@@ -1672,26 +1672,32 @@ export const Trees = Space.view({
 
 Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each row can set `position`, `rotation`, `scale`, `target` and `up`. The batch itself moves like a group. To follow a point on one copy, include its row between the batch and the part in `Space.placement([batch, row, part])`.
 
-When rows change order, or some come and go, give each a `key`: a string no other row of that batch has, whichever variant it shows. The row stays the same copy wherever it moves in the list, and a query names it. Without a key, a copy is known by its row's index.
+When rows change order, or some come and go, give each a `key`: a string no other row of that batch has, whichever variant it shows. The row stays the same copy wherever it moves in the list, and a query's `hit.rows` gives its key beside its `index` at that moment. Without a key, a copy is known by its row's index.
 
 ```ts
 import { Space } from "corte-video"
-import { Option, Result } from "effect"
+import { Array as Arr, Option, Order, Result } from "effect"
 
 const h = Space.tags
-interface Car { readonly id: string; readonly position: Space.Vec3 }
-const parked = (cars: ReadonlyArray<Car>) =>
-  h.instances.placements(cars.map(car => ({ key: car.id, position: car.position })))
-    .children(h.box.key("roof"))
+const cars = [{ id: "red", start: -3, speed: 2 }, { id: "blue", start: -1, speed: 1 }] as const
 
-// Which car a drop falling at `x` lands on, however the cars are sorted.
-export const under = (cars: ReadonlyArray<Car>, x: number) =>
-  Space.hittable(parked(cars)).pipe(
+// Red passes blue after two seconds. The rows follow their places on the road, so they swap.
+const race = (seconds: number) => {
+  const running = cars.map(({ id, start, speed }) => ({ id, x: start + speed * seconds }))
+  return h.instances
+    .placements(Arr.sortWith(running, car => car.x, Order.Number).map(({ id, x }) => ({ key: id, position: [x, 0, 0] as const })))
+    .children(h.box.key("roof"))
+}
+
+// The car a drop falling at `x` lands on at that moment, whichever row it's in.
+export const under = (seconds: number, x: number) =>
+  Space.hittable(race(seconds)).pipe(
     Result.map(Space.hit({ origin: [x, 10, 0], direction: [0, -1, 0] })),
-    // ["red", "roof"]: the row's key, then the part's.
-    Result.map(Option.map(hit => hit.keys)),
+    Result.map(Option.flatMap(hit => Arr.findFirst(cars, car => car.id === hit.rows[0]?.key))),
   )
 ```
+
+At 0 seconds red is `{ index: 0, key: "red" }`, and at 3 seconds `{ index: 1, key: "red" }`. `hit.keys` has the keys of elements alone, here `["roof"]`.
 
 A nested batch starts its own keys, so every car can have a wheel called `"front"`. Two rows of one batch with the same key fail the frame and the query, saying which rows.
 
@@ -2007,7 +2013,7 @@ A frame depends only on its time, so a frame drawn alone, out of order or betwee
 
 ### Resting on a surface and asking what's there
 
-A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its keys (those of its [batch rows](#repeating-a-3d-component) among them), its batch rows' indices, its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
+A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its elements' keys, its [batch rows](#repeating-a-3d-component), its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
 
 ```ts
 import { Deform, Space, Video } from "corte-video"
@@ -2246,7 +2252,7 @@ export const meadow = (time: number) => h.instances
   .children(h.plane.material(Wind.with({ time, phase: blades.map(({ phase }) => phase), flex: new Float32Array([0.3, 0.3, 0, 0]) })))
 ```
 
-Pass the same ordered collection to both projections when you sort or filter the blades. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
+Pass the same ordered collection to both projections when you sort or filter the blades. Attributes go by a row's index, and a row's `key` doesn't move them: made from the same sorted list as the rows, each stays with its copy. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
 
 A vertex attribute has one row per vertex in the original mesh's `positions`, even when painting only a named material. The GPU interpolates these rows across triangles. Instance values stay constant. Read both as `attributes.NAME` in vertex, cutout, surface and composite blocks.
 

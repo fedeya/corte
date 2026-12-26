@@ -35,10 +35,15 @@ export type Step =
   | { readonly kind: "element"; readonly key: string }
   | { readonly kind: "row"; readonly index: number; readonly key?: string }
 
-/** The keys the film wrote on the way to a copy, elements' and rows', outermost first. */
-export const keysOf = (path: ReadonlyArray<Step>) => path.flatMap((step) => (step.key === undefined ? [] : [step.key]))
-/** The index of each `h.instances` row on the way to a copy, outermost first. */
-export const rowsOf = (path: ReadonlyArray<Step>) => path.flatMap((step) => (step.kind === "row" ? [step.index] : []))
+/** The keys of the elements on the way to a copy, outermost first. */
+export const keysOf = (path: ReadonlyArray<Step>) => path.flatMap((step) => (step.kind === "element" ? [step.key] : []))
+/** The `h.instances` rows on the way to a copy, outermost first. */
+export const rowsOf = (path: ReadonlyArray<Step>) =>
+  path.flatMap((step) => {
+    if (step.kind !== "row") return []
+    const { index, key } = step
+    return [key === undefined ? { index } : { index, key }]
+  })
 
 /** One placed copy of a mesh, or of a part of a model, as the renderer draws it. */
 export interface Copy {
