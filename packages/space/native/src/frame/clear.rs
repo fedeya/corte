@@ -3,7 +3,7 @@
 
 use napi::bindgen_prelude::Result;
 
-use super::pyramid::Pyramid;
+use super::scene::{Contacts, contact};
 use super::scene::{Batch, Builder, Instances, Lit, Mode, Scene, Things, View, Volume};
 use crate::targets::Targets;
 
@@ -12,12 +12,13 @@ pub(super) struct Clear {
     transmission: Lit,
     volume: Volume,
     bounds: std::sync::OnceLock<Builder>,
-    pyramid: std::sync::OnceLock<Pyramid>,
+    contacts: Contacts,
+    launch: [std::sync::OnceLock<wgpu::ComputePipeline>; 2],
 }
 
 impl Clear {
     pub(super) fn new(things: &Things) -> Self {
-        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), volume: things.volume(), bounds: Default::default(), pyramid: Default::default() }
+        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), volume: things.volume(), bounds: Default::default(), contacts: things.contacts(), launch: Default::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -33,12 +34,16 @@ impl Clear {
         let clear = fog.map(|atlas| scene.frame_group(&view.frame, targets, None, Some(atlas)));
         let mut coverage = super::timing::counting().then(|| super::coverage::Coverage::new(&scene.gpu.device, targets.size));
         let mut glass = None;
-        // The view into a volume meets only what's solid, whose depths no clear thing changes: their
-        // levels are made once a view, and not at all where it sees nothing solid.
-        let solid = scene.solids.batches.iter().any(|batch| view.sees(batch));
-        if let Some(levels) = targets.depth_levels.as_ref().filter(|_| solid && batches.iter().any(|b| b.volume && view.sees(b))) {
-            self.pyramid.get_or_init(|| Pyramid::new(&scene.gpu.device)).run(&scene.gpu.device, encoder, levels);
+        let mut solids = Vec::new();
+        if batches.iter().any(|b| b.volume && view.sees(b)) {
+            let builder = self.bounds.get_or_init(|| Builder::new(&scene.gpu.device));
+            for batch in scene.solids.batches.iter().filter(|b| view.sees(b) && b.count > 0) {
+                let tree = builder.prepare(scene, view, encoder, &scene.solids, batch, &self.volume, Some(&self.contacts))?;
+                solids.push((batch, tree));
+            }
         }
+        // Reuse the attachments across all volume draws of the view.
+        let mut scratch = [None, None];
         let mut first = 0;
         // Stop before every pane. With MSAA the first pass also resolves the
         // composite if the very first surface is glass. Stop after a volume too: it's drawn against
@@ -55,18 +60,23 @@ impl Clear {
                 encoder.copy_texture_to_texture(image.texture().as_image_copy(), behind.texture().as_image_copy(), image.texture().size());
             }
             let background = (behind, fog.unwrap_or(&targets.normal));
-            let filled = if pane && batches[first].volume {
+            let (filled, depth) = if pane && batches[first].volume {
+                let batch = &batches[first];
                 let builder = self.bounds.get_or_init(|| Builder::new(&scene.gpu.device));
-                Some(builder.prepare(scene, view, targets, encoder, instances, &batches[first], &self.volume, background, solid)?)
+                let tree = builder.prepare(scene, view, encoder, instances, batch, &self.volume, None)?;
+                let depths = targets.first.as_ref().expect("volume depths");
+                let paths = (!solids.is_empty()).then(|| {
+                    let dispersed = contact::Paths::dispersed(scene, batch);
+                    &*scratch[usize::from(dispersed)].get_or_insert_with(|| contact::Paths::new(scene, targets, dispersed))
+                });
+                self.first_surface(scene, view, targets, encoder, many, instances, batch, depths, paths)?;
+                let hits = if let Some(paths) = &paths {
+                    let pipeline = self.launch[many].get_or_init(|| contact::pipeline(&scene.gpu.device, many != 0));
+                    Some(paths.trace(scene, view, targets, encoder, pipeline, &self.contacts, &tree, &solids)?)
+                } else { None };
+                (Some(scene.bind_frame(&view.frame, targets, Some(background), None, Some(&tree), hits)), depths)
             } else {
-                None
-            };
-            let depth = match &targets.first {
-                Some(depths) if filled.is_some() => {
-                    self.first_surface(scene, view, targets, encoder, many, instances, &batches[first], depths)?;
-                    depths
-                }
-                _ => &targets.depth,
+                (None, &targets.depth)
             };
             let timed = crate::frame::timing::slot();
             let color = wgpu::RenderPassColorAttachment {
@@ -116,12 +126,16 @@ impl Clear {
 
     /// The depths of `batch`'s first surface at each sample, over a copy of the solid ones.
     #[allow(clippy::too_many_arguments)]
-    fn first_surface(&self, scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, many: usize, instances: &Instances, batch: &Batch, depths: &wgpu::TextureView) -> Result<()> {
+    fn first_surface(&self, scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, many: usize, instances: &Instances, batch: &Batch, depths: &wgpu::TextureView, paths: Option<&contact::Paths>) -> Result<()> {
         encoder.copy_texture_to_texture(targets.depth.texture().as_image_copy(), depths.texture().as_image_copy(), depths.texture().size());
         let timed = crate::frame::timing::slot();
+        let entries: Vec<_> = paths.into_iter().flat_map(|p| &p.entries).map(|view| Some(wgpu::RenderPassColorAttachment {
+            view, depth_slice: None, resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+        })).collect();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("volume's first surface"),
-            color_attachments: &[],
+            color_attachments: &entries,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depths,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
@@ -134,7 +148,8 @@ impl Clear {
         pass.set_bind_group(0, &view.group, &[]);
         scene.draw_batches(&mut pass, instances, [batch], Some(view), |batch, shader| {
             let volume = shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume);
-            volume.first.get(many, batch.double_sided, batch.mirrored != view.mirrored)
+            let pipeline = if paths.is_some() { &volume.launch } else { &volume.first };
+            pipeline.get(many, batch.double_sided, batch.mirrored != view.mirrored)
         })
     }
 }

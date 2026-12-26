@@ -48,6 +48,8 @@ pub(crate) struct Layouts {
     /// A view of a world: the frame's uniform, the shadow maps, the lamps, the joints and the sky.
     pub(crate) frame: wgpu::BindGroupLayout,
     pub(crate) transmission: wgpu::BindGroupLayout,
+    pub(crate) record: wgpu::BindGroupLayout,
+    pub(crate) contact: wgpu::BindGroupLayout,
     pub(crate) boundary: wgpu::BindGroupLayout,
     pub(crate) volume: wgpu::BindGroupLayout,
     /// Texture inputs left for authored shaders after binding the scene and material.
@@ -185,7 +187,7 @@ fn frame_entries(transmission: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     let raw = wgpu::TextureSampleType::Float { filterable: false };
     if transmission {
         for binding in 11..=13 {
-            entries.push(texture_entry(binding, if binding == 13 { wgpu::TextureSampleType::Float { filterable: true } } else { raw }, wgpu::TextureViewDimension::D2));
+            entries.push(texture_entry(binding, if binding == 13 { wgpu::TextureSampleType::Float { filterable: true } } else { raw }, if binding == 12 { wgpu::TextureViewDimension::D2Array } else { wgpu::TextureViewDimension::D2 }));
         }
     } else {
         entries.push(texture_entry(AMBIENT_BINDING, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2));
@@ -224,10 +226,22 @@ impl Layouts {
         let limit = device.limits().max_sampled_textures_per_shader_stage;
         let solid = frame_entries(false);
         let glass = frame_entries(true);
+        let mut contact = solid.clone();
+        contact.retain(|entry| entry.binding != AMBIENT_BINDING);
+        contact.push(storage_entry(18, fragment));
+        contact.push(texture_entry(20, wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2Array));
         Layouts {
             frame: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &solid }),
             transmission: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("transmission"), entries: &glass }),
             volume: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("volume"), entries: &volume_entries() }),
+            contact: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("contact"), entries: &contact }),
+            record: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("contact vertices"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(6, wgpu::ShaderStages::VERTEX),
+                    uniform_entry(19, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    entry(21, fragment, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }),
+                    storage_entry(22, wgpu::ShaderStages::VERTEX), uniform_entry(23, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            }),
             boundary: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("boundary"),
                 entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(6, wgpu::ShaderStages::VERTEX), uniform_entry(19, wgpu::ShaderStages::VERTEX)],

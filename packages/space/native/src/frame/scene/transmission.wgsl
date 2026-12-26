@@ -1,7 +1,7 @@
 // The camera color up to this draw, in linear premultiplied light. A ray
 // cannot fetch an object in front of the pane or see outside this camera.
 @group(0) @binding(11) var behind: texture_2d<f32>;
-@group(0) @binding(12) var scene_depth: texture_2d<f32>;
+@group(0) @binding(12) var scene_depth: texture_2d_array<f32>;
 // Normals for the opaque scatter pass, the fog volume when reading through glass.
 @group(0) @binding(13) var scene_aux: texture_2d<f32>;
 
@@ -16,7 +16,7 @@ fn tap_behind(p: vec2i, z: f32, fallback: vec4f, foreground: vec3f) -> vec4f {
   if (any(p < vec2i(0)) || any(p >= vec2i(textureDimensions(behind)))) {
     return fallback;
   }
-  if (textureLoad(scene_depth, p, 0).r < z) {
+  if (textureLoad(scene_depth, p, 0, 0).r < z) {
     return fallback;
   }
   return beyond_pane(textureLoad(behind, p, 0), foreground);
@@ -39,6 +39,9 @@ fn behind_at(pixel: vec2f, z: f32, fallback: vec4f, foreground: vec3f) -> vec4f 
 struct Landing {
   pixel: vec2f,
   solid: bool,
+  color: vec4f,
+  layer: u32,
+  sample: u32,
 }
 
 // Where a point lands in the picture, in pixels: far out of it when it's behind the camera.
@@ -48,40 +51,14 @@ fn picture_at(p: vec3f) -> vec2f {
   return clamp((clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size, vec2f(-1e6), vec2f(1e6));
 }
 
-// The color of the solid surface at `pixel`, filtered over that surface only: a neighbor on
-// another one, or out of the picture, leaves its share to the pixel itself.
-fn solid_color(pixel: vec2f, center: vec4f, foreground: vec3f) -> vec4f {
-  let solid = patch_at(vec2i(pixel));
-  let base = pixel - 0.5;
-  let p = vec2i(floor(base));
-  let f = fract(base);
-  var sum = vec4f(0.0);
-  for (var i = 0; i < 4; i++) {
-    let at = vec2i(i & 1, i >> 1u);
-    let share = select(1.0 - f, f, at == vec2i(1));
-    let tap = p + at;
-    var color = center;
-    if (all(tap >= vec2i(0)) && all(tap < vec2i(frame.size)) && on_patch(solid, tap)) {
-      color = beyond_pane(textureLoad(behind, tap, 0), foreground);
-    }
-    sum += color * share.x * share.y;
-  }
-  return sum;
-}
-
 fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f) -> vec4f {
   let pixel = landing.pixel;
-  var original = pane;
-  if (landing.solid) {
-    // What's solid there is what the view shows, wherever a tap round it can't be read.
-    let here = vec2i(pixel);
-    original = beyond_pane(textureLoad(behind, here, 0), volume_light(scene_aux, vec2f(here) + 0.5, in.depth));
-  }
+  let original = select(pane, landing.color, landing.solid);
   let radius = shaded.blur * frame.size.y * 0.06 - 0.5;
   if (radius <= 0.0) {
+    if (landing.solid) { return original; }
     if (frame.scatter > 0.0 && all(abs(pixel - in.clip.xy) < vec2f(1e-4))) { return original; }
     let air = volume_light(scene_aux, pixel, in.depth);
-    if (landing.solid) { return solid_color(pixel, original, air); }
     return behind_at(pixel, in.depth, original, air);
   }
   // A golden-angle disk, rotated per pixel to break up repeated edges. Keep
@@ -93,8 +70,19 @@ fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f) -> vec4f 
   for (var i = 0u; i < 40u; i++) {
     let r = sqrt((f32(i) + 0.5) / 40.0);
     let sample = pixel + axis * r * radius;
-    let air = volume_light(scene_aux, sample, in.depth);
-    sum += behind_at(sample, in.depth, original, air);
+    if (landing.solid) {
+      // Frosted volumes filter neighboring refracted rays. Outside this
+      // surface's coverage keep the central ray, never the camera pixel.
+      var tap = original;
+      if (all(sample >= vec2f(0.0)) && all(sample < frame.size)) {
+        let hit = contact_at(vec2i(sample), landing.layer, landing.sample);
+        if (hit.w != -3.0) { tap = contact_color(in, hit); }
+      }
+      sum += tap;
+    } else {
+      let air = volume_light(scene_aux, sample, in.depth);
+      sum += behind_at(sample, in.depth, original, air);
+    }
     axis = turn * axis;
   }
   return sum / 40.0;
@@ -152,9 +140,9 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) 
 // A pane bends the view as its thickness says.
 fn bent(in: Lit, shaded: Shaded) -> Landings {
   return Landings(
-    Landing(picture_at(in.world + shaded.ray_red), false),
-    Landing(picture_at(in.world + shaded.ray), false),
-    Landing(picture_at(in.world + shaded.ray_blue), false),
+    Landing(picture_at(in.world + shaded.ray_red), false, vec4f(0.0), 0u, 0u),
+    Landing(picture_at(in.world + shaded.ray), false, vec4f(0.0), 0u, 0u),
+    Landing(picture_at(in.world + shaded.ray_blue), false, vec4f(0.0), 0u, 0u),
   );
 }
 
@@ -165,19 +153,37 @@ fn plain_glass(in: Lit, front: bool) -> vec4f {
   return transmission_color(in, pane, empty, bent(in, pane.shaded));
 }
 
-fn filled_glass(in: Lit, front: bool) -> vec4f {
+// Rasterization rounds projected corners to the sample grid. Recover
+// the intersection of the pixel-center ray with the actual triangle
+// plane. In a close perspective view a small error here moves a distant
+// contact across the edge of a subpixel object.
+fn centered(input: Lit) -> Lit {
+  let plane = cross(dpdx(input.world), dpdy(input.world));
+  let pixel = floor(input.clip.xy) + 0.5;
+  let way = ray_of(pixel);
+  let denom = dot(plane, way);
+  var out = input;
+  if (denom != 0.0) {
+    let at = world_of(view_at(pixel, input.depth));
+    out.world = at + way * (dot(plane, input.world - at) / denom);
+  }
+  return out;
+}
+
+fn filled_glass(input: Lit, front: bool, sample: u32) -> vec4f {
+  let in = centered(input);
   var pane = pane_at(in, front);
   var crossed: Medium;
   crossed.through = vec3f(1.0);
   var landings = bent(in, pane.shaded);
   if (front && pane.shaded.filled && pane.shaded.through > 0.0) {
     let volume = volume_of(in);
-    crossed = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_way), true);
+    crossed = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_way), 0u, sample);
     pane.shaded.tint = vec3f(1.0);
     landings.green = crossed.landing;
     if (pane.shaded.dispersed) {
-      let r = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_red_way), false);
-      let b = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_blue_way), false);
+      let r = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_red_way), 1u, sample);
+      let b = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_blue_way), 2u, sample);
       landings.red = r.landing;
       landings.blue = b.landing;
       crossed.through.r = r.through.r;
@@ -199,13 +205,13 @@ fn fs_first(in: Lit, @builtin(front_facing) front: bool) {
 }
 
 @fragment
-fn fs_filled(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  return filled_glass(in, front);
+fn fs_filled(in: Lit, @builtin(sample_index) sample: u32, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  return filled_glass(in, front, sample);
 }
 
 @fragment
-fn fs_count_volume(in: Lit, @builtin(front_facing) front: bool) -> Counted {
-  return Counted(filled_glass(in, front), 1.0);
+fn fs_count_volume(in: Lit, @builtin(sample_index) sample: u32, @builtin(front_facing) front: bool) -> Counted {
+  return Counted(filled_glass(in, front, sample), 1.0);
 }
 
 @fragment
@@ -216,4 +222,31 @@ fn fs_transmission(in: Lit, @builtin(front_facing) front: bool) -> @location(0) 
 @fragment
 fn fs_count_transmission(in: Lit, @builtin(front_facing) front: bool) -> Counted {
   return Counted(plain_glass(in, front), 1.0);
+}
+
+// The same first-surface depth test as fs_first, retaining the inputs to
+// Snell's law for each covered sample. R32Float supports multisampling.
+struct Entry {
+  @location(0) x: f32,
+  @location(1) y: f32,
+  @location(2) z: f32,
+  @location(3) nx: f32,
+  @location(4) ny: f32,
+  @location(5) nz: f32,
+  @location(6) ior: f32,
+  @location(7) spread: f32,
+}
+
+@fragment
+fn fs_launch(input: Lit, @builtin(front_facing) front: bool) -> Entry {
+  let in = centered(input);
+  let pane = pane_at(in, front);
+  var out: Entry;
+  if (front && pane.shaded.filled && pane.shaded.through > 0.0) {
+    let optics = palette[u32(-in.extra.z - 2.0)];
+    let ior = optics[3].y;
+    let n = pane.shaded.facing;
+    out = Entry(in.world.x, in.world.y, in.world.z, n.x, n.y, n.z, ior, dispersion_spread(ior, optics[0].w));
+  }
+  return out;
 }

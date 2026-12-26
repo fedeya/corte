@@ -110,8 +110,6 @@ pub(crate) struct Size {
     pub(crate) scatter: bool,
     /// Whether there's a volume, whose first surface is found on a copy of the solid depths.
     pub(crate) fills: bool,
-    /// Whether the view bent into a volume looks for what's solid: its depths then keep their levels.
-    pub(crate) search: bool,
     /// How many groups reflect what's round them, and the texels on a side of each face they see.
     pub(crate) captures: u32,
     pub(crate) capture_size: u32,
@@ -139,20 +137,14 @@ impl Size {
         // is drawn on, one sample a pixel.
         let face = u64::from(self.capture_size) * u64::from(self.capture_size);
         let captures = if self.captures == 0 { 0 } else { face * (u64::from(self.captures) * 12 * 8 * 4 / 3 + 68) };
-        let levels = if self.search { (1..self.levels()).map(|level| u64::from((self.width >> level).max(1)) * u64::from((self.height >> level).max(1)) * 4).sum() } else { 0 };
         let first = if self.fills { pixels * samples * 4 } else { 0 };
-        main + sun + lamp_maps + layers + scattered + captures + levels + first
-    }
-
-    /// How many levels the solid depths have, down to a single texel, when they're searched.
-    fn levels(&self) -> u32 {
-        if self.search { self.width.max(self.height).max(1).ilog2() + 1 } else { 1 }
+        main + sun + lamp_maps + layers + scattered + captures + first
     }
 
     /// The set a capture's faces are drawn on: square, one sample a pixel, its shadow maps the frame's.
     fn capture(&self) -> Size {
         let side = self.capture_size;
-        Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, fills: self.fills, search: self.search, captures: 0, capture_size: 0 }
+        Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, fills: self.fills, captures: 0, capture_size: 0 }
     }
 }
 
@@ -171,8 +163,6 @@ pub(crate) struct Targets {
     /// picked from the samples where there are several.
     pub(crate) normal: wgpu::TextureView,
     pub(crate) depth_view: wgpu::TextureView,
-    /// The same depths with their levels (frame/pyramid.rs), when the view into a volume searches them.
-    pub(crate) depth_levels: Option<Levels>,
     /// Where clear things are drawn over the image with several samples a pixel.
     pub(crate) clear: Option<wgpu::TextureView>,
     /// The light the fog scatters, a block of four pixels a texel, with the block's depth.
@@ -299,12 +289,6 @@ impl LayerSize {
     }
 }
 
-/// The solid depths, whole and level by level: the first is the picture's own.
-pub(crate) struct Levels {
-    pub(crate) whole: wgpu::TextureView,
-    pub(crate) each: Vec<wgpu::TextureView>,
-}
-
 pub(crate) struct Readback {
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
@@ -368,21 +352,6 @@ impl Targets {
 
     fn new(device: &wgpu::Device, size: Size) -> Self {
         let (w, h) = (size.width, size.height);
-        // One sample a pixel is the only way a texture has levels, and the only one they're read by.
-        let depth_levels = |label: &str| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: size.levels(),
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_VIEW,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            let each = (0..size.levels()).map(|level| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: level, mip_level_count: Some(1), ..Default::default() })).collect();
-            Levels { whole: texture.create_view(&Default::default()), each }
-        };
         let sampled = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -428,8 +397,7 @@ impl Targets {
         let many = size.samples > 1;
         let image = drawn | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
         let drawn_normal = view(sampled("normal samples", NORMAL, drawn));
-        let levels = depth_levels(if many { "depth view" } else { "depth samples" });
-        let depth_view = levels.each[0].clone();
+        let depth_view = view(target("depth view", w, h, 1, DEPTH_VIEW, drawn));
         let (normal, drawn_depth) = if many {
             (view(target("normal", w, h, 1, NORMAL, drawn)), view(sampled("depth samples", DEPTH_VIEW, drawn)))
         } else {
@@ -449,7 +417,6 @@ impl Targets {
             first: size.fills.then(|| depth("volume's first surface", wgpu::TextureUsages::COPY_DST)),
             normal,
             depth_view,
-            depth_levels: size.search.then_some(levels),
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
             volume: OnceLock::new(),
             scattered: size.scatter.then(|| view(target("scattered", w.div_ceil(2), h.div_ceil(2), 1, COLOR, drawn))),
@@ -475,7 +442,7 @@ mod tests {
     use super::*;
 
     fn size(width: u32, height: u32) -> Size {
-        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false, fills: false, search: false, captures: 0, capture_size: 0 }
+        Size { width, height, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: false, fills: false, captures: 0, capture_size: 0 }
     }
 
     #[test]
@@ -497,18 +464,6 @@ mod tests {
         let fog = Size { scatter: true, ..plain };
         assert!(plain != fog);
         assert_eq!(fog.estimated_bytes() - plain.estimated_bytes(), (640 * 360 + 1280 * 720) * 8);
-    }
-
-    #[test]
-    fn budgets_the_solid_depths_levels_only_where_a_volume_searches_them() {
-        for (width, height, levels, texels) in [(1, 1, 1, 0), (5, 3, 3, 2 + 1), (513, 513, 10, 87381), (1, 8, 4, 4 + 2 + 1)] {
-            let plain = size(width, height);
-            let searched = Size { search: true, ..plain };
-            assert!(plain != searched);
-            assert_eq!((plain.levels(), searched.levels()), (1, levels));
-            assert_eq!(searched.estimated_bytes() - plain.estimated_bytes(), texels * 4);
-        }
-        assert!(Size { search: true, captures: 1, capture_size: 64, ..size(8, 8) }.capture().search);
     }
 
     #[test]

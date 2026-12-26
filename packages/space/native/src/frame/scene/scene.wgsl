@@ -246,6 +246,10 @@ fn placed_vertex(vertex: Vertex, instance: Instance) -> Placed {
 
 @vertex
 fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
+  return lit_vertex(vertex, instance);
+}
+
+fn lit_vertex(vertex: Vertex, instance: Instance) -> Lit {
   let placed = placed_vertex(vertex, instance);
   var out: Lit;
   out.clip = frame.view_proj * vec4<f32>(placed.position, 1.0);
@@ -442,6 +446,7 @@ struct Shaded {
   // The way `ray` goes, whatever its length; a volume bends the view as far as it measures.
   filled: bool,
   ray_way: vec3f,
+  facing: vec3f,
   blur: f32,
   normal: vec3<f32>,
   // Where it splits the view through it into colors: the ways red and blue bend, `ray` green's.
@@ -452,11 +457,25 @@ struct Shaded {
   ray_blue_way: vec3f,
 }
 
+// Neighboring lanes of a secondary ray can meet unrelated triangles,
+// or have no ray at all. Their UV differences are not texture gradients.
+var<private> tracing: bool;
+
+fn surface_sample(map: texture_2d<f32>, filtering: sampler, uv: vec2f) -> vec4f {
+  if (tracing) { return textureSampleLevel(map, filtering, uv, 0.0); }
+  return textureSample(map, filtering, uv);
+}
+
+fn layer_sample(uv: vec2f, layer: i32) -> vec4f {
+  if (tracing) { return textureSampleLevel(layer_maps, surface_sampler, uv, layer, 0.0); }
+  return textureSample(layer_maps, surface_sampler, uv, layer);
+}
+
 // The normal a normal map gives a point: its red tilts the surface's normal along the tangent,
 // toward where the texture's `u` grows, its green toward the top of the picture, each by
 // `relief`, as glTF's `normalTexture` and its `scale` say. Unchanged without a map or a tangent.
 fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
-  let read = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
+  let read = surface_sample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
   let along = in.tangent.xyz - normal * dot(normal, in.tangent.xyz);
   if (in.extra.y == 0.0 || dot(along, along) < 1e-12) {
     return normal;
@@ -473,9 +492,15 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
 // What a thing cuts away from itself, wherever it's drawn: beyond the clip plane, outside a
 // sprite's circle, and what a film's cutout throws away.
 fn cut(in: Lit) {
-  if (dot(frame.clip, vec4f(in.world, 1.0)) < 0.0) { discard; }
-  if (in.coat.w > 0.5 && distance(in.uv, vec2f(0.5)) > 0.5) { discard; }
+  if (!kept(in)) { discard; }
+}
+
+fn kept(in: Lit) -> bool {
+  if (dot(frame.clip, vec4f(in.world, 1.0)) < 0.0) { return false; }
+  if (in.coat.w > 0.5 && distance(in.uv, vec2f(0.5)) > 0.5) { return false; }
+  rejected = false;
   // @film-cutout
+  return !rejected;
 }
 
 // How much of the light from all round reaches a sample of a solid thing at `pixel`: what the
@@ -621,11 +646,15 @@ fn reflection_open(open: f32, facing_eye: f32, roughness: f32) -> f32 {
 // fill and the sky it reflects, is hidden; the sun, the lamps and its glow reach it as they do.
 fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   cut(in);
-  let texel = textureSample(albedo_map, albedo_sampler, in.uv);
+  return lighting(in, front, open, select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5));
+}
+
+fn lighting(in: Lit, front: bool, open: f32, toward_eye: vec3f) -> Shaded {
+  let texel = surface_sample(albedo_map, albedo_sampler, in.uv);
   // The surface's pictures, each read where its flag says, white where it has none.
-  let finish = textureSample(finish_map, surface_sampler, in.uv);
-  let glowing = textureSample(glow_map, surface_sampler, in.uv).rgb;
-  let coat_read = textureSample(layer_maps, surface_sampler, in.uv, 0).rg;
+  let finish = surface_sample(finish_map, surface_sampler, in.uv);
+  let glowing = surface_sample(glow_map, surface_sampler, in.uv).rgb;
+  let coat_read = layer_sample(in.uv, 0).rg;
   var surface = normalize(in.normal);
   // The normal map tilts the normal it was made against, the front's; a face seen from behind,
   // drawn on both sides, is lit by its other side, tilted alike.
@@ -646,7 +675,6 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
   var metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
   let bands = bands_of(in.material.w);
   let capture = reflecting(in.material.w);
-  let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
   let glass = in.extra.z < -1.5;
   var shiny = in.extra.z > 0.5 || glass;
   var ior = select(1.5, in.extra.z, in.extra.z > 0.5);
@@ -838,6 +866,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     let local = mat3x3f(optics[0].xyz, optics[1].xyz, optics[2].xyz) * ray;
     out.ray = ray * (optics[3].z / max(length(local), 1e-20));
     out.ray_way = ray;
+    out.facing = faceForward(normal, -toward_eye, normal);
     out.blur = max(roughness * roughness - 0.0004, 0.0) * clamp(2.0 * (ior - 1.0), 0.0, 1.0);
     let spread = dispersion_spread(ior, optics[0].w);
     // A volume measures how far the view goes through it, so it parts the colors without a thickness.
@@ -866,6 +895,10 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
 // The author's edit changes the material. Coverage fades everything it
 // contributes, including highlights, while transmission only replaces diffuse.
 fn composite(in: Lit, shaded: Shaded, alpha: f32) -> vec4f {
+  return painted_layer(in, shaded, alpha, select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5));
+}
+
+fn painted_layer(in: Lit, shaded: Shaded, alpha: f32, toward_eye: vec3f) -> vec4f {
   var opacity = clamp(alpha * in.color.a, 0.0, 1.0);
   var color = shaded.color;
   // @film-composite
@@ -885,7 +918,7 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   let shaded = illuminate(in, front, ambient_open(in.clip.xy));
@@ -901,7 +934,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // alpha does across the pixel, so its edge is smooth where `fs_scene` cuts it hard.
 @fragment
 fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
+  let alpha = alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   // Where its alpha doesn't change across the pixel, there's no edge to smooth: it's covered
   // where it reaches the cutoff, as `fs_scene` has it, an alpha of 1 at a cutoff of 1 included.
   let across = fwidth(alpha);
@@ -919,7 +952,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 }
 
 fn clear_color(in: Lit, front: bool) -> vec4f {
-  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
+  let alpha = clear_alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   if (alpha <= 0.0) { discard; }
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
   let layer = composite(in, illuminate(in, front, 1.0), alpha);
@@ -939,7 +972,7 @@ struct PaneSurface {
 
 @fragment
 fn fs_clear_depth(in: Lit, @builtin(front_facing) front: bool) -> PaneSurface {
-  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
+  let alpha = clear_alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
   if (alpha <= 0.0) { discard; }
   let shaded = illuminate(in, front, 1.0);
   let layer = composite(in, shaded, alpha);
@@ -956,7 +989,7 @@ struct Front {
 
 @fragment
 fn fs_front(in: Lit, @builtin(front_facing) front: bool) -> Front {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   cut(in);
@@ -970,7 +1003,7 @@ fn fs_front(in: Lit, @builtin(front_facing) front: bool) -> Front {
 // The nearest faces turned away from the camera, where the things behind the nearest surfaces end.
 @fragment
 fn fs_back(in: Lit) -> @location(0) vec2<f32> {
-  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
+  if (alpha_of(surface_sample(albedo_map, albedo_sampler, in.uv) * in.coat.z) < own.cutoff) {
     discard;
   }
   cut(in);

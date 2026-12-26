@@ -44,12 +44,12 @@ fn layers_at(row: u32, uv: vec2f) -> Layers {
   layers.transmission = 1.0;
   layers.thickness = 1.0;
   if ((layers.maps & (LAYER_TRANSMISSION | LAYER_THICKNESS)) != 0u) {
-    let volume = textureSample(layer_maps, surface_sampler, uv, 3).rg;
+    let volume = layer_sample(uv, 3).rg;
     layers.transmission = select(1.0, volume.x, (layers.maps & LAYER_TRANSMISSION) != 0u);
     layers.thickness = select(1.0, volume.y, (layers.maps & LAYER_THICKNESS) != 0u);
   }
   if ((layers.maps & (LAYER_IRIDESCENCE | LAYER_IRIDESCENCE_THICKNESS)) != 0u) {
-    let film = textureSample(layer_maps, surface_sampler, uv, 0).ba;
+    let film = layer_sample(uv, 0).ba;
     layers.iridescence *= select(1.0, film.x, (layers.maps & LAYER_IRIDESCENCE) != 0u);
     if ((layers.maps & LAYER_IRIDESCENCE_THICKNESS) != 0u) {
       layers.thickest = mix(layers.thinnest, layers.thickest, film.y);
@@ -60,7 +60,7 @@ fn layers_at(row: u32, uv: vec2f) -> Layers {
     layers.iridescence = 0.0;
   }
   if ((layers.maps & (LAYER_SHEEN_COLOR | LAYER_SHEEN_ROUGHNESS)) != 0u) {
-    let fibres = textureSample(layer_maps, surface_sampler, uv, 2);
+    let fibres = layer_sample(uv, 2);
     // Packed in linear light before resizing, generating mipmaps or sampling.
     layers.sheen *= select(vec3f(1.0), fibres.rgb, (layers.maps & LAYER_SHEEN_COLOR) != 0u);
     layers.sheen_roughness *= select(1.0, fibres.a, (layers.maps & LAYER_SHEEN_ROUGHNESS) != 0u);
@@ -129,7 +129,7 @@ fn respond(layers: Layers, in: Lit, normal: vec3f, front: bool, v: vec3f, dielec
     var direction = vec2f(1.0, 0.0);
     var strength = layers.anisotropy;
     if ((layers.maps & (LAYER_ANISOTROPY | LAYER_ANISOTROPY_STRENGTH)) != 0u) {
-      let read = textureSample(layer_maps, surface_sampler, uv, 1).rgb;
+      let read = layer_sample(uv, 1).rgb;
       let drawn = read.rg * 2.0 - 1.0;
       if ((layers.maps & LAYER_ANISOTROPY) != 0u && dot(drawn, drawn) > 1e-8) {
         direction = normalize(drawn);
