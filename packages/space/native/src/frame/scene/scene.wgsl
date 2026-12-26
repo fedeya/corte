@@ -89,7 +89,8 @@ fn layer_code(mode: f32) -> f32 {
 }
 
 struct Lit {
-  @builtin(position) clip: vec4<f32>,
+  // The same in every pipeline: a volume's color is drawn where its depth equals the one drawn first.
+  @invariant @builtin(position) clip: vec4<f32>,
   @location(0) world: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,

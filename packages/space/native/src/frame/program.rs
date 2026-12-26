@@ -494,6 +494,10 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
   color = layer.rgb;",
             };
             source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
+            // Only a composite that writes alpha needs the light to say what a volume keeps.
+            if matches!(stage.alpha, Alpha::Blend) {
+                source = source.replace("// @film-coverage", "alpha = pane_at(in, front).layer.a;");
+            }
         }
         let params = super::params::block(&self.params, |k| format!("filmValues[{k}]")).map_err(|problem| failure(format!("{}: {problem}", self.name)))?;
         write!(source, "\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {{\n{}}}\nfn filmParams() -> FilmParams {{\n  var p: FilmParams;\n{}  return p;\n}}\n", params.fields, params.load).unwrap();

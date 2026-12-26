@@ -484,16 +484,3 @@ fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, scatter: bool) -
   }
   return out;
 }
-
-// Whether another surface of the mesh already stands for it at this pixel: one snapshot a pane,
-// so only the first surface drawn there shades it, whatever the order of its triangles. What's
-// before the near plane isn't drawn, so it doesn't count.
-fn shaded_before(in: Lit, front: bool) -> bool {
-  let eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let near = camera_span(in.world, eye).y;
-  // An earlier surface faces the other way, including the front of a double-sided shell.
-  let earlier = crossing(in.world, eye, 0.0, !front);
-  if (earlier >= near) { return false; }
-  // The far side of a shell the near plane opens is drawn only when both sides are.
-  return !front || drawn_with(TWO_SIDED) || crossing(in.world, eye, earlier * 0.9999, true) < near;
-}

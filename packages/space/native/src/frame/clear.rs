@@ -4,7 +4,7 @@
 use napi::bindgen_prelude::Result;
 
 use super::pyramid::Pyramid;
-use super::scene::{Builder, Lit, Mode, Scene, Things, View, Volume};
+use super::scene::{Batch, Builder, Instances, Lit, Mode, Scene, Things, View, Volume};
 use crate::targets::Targets;
 
 pub(super) struct Clear {
@@ -41,8 +41,12 @@ impl Clear {
         }
         let mut first = 0;
         // Stop before every pane. With MSAA the first pass also resolves the
-        // composite if the very first surface is glass.
-        for end in batches.iter().enumerate().filter_map(|(i, b)| (b.transmits && view.sees(b)).then_some(i)).chain([batches.len()]) {
+        // composite if the very first surface is glass. Stop after a volume too: it's drawn against
+        // depths of its own.
+        let panes = batches.iter().enumerate().filter(|(_, b)| b.transmits && view.sees(b));
+        let mut stops: Vec<usize> = panes.flat_map(|(i, b)| [i].into_iter().chain(b.volume.then_some(i + 1))).chain([batches.len()]).collect();
+        stops.dedup();
+        for end in stops {
             if first == end && samples.is_none() {
                 continue;
             }
@@ -57,6 +61,13 @@ impl Clear {
             } else {
                 None
             };
+            let depth = match &targets.first {
+                Some(depths) if filled.is_some() => {
+                    self.first_surface(scene, view, targets, encoder, many, instances, &batches[first], depths)?;
+                    depths
+                }
+                _ => &targets.depth,
+            };
             let timed = crate::frame::timing::slot();
             let color = wgpu::RenderPassColorAttachment {
                 view: samples.unwrap_or(image),
@@ -69,7 +80,7 @@ impl Clear {
                 label: Some("clear"),
                 color_attachments: &attachments[..if attachments[1].is_some() { 2 } else { 1 }],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth,
+                    view: depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
@@ -101,5 +112,29 @@ impl Clear {
         }
         if let Some(coverage) = coverage { coverage.copy(scene.gpu, encoder); }
         Ok(())
+    }
+
+    /// The depths of `batch`'s first surface at each sample, over a copy of the solid ones.
+    #[allow(clippy::too_many_arguments)]
+    fn first_surface(&self, scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, many: usize, instances: &Instances, batch: &Batch, depths: &wgpu::TextureView) -> Result<()> {
+        encoder.copy_texture_to_texture(targets.depth.texture().as_image_copy(), depths.texture().as_image_copy(), depths.texture().size());
+        let timed = crate::frame::timing::slot();
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("volume's first surface"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depths,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: timed.as_ref().map(crate::frame::timing::Slot::render),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &view.group, &[]);
+        scene.draw_batches(&mut pass, instances, [batch], Some(view), |batch, shader| {
+            let volume = shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume);
+            volume.first.get(many, batch.double_sided, batch.mirrored != view.mirrored)
+        })
     }
 }
