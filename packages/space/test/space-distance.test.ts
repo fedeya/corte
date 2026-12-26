@@ -53,6 +53,9 @@ it.effect("rejects missing, open, undersampled or oversized solids during prepar
     expect(yield* bake(h.box.key("thin").scale([1, 0.01, 1]))).toMatchObject({
       reason: { _tag: "Underresolved", keys: ["thin"], suggestedCellSize: 0.05 },
     })
+    // Its keys are the elements' alone, whatever the rows round them are called.
+    const thin = h.instances.placements([{ key: "row", scale: [1, 0.01, 1] }]).children(h.box.key("thin"))
+    expect(yield* bake(thin)).toMatchObject({ reason: { _tag: "Underresolved", keys: ["thin"] } })
   }),
 )
 

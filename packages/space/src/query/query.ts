@@ -14,7 +14,7 @@ import type { Entry, Use } from "../vocabulary.ts"
 import * as Copies from "./copies.ts"
 import * as Geometry from "./geometry.ts"
 import { UnhittablePartError } from "./errors.ts"
-import { type Copy, copiesOf, namesAt } from "./parts.ts"
+import { type Copy, copiesOf, keysOf, namesAt, rowsOf } from "./parts.ts"
 
 export { UnhittablePartError }
 
@@ -61,10 +61,29 @@ export type Ray = typeof Ray.Type
  * moves.
  *
  * Which part: `keys` are the keys of the elements round it and its own, outermost first, the
- * unkeyed left out; `rows` the row of each `h.instances` round it, outermost first; `surface` the
- * name of its mesh's surface there and `node` the model node it's in, when they have one;
- * `triangle` its triangle among the mesh's, as `Space.read` or the shape gives them; `uv` its
- * texture coordinates there, when the mesh has some.
+ * unkeyed left out; `rows` the row of each `h.instances` round it, outermost first, with its
+ * `index` in the list at this moment and its `key` when it has one; `surface` the name of its
+ * mesh's surface there and `node` the model node it's in, when they have one; `triangle` its
+ * triangle among the mesh's, as `Space.read` or the shape gives them; `uv` its texture coordinates
+ * there, when the mesh has some.
+ *
+ * When rows change order, look up what was hit by the row's `key`, not its `index`:
+ *
+ * ```ts
+ * import { Array as Arr, Option } from "effect"
+ * import { Space } from "corte-video"
+ *
+ * const cars = [{ id: "red", x: -2 }, { id: "blue", x: 2 }] as const
+ * const parked = Space.tags.instances
+ *   .placements(cars.map(({ id, x }) => ({ key: id, position: [x, 0, 0] as const })))
+ *   .children(Space.tags.box)
+ * // The car of the list under a point, as an Option of its own type.
+ * export const under = (scene: Space.Hittable, x: number) =>
+ *   Space.hit(scene, { origin: [x, 5, 0], direction: [0, -1, 0] }).pipe(
+ *     Option.flatMap((hit) => Arr.findFirst(cars, (car) => car.id === hit.rows[0]?.key)),
+ *   )
+ * export const scene = Space.hittable(parked)
+ * ```
  *
  * @category models
  */
@@ -76,7 +95,7 @@ export const Hit = Schema.Struct({
   front: Schema.Boolean,
   local: SurfacePoint,
   keys: Schema.Array(Schema.String),
-  rows: Schema.Array(Schema.Int),
+  rows: Schema.Array(Schema.Struct({ index: Schema.Natural, key: Schema.optionalKey(Schema.String) })),
   surface: Schema.optionalKey(Schema.String),
   node: Schema.optionalKey(Schema.String),
   triangle: Schema.Int,
@@ -251,8 +270,8 @@ const describe = (copy: Copy, meeting: Geometry.Meeting, side: (face: Vec3, poin
     faceNormal,
     front: side(faceNormal, point),
     local: { point: M.point(copy.own, p), normal: turn(copy.ownTurn, smooth) },
-    keys: copy.keys,
-    rows: copy.rows,
+    keys: keysOf(copy.path),
+    rows: rowsOf(copy.path),
     ...names,
     triangle,
     ...(uvs === undefined || uvs.length === 0 ? {} : { uv: [blend(uvs, 2, 0), blend(uvs, 2, 1)] as const }),

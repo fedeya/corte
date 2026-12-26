@@ -51,11 +51,13 @@ type Light = NonNullable<Space.World["lights"]>[number]
 type SpatialPart = Space.Thing | Space.Group
 const decodePlacement = decodeUnknownEffect(Placement)
 const decodeCopies = decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })),
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })).check(
+    Groups.distinctKeys,
+  ),
   { onExcessProperty: "error" },
 )
 const decodeNamed = decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })),
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })).check(Groups.distinctKeys),
   { onExcessProperty: "error" },
 )
 
