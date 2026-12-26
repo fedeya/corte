@@ -27,6 +27,24 @@ import { Instance } from "../world.ts"
 import { UnhittablePartError } from "./errors.ts"
 import { evenScale, type Geometry, type Index, indexOf, indexOnce } from "./geometry.ts"
 
+/**
+ * One step from the roots to a copy: a keyed element round it, or its row in an `h.instances`. A
+ * row with a `key` is the same copy at any `index`; one without is known by its `index`.
+ */
+export type Step =
+  | { readonly kind: "element"; readonly key: string }
+  | { readonly kind: "row"; readonly index: number; readonly key?: string }
+
+/** The keys of the elements on the way to a copy, outermost first. */
+export const keysOf = (path: ReadonlyArray<Step>) => path.flatMap((step) => (step.kind === "element" ? [step.key] : []))
+/** The `h.instances` rows on the way to a copy, outermost first. */
+export const rowsOf = (path: ReadonlyArray<Step>) =>
+  path.flatMap((step) => {
+    if (step.kind !== "row") return []
+    const { index, key } = step
+    return [key === undefined ? { index } : { index, key }]
+  })
+
 /** One placed copy of a mesh, or of a part of a model, as the renderer draws it. */
 export interface Copy {
   readonly index: Index
@@ -42,8 +60,8 @@ export interface Copy {
   readonly ownTurn: M.Affine
   /** Smooth normals of a deformed mesh, turned by the deformation. */
   readonly normals: Float32Array | undefined
-  readonly keys: ReadonlyArray<string>
-  readonly rows: ReadonlyArray<number>
+  /** The keyed elements and the rows round it, outermost first. */
+  readonly path: ReadonlyArray<Step>
   /** The first of the thing's triangles this geometry holds. */
   readonly offset: number
   /** The thing's whole mesh, whose surfaces and nodes name its triangles. */
@@ -53,7 +71,7 @@ export interface Copy {
 type Node = View.Node<unknown, unknown>
 type Element = View.Element<unknown, unknown>
 const decodePlacement = Schema.decodeUnknownResult(Schema.Struct(placed))
-const decodeRows = Schema.decodeUnknownResult(Schema.Array(Instance))
+const decodeRows = Schema.decodeUnknownResult(Schema.Array(Instance).check(Groups.distinctKeys))
 const decodeShape = Schema.decodeUnknownResult(Shape)
 const decodePose = Schema.decodeUnknownResult(Pose)
 // What `.deform` keeps: a grid, or a field's name and its encoded numbers, as the world decodes it.
@@ -154,15 +172,14 @@ const meshOf = (element: Element, at: string) => {
 }
 
 // What a part adds where it's placed: read once, however many copies of it a batch places.
-type Place = (out: Array<Copy>, parent: M.Affine, rows: ReadonlyArray<number>) => void
+type Place = (out: Array<Copy>, parent: M.Affine, path: ReadonlyArray<Step>) => void
 
 const addCopy = (
   out: Array<Copy>,
   index: Index,
   matrix: M.Affine,
   own: M.Affine,
-  keys: ReadonlyArray<string>,
-  rows: ReadonlyArray<number>,
+  path: ReadonlyArray<Step>,
   offset: number,
   whole: Mesh,
   normals?: Float32Array,
@@ -191,8 +208,7 @@ const addCopy = (
     own,
     ownTurn: own === M.identity ? identityTurn : M.normalsOf(own).normal,
     normals,
-    keys,
-    rows,
+    path,
     offset,
     whole,
   })
@@ -202,8 +218,8 @@ const nothing: Place = () => {}
 
 const each =
   (places: ReadonlyArray<Place>): Place =>
-  (out, parent, rows) => {
-    for (const place of places) place(out, parent, rows)
+  (out, parent, path) => {
+    for (const place of places) place(out, parent, path)
   }
 
 // Copies given as columns, a row each, as a query reads them: the GPU places them for a picture,
@@ -232,7 +248,7 @@ const rowsOfColumns = (columns: unknown): Result.Result<unknown, string> => {
   )
 }
 
-const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => {
+const compile = (node: Node, at: string): Place => {
   if (!Predicate.hasProperty(node, "_tag")) {
     return refuse(at, "It isn't a spatial part: give the parts Space.tags or a Space.view's h builds")
   }
@@ -243,10 +259,16 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
       "A Space.view call is drawn where the renderer mounts it. Query the parts it draws: write them in a function that the view and the query both call",
     )
   }
-  const here = describe(at, node)
-  const named = node.elementKey === undefined ? keys : [...keys, node.elementKey]
+  const place = element(node, describe(at, node))
+  const key = node.elementKey
+  if (key === undefined) return place
+  const step: Step = { kind: "element", key }
+  return (out, parent, path) => place(out, parent, [...path, step])
+}
+
+const element = (node: Element, here: string): Place => {
   const children = (of: ReadonlyArray<Node> = node.children, from = here) =>
-    each(of.map((child, i) => compile(child, `${from}.children[${i}]`, named)))
+    each(of.map((child, i) => compile(child, `${from}.children[${i}]`)))
   switch (node.tag) {
     case texturesTag:
     case "space-point":
@@ -260,7 +282,7 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
     case "space-group": {
       const placement = placementOf(node, here)
       const inner = children()
-      return (out, parent, rows) => inner(out, M.placeIn(parent, placement), rows)
+      return (out, parent, path) => inner(out, M.placeIn(parent, placement), path)
     }
     case "space-detail": {
       // The finest level is the part; the coarser ones stand in for it where a view's picture is
@@ -271,7 +293,7 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
         return refuse(here, "Give h.detail its versions with .levels([{ pictureHeight, children }, …])")
       }
       const inner = children(finest.children, `${here}.children[${node.children.indexOf(finest)}]`)
-      return (out, parent, rows) => inner(out, M.placeIn(parent, placement), rows)
+      return (out, parent, path) => inner(out, M.placeIn(parent, placement), path)
     }
     case "space-solid":
       return refuse(
@@ -292,7 +314,7 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
       if (Result.isFailure(placements)) return refuse(here, placements.failure)
       const decoded = decodeRows(placements.success)
       if (Result.isFailure(decoded)) return refuse(here, decoded.failure.message)
-      const rowsOf = decoded.success
+      const rows = decoded.success
       // Each template is read once, and placed at every row that shows it.
       const templates = new Map<string | undefined, Place>()
       if (node.props["templates"] === "variants") {
@@ -302,23 +324,24 @@ const compile = (node: Node, at: string, keys: ReadonlyArray<string>): Place => 
           }
         })
       } else templates.set(undefined, children())
-      return (out, parent, rows) => {
+      return (out, parent, path) => {
         const base = M.placeIn(parent, placement)
-        rowsOf.forEach((row, i) => {
+        rows.forEach((row, i) => {
           // A copy with nothing left to show isn't drawn, so it isn't met.
           if (Groups.coverage(row) <= 0) return
-          templates.get(row.variant)?.(out, M.placeIn(base, row), [...rows, i])
+          const step: Step = { kind: "row", index: i, ...(row.key === undefined ? {} : { key: row.key }) }
+          templates.get(row.variant)?.(out, M.placeIn(base, row), [...path, step])
         })
       }
     }
     case "space-mesh":
-      return meshPart(node, here, named)
+      return meshPart(node, here)
     default:
       return refuse(here, `A ${node.tag} isn't a spatial part`)
   }
 }
 
-const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Place => {
+const meshPart = (node: Element, here: string): Place => {
   for (const reason of ["deformationError", "pointsError"]) {
     const issue = node.props[reason]
     if (typeof issue === "string") return refuse(here, issue)
@@ -362,16 +385,16 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
       if (transform === undefined || transform.visible === false || part.local === undefined) return []
       return [{ index: indexOf(part.local), own: localPlacement(mesh, transform.matrix), from: part.from }]
     })
-    return (out, parent, rows) => {
+    return (out, parent, path) => {
       const matrix = M.placeIn(parent, placement)
       for (const { index, own, from } of pieces) {
-        addCopy(out, index, M.compose(matrix, own), own, named, rows, from, mesh)
+        addCopy(out, index, M.compose(matrix, own), own, path, from, mesh)
       }
     }
   }
   if (deformation === undefined) {
     const index = indexOf(mesh)
-    return (out, parent, rows) => addCopy(out, index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh)
+    return (out, parent, path) => addCopy(out, index, M.placeIn(parent, placement), M.identity, path, 0, mesh)
   }
   // Deformed as the renderer deforms it: by the same field or grid, from the same rest. The same
   // mesh bent by the same field with the same numbers is the same surface, indexed once.
@@ -408,8 +431,7 @@ const meshPart = (node: Element, here: string, named: ReadonlyArray<string>): Pl
     return { index: indexOnce(shaped), normals }
   })
   const { index, normals } = bent
-  return (out, parent, rows) =>
-    addCopy(out, index, M.placeIn(parent, placement), M.identity, named, rows, 0, mesh, normals)
+  return (out, parent, path) => addCopy(out, index, M.placeIn(parent, placement), M.identity, path, 0, mesh, normals)
 }
 
 // The bendings of each mesh kept: by the field's definition and its encoded numbers, a few at a
@@ -443,7 +465,7 @@ const deformed = (mesh: Mesh, owner: unknown, key: string, make: () => Omit<Bent
 export const copiesOf = (roots: ReadonlyArray<Node>): Result.Result<ReadonlyArray<Copy>, UnhittablePartError> => {
   try {
     const out: Array<Copy> = []
-    roots.forEach((root, i) => compile(root, `parts[${i}]`, [])(out, M.identity, []))
+    roots.forEach((root, i) => compile(root, `parts[${i}]`)(out, M.identity, []))
     return Result.succeed(out)
   } catch (error) {
     if (isRefusal(error)) return Result.fail(error)
