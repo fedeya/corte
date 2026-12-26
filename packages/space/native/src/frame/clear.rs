@@ -100,7 +100,7 @@ impl Clear {
                 pass.set_bind_group(0, &*group, &[]);
                 scene.draw_batches(&mut pass, instances, &batches[first..first+1], Some(view), |batch, shader| {
                     let pipelines = if batch.volume {
-                        &shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume).transmission
+                        &shader.and_then(|s| s.volume.as_ref()).unwrap_or(&self.volume).transmission[usize::from(fog.is_some() && !solids.is_empty())]
                     } else {
                         shader.and_then(|s| s.transmission.as_ref()).unwrap_or(&self.transmission)
                     };

@@ -230,75 +230,96 @@ impl Paths {
             resource: wgpu::BindingResource::TextureView(view),
         };
         let rays = channels(scene.palette_words, volume.optics)?;
+        let slice = |layer| {
+            self.results
+                .texture()
+                .create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: layer,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+        };
+        // Layer zero is free until the glass reads ordinary depth. When
+        // fog scatters, resolve each winning contact from there into its
+        // final layer, then have launch put the depth back.
+        let fog = scene.world.scatters().then(|| {
+            let scratch = slice(0);
+            let group = scene.bind_frame(
+                &view.frame,
+                targets,
+                Some((&scratch, &targets.normal)),
+                None,
+                None,
+                Some(&self.routes),
+            );
+            (scratch, group)
+        });
+        let launch = |encoder: &mut wgpu::CommandEncoder, route: [u32; 4]| {
+            let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label,
+                contents: bytemuck::cast_slice(&route),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: view.frame.as_entire_binding(),
+                },
+                texture(9, &targets.depth_view),
+                texture(10, &self.routes),
+                texture(11, &self.results),
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: tree.as_entire_binding(),
+                },
+            ];
+            entries.extend(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| texture(i as u32 + 1, v)),
+            );
+            entries.extend(
+                scene
+                    .sky
+                    .bindings(13, &scene.gpu.sky_sampler)
+                    .into_iter()
+                    .take(3),
+            );
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries,
+            });
+            let timed = super::super::timing::slot();
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label,
+                timestamp_writes: timed.as_ref().map(super::super::timing::Slot::compute),
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(size.width.div_ceil(8), size.height.div_ceil(8), 1);
+            super::super::COUNTERS
+                .dispatches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            drop(pass);
+        };
         for channel in 0..rays.count() {
             for sample in 0..size.samples {
                 let layer = Channels::layer(channel, sample);
-                let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label,
-                    contents: bytemuck::cast_slice(&[layer, sample, channel, 0]),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                let mut entries = vec![
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: view.frame.as_entire_binding(),
-                    },
-                    texture(9, &targets.depth_view),
-                    texture(10, &self.routes),
-                    texture(11, &self.results),
-                    wgpu::BindGroupEntry {
-                        binding: 12,
-                        resource: params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 18,
-                        resource: tree.as_entire_binding(),
-                    },
-                ];
-                entries.extend(
-                    self.entries
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| texture(i as u32 + 1, v)),
-                );
-                entries.extend(
-                    scene
-                        .sky
-                        .bindings(13, &scene.gpu.sky_sampler)
-                        .into_iter()
-                        .take(3),
-                );
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label,
-                    layout: &pipeline.get_bind_group_layout(0),
-                    entries: &entries,
-                });
-                let timed = super::super::timing::slot();
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label,
-                    timestamp_writes: timed.as_ref().map(super::super::timing::Slot::compute),
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(size.width.div_ceil(8), size.height.div_ceil(8), 1);
-                super::super::COUNTERS
-                    .dispatches
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                drop(pass);
-                let target = self
-                    .results
-                    .texture()
-                    .create_view(&wgpu::TextureViewDescriptor {
-                        dimension: Some(wgpu::TextureViewDimension::D2),
-                        base_array_layer: layer,
-                        array_layer_count: Some(1),
-                        ..Default::default()
-                    });
+                let output = if fog.is_some() { 0 } else { layer };
+                launch(encoder, [output, sample, channel, 0]);
+                let target = slice(layer);
                 let timed = super::super::timing::slot();
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label,
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &target,
+                        view: fog.as_ref().map_or(&target, |(scratch, _)| scratch),
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -334,7 +355,22 @@ impl Paths {
                         },
                     )?;
                 }
+                drop(pass);
+                if let Some((_, group)) = &fog {
+                    let mut pass = super::super::pass(
+                        encoder,
+                        "refracted fog",
+                        &target,
+                        super::super::CLEARED,
+                    );
+                    pass.set_pipeline(&scene.gpu.passes.scatter.refracted);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
             }
+        }
+        if fog.is_some() {
+            launch(encoder, [0, 0, 0, 1]);
         }
         Ok(&self.results)
     }

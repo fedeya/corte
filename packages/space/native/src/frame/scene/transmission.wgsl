@@ -39,7 +39,7 @@ fn behind_at(pixel: vec2f, z: f32, fallback: vec4f, foreground: vec3f) -> vec4f 
 struct Landing {
   pixel: vec2f,
   solid: bool,
-  color: vec4f,
+  contact: vec4f,
   layer: u32,
   sample: u32,
 }
@@ -51,9 +51,10 @@ fn picture_at(p: vec3f) -> vec2f {
   return clamp((clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size, vec2f(-1e6), vec2f(1e6));
 }
 
-fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f) -> vec4f {
+fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f, foreground: vec3f) -> vec4f {
   let pixel = landing.pixel;
-  let original = select(pane, landing.color, landing.solid);
+  var original = pane;
+  if (landing.solid) { original = contact_color(foreground, landing.contact); }
   let radius = shaded.blur * frame.size.y * 0.06 - 0.5;
   if (radius <= 0.0) {
     if (landing.solid) { return original; }
@@ -76,7 +77,7 @@ fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f) -> vec4f 
       var tap = original;
       if (all(sample >= vec2f(0.0)) && all(sample < frame.size)) {
         let hit = contact_at(vec2i(sample), landing.layer, landing.sample);
-        if (hit.w != -3.0) { tap = contact_color(in, hit); }
+        if (hit.w != -3.0) { tap = contact_color(foreground, hit); }
       }
       sum += tap;
     } else {
@@ -115,11 +116,12 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) 
   let original = textureLoad(behind, vec2i(in.clip.xy), 0);
   let foreground = volume_light(scene_aux, in.clip.xy, in.depth);
   let behind_pane = beyond_pane(original, foreground);
-  var back = transmitted(in, shaded, landings.green, behind_pane);
+  let air_light = foreground + crossed.gaps;
+  var back = transmitted(in, shaded, landings.green, behind_pane, air_light);
   if (shaded.dispersed) {
     // Each color seen where its own ray lands, as through a prism.
-    let red = transmitted(in, shaded, landings.red, behind_pane);
-    let blue = transmitted(in, shaded, landings.blue, behind_pane);
+    let red = transmitted(in, shaded, landings.red, behind_pane, air_light);
+    let blue = transmitted(in, shaded, landings.blue, behind_pane, air_light);
     // One alpha must cover all three premultiplied channels, even at a clear edge.
     back = vec4f(red.r, back.g, blue.b, max(red.a, max(back.a, blue.a)));
   }
@@ -127,7 +129,7 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) 
   // outside the medium, and fog the newly scattered light on its way out.
   let amount = mist(in.depth, in.world.y);
   let absorbed = 1.0 - crossed.through;
-  back = vec4f(back.rgb * crossed.through + amount * frame.fog * absorbed + (1.0 - amount) * crossed.light,
+  back = vec4f(back.rgb * crossed.through + crossed.gaps + amount * frame.fog * absorbed + (1.0 - amount) * crossed.light,
     1.0 - dot(crossed.through, vec3f(1.0 / 3.0)) * (1.0 - back.a));
   let surface = mix(layer.rgb, frame.fog * (1.0 - shaded.through), amount);
   let color = surface + shaded.through * shaded.tint * back.rgb + foreground;
@@ -188,6 +190,8 @@ fn filled_glass(input: Lit, front: bool, sample: u32) -> vec4f {
       landings.blue = b.landing;
       crossed.through.r = r.through.r;
       crossed.through.b = b.through.b;
+      crossed.gaps.r = r.gaps.r;
+      crossed.gaps.b = b.gaps.b;
     }
   }
   return transmission_color(in, pane, crossed, landings);

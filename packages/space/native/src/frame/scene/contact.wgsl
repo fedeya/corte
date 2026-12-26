@@ -138,7 +138,7 @@ fn fs_contact(@builtin(position) pixel: vec4f) -> Contact {
   if (hit.corner == 0u && start.w < NO_HIT) {
     offset = start.w;
     base += way * offset;
-    way = select(frame.forward, normalize(base - frame.eye), frame.projection.z > 0.5);
+    way = beyond_exit(base);
     hit = contact(base, way, NO_HIT);
   }
   if (hit.corner == 0u) { discard; }

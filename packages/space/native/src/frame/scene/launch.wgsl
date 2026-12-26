@@ -30,9 +30,12 @@ fn launch(@builtin(global_invocation_id) id: vec3u) {
   if (any(p >= textureDimensions(depths))) { return; }
   let layer = route.x;
   let sample = i32(route.y);
-  if (layer == 1u) {
+  // With scattering, layer zero holds a contact until the fog pass
+  // writes its final layer. Restore ordinary depth after the last ray.
+  if (layer == 1u || route.w != 0u) {
     textureStore(results, p, 0, textureLoad(depths, p, 0));
   }
+  if (route.w != 0u) { return; }
   textureStore(routes, p, 0, vec4f(0.0));
   let ior = textureLoad(index, p, sample).r;
   if (ior == 0.0) {
@@ -60,7 +63,7 @@ fn launch(@builtin(global_invocation_id) id: vec3u) {
   if (frame.sky_shown > 0.5) {
     var way = ray;
     if (exit < NO_HIT) {
-      way = select(frame.forward, normalize(origin + exit * ray - frame.eye), frame.projection.z > 0.5);
+      way = beyond_exit(origin + exit * ray);
     }
     back = vec4f(sky_color(way), 0.0);
   } else if (frame.background_on > 0.5) {

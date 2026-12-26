@@ -82,7 +82,7 @@ impl Lit {
     /// drawn this way yet.
     pub(super) fn get(&self, many: usize, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
         let samples = if many == 0 { 1 } else { MSAA };
-        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission | Mode::Volume) && super::timing::counting();
+        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission | Mode::Volume { .. }) && super::timing::counting();
         let slot = &self.made[usize::from(counted)][many][usize::from(double_sided)][usize::from(mirrored)];
         super::timing::record(|work| {
             if slot.get().is_some() { work.pipeline_hits += 1; } else { work.pipeline_misses += 1; }
@@ -137,7 +137,7 @@ pub(super) enum Mode {
     Launch,
     /// The depths of a volume's first surface at each sample, which `Volume` then draws.
     First,
-    Volume,
+    Volume { fog: bool },
     ClearDepth,
     Front,
     Back,
@@ -181,7 +181,7 @@ impl Things {
     }
 
     pub(super) fn volume(&self) -> Volume {
-        Volume { launch: self.lit(Mode::Launch), boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: self.lit(Mode::Volume) }
+        Volume { launch: self.lit(Mode::Launch), boundary: self.pane(Mode::Boundary), first: self.lit(Mode::First), transmission: [false, true].map(|fog| self.lit(Mode::Volume { fog })) }
     }
 
     pub(super) fn layers(&self) -> Layers {
@@ -193,21 +193,21 @@ pub(super) struct Volume {
     pub(super) launch: Lit,
     boundary: Pane,
     pub(super) first: Lit,
-    pub(super) transmission: Lit,
+    pub(super) transmission: [Lit; 2],
 }
 
 impl Maker {
     fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32, counted: bool) -> wgpu::RenderPipeline {
         let layout = match mode {
             Mode::Transmission => &self.transmission,
-            Mode::Volume => &self.volume,
+            Mode::Volume { .. } => &self.volume,
             Mode::Boundary => &self.boundary,
             Mode::Record => &self.record,
             Mode::Contact => &self.contact,
             _ => &self.frame,
         };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Volume);
+        let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Volume { .. });
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
@@ -246,7 +246,7 @@ impl Maker {
             depth_stencil: (!points).then_some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
-                depth_compare: Some(if mode == Mode::Contact { wgpu::CompareFunction::Less } else if mode == Mode::Volume { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::Greater }),
+                depth_compare: Some(if mode == Mode::Contact { wgpu::CompareFunction::Less } else if matches!(mode, Mode::Volume { .. }) { wgpu::CompareFunction::Equal } else { wgpu::CompareFunction::Greater }),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -262,8 +262,8 @@ impl Maker {
                     Mode::Contact => "fs_contact",
                     Mode::Launch => "fs_launch",
                     Mode::First => "fs_first",
-                    Mode::Volume if counted => "fs_count_volume",
-                    Mode::Volume => "fs_filled",
+                    Mode::Volume { .. } if counted => "fs_count_volume",
+                    Mode::Volume { .. } => "fs_filled",
                     Mode::Transmission if counted => "fs_count_transmission",
                     Mode::Blend if counted => "fs_count_clear",
                     Mode::Transmission => "fs_transmission",
@@ -272,7 +272,11 @@ impl Maker {
                     Mode::Solid if samples > 1 => "fs_scene_covered",
                     Mode::Solid => "fs_scene",
                 }),
-                compilation_options: Default::default(),
+                // Compile out the air march and its live values entirely for dry views.
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: if mode == (Mode::Volume { fog: true }) { &[("REFRACTED_FOG", 1.0)] } else { &[] },
+                    ..Default::default()
+                },
                 targets: match mode {
                     Mode::Boundary | Mode::Record | Mode::Contact => &boundary_targets,
                     Mode::Launch => &rays,

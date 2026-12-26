@@ -28,6 +28,8 @@ fn volume_of(in: Lit) -> Volume {
 struct Medium {
   through: vec3f,
   light: vec3f,
+  // Fog between shells has crossed only the material nearer than the gap.
+  gaps: vec3f,
   // Where the view through it lands in the picture.
   landing: Landing,
 }
@@ -130,6 +132,9 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
   return light;
 }
 
+// Only volumes tracing contacts in scattering fog need to march the gaps.
+override REFRACTED_FOG: bool = false;
+
 // Layer zero holds ordinary depth for texels selecting a thin wall.
 // Other layers hold the actual lit hit and path length, or the background.
 // Identical MSAA rays share sample zero's result.
@@ -139,7 +144,13 @@ fn contact_at(pixel: vec2i, layer: u32, sample: u32) -> vec4f {
   return result;
 }
 
-fn contact_color(in: Lit, result: vec4f) -> vec4f {
+fn contact_color(foreground: vec3f, result: vec4f) -> vec4f {
+  // Over transparency the two parts of the beam cover as much as
+  // their sum shines, just as in the camera's scatter pass.
+  if (REFRACTED_FOG && result.w == -1.0) {
+    let light = foreground + result.rgb;
+    return vec4f(result.rgb, clamp(max(light.r, max(light.g, light.b)), 0.0, 1.0));
+  }
   return vec4f(result.rgb, select(0.0, 1.0, result.w >= 0.0));
 }
 
@@ -155,7 +166,7 @@ fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, channel: u32, sa
     let layer = 1u + 4u * channel;
     let result = contact_at(vec2i(in.clip.xy), layer, sample);
     if (result.w > 0.0) { stop = result.w; }
-    out.landing = Landing(in.clip.xy, true, contact_color(in, result), layer, sample);
+    out.landing = Landing(in.clip.xy, true, result, layer, sample);
   }
   var entry = 0.0;
   loop {
@@ -170,6 +181,10 @@ fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, channel: u32, sa
       out.landing.pixel = picture_at(in.world + ray * exit);
     }
     entry = crossing(in.world, ray, exit, false);
+    if (REFRACTED_FOG && entry < NO_HIT) {
+      let air = min(entry, stop) - exit;
+      out.gaps += out.through * scatter_air(in.clip.xy, in.world + ray * exit, ray, air);
+    }
     if (entry >= stop) { break; }
   }
   return out;

@@ -3,6 +3,12 @@
 
 const NO_HIT = 1e30;
 
+// Beyond the last exit continue along the camera direction through that
+// point. The sky, opaque contacts and the fog must all follow the same ray.
+fn beyond_exit(point: vec3f) -> vec3f {
+  return select(frame.forward, normalize(point - frame.eye), frame.projection.z > 0.5);
+}
+
 struct TriangleRay {
   origin: vec3f,
   parallel: vec3<bool>,

@@ -45,3 +45,21 @@ fn fs_volume(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let z = mix(max(frame.fog_near, 0.0), frame.fog_far, t * t);
   return vec4f(scatter_to(pixel, z), 1.0);
 }
+
+// A contact replaces the camera image, including its scattered light.
+// Integrate the air beyond the shell once per distinct ray, before the
+// glass filters neighboring contacts or attenuates the background.
+@fragment
+fn fs_refracted(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pixel.xy);
+  let hit = textureLoad(behind, p, 0);
+  let start = textureLoad(scene_depth, p, 0, 0);
+  let exit = start.w;
+  // Uncovered or shared sample, open water, or a solid inside the shell.
+  if (exit == 0.0 || exit == NO_HIT || (hit.w > 0.0 && hit.w <= exit)) { return hit; }
+  let point = start.xyz + exit * textureLoad(scene_depth, p, 1, 0).xyz;
+  let way = beyond_exit(point);
+  let span = select(NO_HIT, hit.w - exit, hit.w > 0.0);
+  let light = scatter_air(pixel.xy, point, way, span);
+  return vec4f(hit.rgb + light, hit.w);
+}
