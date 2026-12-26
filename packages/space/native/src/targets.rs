@@ -164,9 +164,6 @@ pub(crate) struct Targets {
     pub(crate) scattered: Option<wgpu::TextureView>,
     /// 64 depths, in eight rows of eight. Only allocated when drawing through fog.
     pub(crate) volume: OnceLock<wgpu::TextureView>,
-    /// How much of a volume each pixel sees through (`crate::gpu::INSIDE`), measured before each
-    /// clear thing filled with one is drawn. Only allocated when a frame draws one.
-    pub(crate) inside: OnceLock<wgpu::TextureView>,
     pub(crate) occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
     pub(crate) images: [wgpu::TextureView; 2],
@@ -415,7 +412,6 @@ impl Targets {
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
             volume: OnceLock::new(),
-            inside: OnceLock::new(),
             scattered: size.scatter.then(|| view(target("scattered", w.div_ceil(2), h.div_ceil(2), 1, COLOR, drawn))),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             views: (0..size.views).map(|_| view(target("camera image", w, h, 1, COLOR, drawn))).collect(),

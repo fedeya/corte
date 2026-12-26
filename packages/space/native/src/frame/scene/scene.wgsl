@@ -238,14 +238,14 @@ fn bands_of(packed: f32) -> f32 {
   return packed - 16.0 * floor(packed / 16.0);
 }
 
+fn placed_vertex(vertex: Vertex, instance: Instance) -> Placed {
+  if (vertex.joints.w < 0.0) { return face_camera(vertex, instance); }
+  return place(vertex, instance);
+}
+
 @vertex
 fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
-  var placed: Placed;
-  if (vertex.joints.w < 0.0) {
-    placed = face_camera(vertex, instance);
-  } else {
-    placed = place(vertex, instance);
-  }
+  let placed = placed_vertex(vertex, instance);
   var out: Lit;
   out.clip = frame.view_proj * vec4<f32>(placed.position, 1.0);
   // A capture leaves out the things of its group, and those of the groups inside it: past the

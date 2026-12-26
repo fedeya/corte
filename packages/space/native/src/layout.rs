@@ -165,8 +165,8 @@ pub(crate) const DOUBLE_SIDED: u32 = 8;
 /// Lets light through, which a clear thing reads from what's drawn behind it, each copy in a draw
 /// of its own so the next sees it: its optics block says how much.
 pub(crate) const TRANSMITS: u32 = 16;
-/// Filled with a volume, which its optics block's next row says: frame/clear.rs measures how much
-/// of it each pixel sees through before drawing it.
+/// Filled with a volume, which its optics block's next row says: the renderer traces the refracted ray
+/// against this instance's triangles.
 pub(crate) const VOLUME: u32 = 32;
 
 // What a mesh's pictures scale, in an instance's `finish`: its finish's green the roughness and

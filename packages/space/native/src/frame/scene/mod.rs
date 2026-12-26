@@ -2,6 +2,9 @@
 //! the shadows', the solid and the clear, are made with: the scene's shaders and how they read a
 //! vertex and an instance.
 
+mod boundary;
+pub(super) use boundary::Builder;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -11,7 +14,7 @@ use wgpu::util::DeviceExt;
 use super::program::{Bound, Sources};
 use super::{Exposure, storage, uniform};
 use crate::failure;
-use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, INSIDE, INSIDE_BINDING, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
+use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, VOLUME, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Material, Mesh, SkyResources};
 use crate::targets::Targets;
@@ -30,6 +33,7 @@ pub(crate) fn scene_source() -> String {
             include_str!("iridescence.wgsl"), "\n",
             include_str!("sheen.wgsl"), "\n",
             include_str!("../scatter/light.wgsl"), "\n",
+            include_str!("boundary.wgsl"), "\n",
             include_str!("volume.wgsl"), "\n",
             include_str!("transmission.wgsl"), "\n",
             include_str!("dispersion.wgsl"),
@@ -54,6 +58,8 @@ struct Maker {
     fs: wgpu::ShaderModule,
     frame: wgpu::PipelineLayout,
     transmission: wgpu::PipelineLayout,
+    volume: wgpu::PipelineLayout,
+    boundary: wgpu::PipelineLayout,
 }
 
 /// A pipeline made the first time it's asked for.
@@ -72,7 +78,7 @@ impl Lit {
     /// drawn this way yet.
     pub(super) fn get(&self, many: usize, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
         let samples = if many == 0 { 1 } else { MSAA };
-        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission) && super::timing::counting();
+        let counted = matches!(self.mode, Mode::Blend | Mode::Transmission | Mode::Volume) && super::timing::counting();
         let slot = &self.made[usize::from(counted)][many][usize::from(double_sided)][usize::from(mirrored)];
         super::timing::record(|work| {
             if slot.get().is_some() { work.pipeline_hits += 1; } else { work.pipeline_misses += 1; }
@@ -81,7 +87,7 @@ impl Lit {
     }
 }
 
-/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: the depth of clear things, the faces turned away where one-sided things end, and how much of a volume each pixel sees through.
+/// Pipelines that draw at one sample a pixel in `mode`, on both sides or one, by winding: the depth of clear things, and the faces turned away where one-sided things end.
 pub(super) struct Pane {
     maker: Arc<Maker>,
     mode: Mode,
@@ -121,12 +127,11 @@ pub(super) enum Mode {
     Solid,
     Blend,
     Transmission,
+    Boundary,
+    Volume,
     ClearDepth,
     Front,
     Back,
-    /// Every face of a thing filled with a volume, added up into how much of it each pixel sees
-    /// through (`fs_inside`), whichever way they face.
-    Inside,
 }
 
 /// What the solid and the clear things' pipelines are made with: the scene's shaders, compiled
@@ -150,7 +155,7 @@ impl Things {
                 immediate_size: 0,
             })
         };
-        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission) };
+        let maker = Maker { device: device.clone(), vs, fs, frame: layout(&layouts.frame), transmission: layout(&layouts.transmission), volume: layout(&layouts.volume), boundary: layout(&layouts.boundary) };
         Things { maker: Arc::new(maker) }
     }
 
@@ -162,20 +167,35 @@ impl Things {
         Pane { maker: self.maker.clone(), mode, made: Default::default() }
     }
 
+    pub(super) fn volume(&self) -> Volume {
+        Volume { boundary: self.pane(Mode::Boundary), transmission: self.lit(Mode::Volume) }
+    }
+
     pub(super) fn layers(&self) -> Layers {
         Layers { front: self.pane(Mode::Front), back: self.pane(Mode::Back) }
     }
 }
 
+pub(super) struct Volume {
+    boundary: Pane,
+    pub(super) transmission: Lit,
+}
+
 impl Maker {
     fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32, counted: bool) -> wgpu::RenderPipeline {
-        let layout = if matches!(mode, Mode::Transmission | Mode::Inside) { &self.transmission } else { &self.frame };
+        let layout = match mode {
+            Mode::Transmission => &self.transmission,
+            Mode::Volume => &self.volume,
+            Mode::Boundary => &self.boundary,
+            _ => &self.frame,
+        };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let clear = matches!(mode, Mode::Blend | Mode::Transmission);
+        let clear = matches!(mode, Mode::Blend | Mode::Transmission | Mode::Volume);
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
+        let boundary_targets = [Some(wgpu::TextureFormat::Rgba32Float.into())];
         let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
         let clear_depth_targets = [Some(DEPTH_VIEW.into()), Some(NORMAL.into())];
         let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: (mode == Mode::Blend).then_some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
@@ -186,28 +206,23 @@ impl Maker {
         let layer = |write_mask| Some(wgpu::ColorTargetState { format: LAYER_DEPTHS, blend: None, write_mask });
         let front_targets = [Some(NORMAL.into()), layer(wgpu::ColorWrites::RED)];
         let back_targets = [layer(wgpu::ColorWrites::GREEN)];
-        let inside_targets = [Some(wgpu::ColorTargetState { format: INSIDE, blend: Some(wgpu::BlendState { color: add, alpha: add }), write_mask: wgpu::ColorWrites::ALL })];
-        // The faces where a one-sided thing ends are those turned away from the camera. A volume
-        // is measured through all its faces, whichever way they face.
+        // The faces where a one-sided thing ends are those turned away from the camera.
         let cull_mode = match mode {
             Mode::Back => Some(wgpu::Face::Front),
-            Mode::Inside => None,
             _ => cull.then_some(wgpu::Face::Back),
         };
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match mode {
                 Mode::Front | Mode::Back => "occlusion layer",
-                Mode::Inside => "volume inside",
                 _ if clear => "clear",
                 _ => "solid",
             }),
             layout: Some(layout),
-            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode, ..Default::default() },
-            // Depth reversed: near is 1, far 0, for precision all the way out. A volume's faces are
-            // measured behind what's solid too, each as far as what's solid.
-            depth_stencil: (mode != Mode::Inside).then(|| wgpu::DepthStencilState {
+            vertex: wgpu::VertexState { module: &self.vs, entry_point: Some(if mode == Mode::Boundary { "vs_boundary" } else { "vs_scene" }), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
+            primitive: wgpu::PrimitiveState { topology: if mode == Mode::Boundary { wgpu::PrimitiveTopology::PointList } else { wgpu::PrimitiveTopology::TriangleList }, front_face, cull_mode, ..Default::default() },
+            // Depth reversed: near is 1, far 0, for precision all the way out.
+            depth_stencil: (mode != Mode::Boundary).then_some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!clear),
                 depth_compare: Some(wgpu::CompareFunction::Greater),
@@ -221,7 +236,9 @@ impl Maker {
                 entry_point: Some(match mode {
                     Mode::Front => "fs_front",
                     Mode::Back => "fs_back",
-                    Mode::Inside => "fs_inside",
+                    Mode::Boundary => "fs_boundary",
+                    Mode::Volume if counted => "fs_count_volume",
+                    Mode::Volume => "fs_filled",
                     Mode::Transmission if counted => "fs_count_transmission",
                     Mode::Blend if counted => "fs_count_clear",
                     Mode::Transmission => "fs_transmission",
@@ -232,10 +249,10 @@ impl Maker {
                 }),
                 compilation_options: Default::default(),
                 targets: match mode {
+                    Mode::Boundary => &boundary_targets,
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
                     Mode::Back => &back_targets,
-                    Mode::Inside => &inside_targets,
                     _ if counted => &counted_targets,
                     _ if clear => &clear_targets,
                     _ => &solid_targets,
@@ -262,7 +279,6 @@ pub(super) struct Batch {
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
-    /// Filled with a volume, which a pane measures before it's drawn.
     pub(super) volume: bool,
     /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
     copies: Option<usize>,
@@ -567,12 +583,10 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn frame_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
-        self.glass_group(frame, shadows, behind, None, volume)
+        self.bind_frame(frame, shadows, behind, volume, None)
     }
 
-    /// As `frame_group`, with what glass reads of how much of its volume each pixel sees through,
-    /// `inside`, or nothing.
-    pub(super) fn glass_group(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, inside: Option<&wgpu::TextureView>, volume: Option<&wgpu::TextureView>) -> wgpu::BindGroup {
+    fn bind_frame(&self, frame: &wgpu::Buffer, shadows: &Targets, behind: Option<(&wgpu::TextureView, &wgpu::TextureView)>, volume: Option<&wgpu::TextureView>, boundary: Option<&wgpu::Buffer>) -> wgpu::BindGroup {
         let gpu = self.gpu;
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
@@ -589,10 +603,15 @@ impl<'a> Scene<'a> {
         let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
         entries.push(wgpu::BindGroupEntry { binding: CAPTURES_BINDING, resource: wgpu::BindingResource::TextureView(captures) });
         let layout = if let Some((color, auxiliary)) = behind {
-            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary), (INSIDE_BINDING, inside.unwrap_or(&gpu.no_inside))] {
+            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
             }
-            &gpu.layouts.transmission
+            if let Some(tree) = boundary {
+                entries.push(wgpu::BindGroupEntry { binding: 18, resource: tree.as_entire_binding() });
+                &gpu.layouts.volume
+            } else {
+                &gpu.layouts.transmission
+            }
         } else {
             entries.push(wgpu::BindGroupEntry { binding: AMBIENT_BINDING, resource: wgpu::BindingResource::TextureView(volume.unwrap_or(&shadows.occlusion)) });
             &gpu.layouts.frame
@@ -675,6 +694,10 @@ impl<'a> Scene<'a> {
     }
 
     pub(super) fn draw_batches<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
+        self.draw_geometry(pass, instances, batches, view, false, pick)
+    }
+
+    fn draw_geometry<'b, 'p>(&'p self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, batches: impl IntoIterator<Item = &'b Batch>, view: Option<&View>, vertices: bool, pick: impl Fn(&Batch, Option<&'p super::program::Surface>) -> &'p wgpu::RenderPipeline) -> Result<()> {
         let mut bound: Option<Option<usize>> = None;
         for batch in batches {
             if view.is_some_and(|v| !v.sees(batch)) {
@@ -715,6 +738,7 @@ impl<'a> Scene<'a> {
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             match (batch.copies, batch.chosen) {
+                _ if vertices => pass.draw(0..boundary::vertex_count(mesh), batch.first..batch.first + 1),
                 (Some(index), Some((row, rows))) => {
                     // The view's run of this row's copies, as many as chose it: a shadow casts what
                     // the camera chose, as rows' levels do.

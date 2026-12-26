@@ -2,20 +2,10 @@
 // through it is dimmed and colored the more of it the light crosses, and with scattering it sends
 // on some of the light it meets, the sun's, the lamps' and the sky's, toward the eye.
 //
-// How much of it a pixel sees through is measured before the thing is drawn (frame/clear.rs):
-// `fs_inside` adds up its faces into `inside_map`. Light is followed in it as if its surface where
-// the pixel enters it were flat: down to each point the eye's ray reaches, and from there up to
-// the surface toward each light, bent at the surface as the material's `ior` bends it.
-
-// How much of a volume each pixel sees through: the depths of the faces turned away from the
-// camera less those toward it, in red, and how many more face it than away, in green.
-@group(0) @binding(18) var inside_map: texture_2d<f32>;
-
 // A thing's volume, from the row after its optics block (engine/layers.ts `volumeRow`): how much
 // of the light it takes from each color for each unit of length the light crosses, how much of
 // that it scatters rather than absorbs, and how much more ahead than aside.
 struct Volume {
-  on: bool,
   extinction: vec3f,
   scattering: vec3f,
   forward: f32,
@@ -23,31 +13,12 @@ struct Volume {
 
 fn volume_of(in: Lit) -> Volume {
   var volume: Volume;
-  if (in.extra.z >= -1.5) {
-    return volume;
-  }
   let row = u32(-in.extra.z - 2.0);
-  if ((u32(palette[row][3].w + 0.5) & OPTICS_VOLUME) == 0u) {
-    return volume;
-  }
   let block = palette[row + 1u];
-  volume.on = true;
   volume.extinction = block[0].xyz;
   volume.forward = block[0].w;
   volume.scattering = block[1].xyz;
   return volume;
-}
-
-// Each face of a thing filled with a volume, as deep as it is or as what's solid there, whichever
-// is nearer: added in, faces turned away from the camera, taken out, faces toward it.
-@fragment
-fn fs_inside(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv) * in.coat.z);
-  if (alpha <= 0.0) { discard; }
-  cut(in);
-  let solid = textureLoad(scene_depth, vec2i(in.clip.xy), 0).r;
-  let z = select(in.depth, min(in.depth, solid), solid > 0.0);
-  return vec4f(select(z, -z, front), select(-1.0, 1.0, front), 0.0, 0.0);
 }
 
 // What crosses the volume a pixel sees through: the share of each color of what's behind it that
@@ -55,17 +26,11 @@ fn fs_inside(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4f 
 struct Medium {
   through: vec3f,
   light: vec3f,
-  // How far the view goes in it, along the way it bends in: 0 where it sees none of it.
-  length: f32,
-  // Whether that's as far as what's solid it meets, found in the picture.
-  reached: bool,
   // How far along the view to read the picture of what it meets: a pixel and a half past where it
   // first meets it, inside its edge, whose pixels the camera blended with what's beside it.
   seen: f32,
 }
 
-// Further than any volume reaches: where an open surface has nothing solid behind it.
-const BOUNDLESS = 1e6;
 // Steps along the eye's ray in it, closer together near the surface, where most light is.
 const MEDIUM_STEPS = 24;
 
@@ -133,40 +98,41 @@ fn sent_all_round(volume: Volume, fill: vec3f, under: f32) -> vec3f {
 const SOLID_STEPS = 48;
 
 // How far a point `p` is behind what's solid drawn where it lands in the picture, negative in
-// front of it, and -1e30 where nothing solid is; or nothing (`w` 0) out of the picture.
-fn behind_solid(p: vec3f) -> vec2f {
+// front of it, and -1e30 where nothing solid is; or nothing (`y` 0) out of the picture.
+fn behind_solid(p: vec3f, entry_depth: f32) -> vec2f {
   let clip = frame.view_proj * vec4f(p, 1.0);
   if (clip.w <= 0.0) { return vec2f(0.0); }
   let pixel = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size;
   if (any(pixel < vec2f(0.0)) || any(pixel >= frame.size)) { return vec2f(0.0); }
   let solid = textureLoad(scene_depth, vec2i(pixel), 0).r;
   let z = (frame.view * vec4f(p, 1.0)).z;
-  return vec2f(select(-1e30, z - solid, solid > 0.0), 1.0);
+  return vec2f(select(-1e30, z - solid, solid >= entry_depth), 1.0);
 }
 
-// How far the view, bent into a volume at `start` along `way`, goes before it meets what's solid in
+// How far the view, bent into a volume at `in.world` along `way`, goes before it meets what's solid in
 // the picture, within `limit`: closer steps near the surface, then halved down to the crossing. A
 // crossing where it only passes behind something, well behind it at once, isn't one. -1 when it
 // leaves the picture or reaches `limit` first.
-fn solid_along(start: vec3f, way: vec3f, limit: f32) -> f32 {
-  var before = 0.0;
+fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32) -> f32 {
+  var before = start_at;
   for (var k = 1; k <= SOLID_STEPS; k++) {
     let f = f32(k) / f32(SOLID_STEPS);
-    let t = limit * f * f;
-    let seen = behind_solid(start + way * t);
+    let t = mix(start_at, limit, f * f * f * f);
+    let seen = behind_solid(in.world + way * t, in.depth);
     if (seen.y == 0.0) { return -1.0; }
     if (seen.x >= 0.0) {
       var low = before;
       var high = t;
-      for (var i = 0; i < 6; i++) {
+      for (var i = 0; i < 12; i++) {
         let middle = 0.5 * (low + high);
-        if (behind_solid(start + way * middle).x >= 0.0) { high = middle; } else { low = middle; }
+        if (behind_solid(in.world + way * middle, in.depth).x >= 0.0) { high = middle; } else { low = middle; }
       }
-      // A pixel of a surface seen edgewise spans more depth the further it is, and what's solid
-      // is as thick as the way the view came to it, but what it passes well behind it misses.
-      let p = start + way * high;
-      let z = (frame.view * vec4f(p, 1.0)).z;
-      if (behind_solid(p).x <= max(max(0.25 * (t - before), 0.03 * z), high)) {
+      // Reject jumps at a silhouette where we passed behind a foreground
+      // object. Allow a pixel of depth uncertainty on a sloping surface.
+      let p = in.world + way * high;
+      let clip = frame.view_proj * vec4f(p, 1.0);
+      let pixel = 2.0 * clip.w / (frame.size.y * abs(frame.projection.y));
+      if (behind_solid(p, in.depth).x <= pixel + (high - low)) {
         return high;
       }
     }
@@ -175,69 +141,25 @@ fn solid_along(start: vec3f, way: vec3f, limit: f32) -> f32 {
   return -1.0;
 }
 
-// Searched this much further than a slab as deep as the one measured would go, for a bed that
-// slopes away.
-const SOLID_REACH = 3.0;
-// How far the view is followed into an open volume with nothing solid behind its surface.
+// An open surface has no exit. Look for a visible bed along its refracted
+// ray, then treat the medium as unbounded if no contact is visible.
 const OPEN_REACH = 1000.0;
 
-// What the volume a pixel sees through does to the view, entering it at `in`, its surface facing
-// `n` toward the eye, the view bent in along `way`.
-fn medium(in: Lit, volume: Volume, n: vec3f, way: vec3f, pixel: vec2f) -> Medium {
-  var out: Medium;
-  out.through = vec3f(1.0);
-  let measured = textureLoad(inside_map, vec2i(pixel), 0).rg;
-  let solid = textureLoad(scene_depth, vec2i(pixel), 0).r;
-  // A closed volume's faces cancel out; an open surface's one more toward the camera ends at what's
-  // solid behind it, or nowhere. One more turned away is the camera inside it, entering at the lens.
-  var depth = measured.x;
-  if (measured.y > 0.5) {
-    depth = select(BOUNDLESS, depth + measured.y * solid, solid > 0.0);
-  }
-  depth = max(depth, 0.0);
-  if (depth <= 0.0) {
-    return out;
-  }
+// Scattered light for one occupied span. Approximate paths from the
+// lights by the tangent plane at the first entry. Sample shadows and lamp
+// distances at the actual positions along the ray, skipping gaps.
+fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f32) -> vec3f {
   let row = u32(-in.extra.z - 2.0);
   let ior = max(palette[row][3].y, 1.0);
   let ratio = (ior - 1.0) / (ior + 1.0);
   let dielectric = ratio * ratio;
-  let perspective = frame.projection.z > 0.5;
-  let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), perspective);
-  // Depth along the camera's axis to length along its ray, then along the ray as it bends in, as
-  // through a slab as deep as this; then, where something solid ends it sooner, as far as that.
-  let across = depth / max(dot(-toward_eye, frame.forward), 1e-3);
-  let ray = way;
-  let cos_eye = max(dot(n, toward_eye), 1e-3);
   let cos_ray = max(dot(ray, -n), 1e-3);
-  var path = min(across * cos_eye / cos_ray, BOUNDLESS);
-  if (measured.y > -0.5) {
-    let open = measured.y > 0.5;
-    let limit = select(path, select(OPEN_REACH, path * SOLID_REACH, solid > 0.0), open);
-    let reached = solid_along(in.world, ray, limit);
-    if (reached >= 0.0 && (open || reached < path)) {
-      path = reached;
-      out.reached = true;
-    }
-  }
-  out.length = path;
-  out.seen = path;
-  if (out.reached) {
-    let here = frame.view_proj * vec4f(in.world + ray * path, 1.0);
-    let on = frame.view_proj * vec4f(in.world + ray * path * 1.01, 1.0);
-    let moved = length((on.xy / on.w - here.xy / here.w) * 0.5 * frame.size);
-    out.seen = path * (1.0 + min(0.015 / max(moved, 1e-6), 0.1));
-  }
-  out.through = left_after(volume.extinction, path);
-  if (all(volume.scattering <= vec3f(0.0))) {
-    return out;
-  }
   // March only as deep as the light it scatters still gets back out from.
   let taken = select(vec3f(1e12), volume.extinction, volume.scattering > vec3f(0.0));
   let reach = min(path, 12.0 / max(min(taken.x, min(taken.y, taken.z)), 1e-6));
   let back = -ray;
   let fill = ambient_light(n);
-  let jitter = noise(pixel);
+  let jitter = noise(in.clip.xy);
   var dimmed = vec3f(1.0);
   var light = vec3f(0.0);
   var near = 0.0;
@@ -245,7 +167,7 @@ fn medium(in: Lit, volume: Volume, n: vec3f, way: vec3f, pixel: vec2f) -> Medium
     let t = f32(k + 1) / f32(MEDIUM_STEPS);
     let far = reach * t * t;
     let at = mix(near, far, jitter);
-    let point = in.world + ray * at;
+    let point = in.world + ray * (entry + at);
     let under = at * cos_ray;
     var source = sent_all_round(volume, fill, under);
     var sun = (1.0 - frame.ambient) * frame.sun;
@@ -269,6 +191,38 @@ fn medium(in: Lit, volume: Volume, n: vec3f, way: vec3f, pixel: vec2f) -> Medium
     dimmed *= left_after(volume.extinction, far - near);
     near = far;
   }
-  out.light = light;
+  return light;
+}
+
+// Follow the ray through all disjoint spans of this mesh. Air gaps move the
+// projected endpoint but contribute no optical depth. Only the first surface
+// changes direction. The scene's opaque depth can truncate any span.
+fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, scatter: bool) -> Medium {
+  var out: Medium;
+  out.through = vec3f(1.0);
+  var entry = 0.0;
+  loop {
+    let exit = crossing(in.world, ray, entry, true);
+    let open = exit == NO_HIT;
+    let end = select(exit, entry + OPEN_REACH, open);
+    let reached = solid_along(in, ray, out.seen, end);
+    let span = max(0.0, select(exit, reached, reached >= 0.0) - entry);
+    if (scatter && any(volume.scattering > vec3f(0.0)) && span > 0.0) {
+      out.light += out.through * scattered(in, volume, normal, ray, entry, span);
+    }
+    out.through *= left_after(volume.extinction, span);
+    if (reached >= 0.0) {
+      // Read just inside the hit, past the antialiased edge.
+      let here = frame.view_proj * vec4f(in.world + ray * reached, 1.0);
+      let on = frame.view_proj * vec4f(in.world + ray * reached * 1.01, 1.0);
+      let moved = length((on.xy / on.w - here.xy / here.w) * 0.5 * frame.size);
+      out.seen = reached * (1.0 + min(0.015 / max(moved, 1e-6), 0.1));
+      break;
+    }
+    out.seen = end;
+    if (open) { break; }
+    entry = crossing(in.world, ray, exit, false);
+    if (entry == NO_HIT) { break; }
+  }
   return out;
 }

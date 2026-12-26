@@ -2,7 +2,7 @@ import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
-import { Inter, services } from "../../../tests/support.ts"
+import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 
@@ -10,8 +10,21 @@ import { PrepareId } from "../../core/src/pixels/sources.ts"
 // measured to its far side or to what's solid behind it, and lit where it scatters.
 
 const slab = Space.box({ width: 2, height: 2, depth: 0.5 })
+const prism = (slope: number) => ({
+  ...slab,
+  positions: slab.positions.map((value, i) =>
+    i % 3 !== 2 ? value : value > 0 ? 0 : -0.5 + slope * (slab.positions[i - 2] ?? 0),
+  ),
+})
 const meshes = {
+  parallel: prism(0),
+  wedge: prism(0.3),
+  reordered: {
+    ...slab,
+    triangles: slab.triangles.map((_, i, indices) => indices[indices.length - 3 - i + 2 * (i % 3)] ?? 0),
+  },
   slab,
+  blocker: Space.plane({ width: 0.24, height: 1 }),
   // Two slabs one behind the other, in one mesh: a pixel sees through both.
   pair: Space.combine([
     { mesh: slab, position: [0, 0, 0.5] },
@@ -23,7 +36,7 @@ const meshes = {
 }
 const World = spaceSource("Volume", { meshes })
 
-const size = 64
+const size = 65
 const drawn = (shot: Space.World) =>
   Effect.gen(function* () {
     const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
@@ -126,6 +139,8 @@ it.effect.skipIf(!spaceReady)("glows in its scatter where it's lit, deepest wher
     const unlit = (yield* drawn(sea(undefined, 4))).at(32, 32)
     const shallow = (yield* drawn(sea("#0E4F5C", 0.1))).at(32, 32)
     const deep = (yield* drawn(sea("#0E4F5C", 4))).at(32, 32)
+    const fogged = yield* drawn({ ...sea("#0E4F5C", 4), fog: { color: "#334455", near: 1, far: 3 } })
+    expect(fogged.at(32, 32)).toEqual([51, 68, 85, 255])
     // Black behind and absorbing only: nothing to see but its glint.
     expect(bright(deep)).toBeGreaterThan(bright(unlit) + 0.02)
     expect(bright(deep)).toBeGreaterThan(bright(shallow))
@@ -146,6 +161,105 @@ it.effect.skipIf(!spaceReady)("is darker where a ball is thick than at its rim",
   }).pipe(Effect.provide(services)),
 )
 
+// Absorption in red with blue left clear. Dividing cancels Fresnel losses.
+// The odd image size places the center sample exactly on the optical axis.
+const ior = 1.35
+const dye = { color: "#AAAAFF", distance: 1 }
+const measured = Effect.fnUntraced(function* (thing: Space.Thing, behind = 3, height = 2.4) {
+  const shot = through("slab", {}, behind)
+  const { at } = yield* drawn({
+    ...shot,
+    camera: { ...front, projection: { kind: "orthographic", height } } satisfies Space.Camera,
+    antialias: false,
+    things: [shot.things[0]!, { material: { ior, roughness: 0, volume: dye }, ...thing }],
+  })
+  const [red = 0, , blue = 0] = at(32, 32)
+  return Math.log(linear(red) / linear(blue)) / Math.log(linear(170))
+})
+
+it.effect.skipIf(!spaceReady)("measures the refracted chord of a unit sphere, including exits outside the view", () =>
+  Effect.gen(function* () {
+    for (const angle of [0, 30, 45, 60, 70]) {
+      const offset = Math.sin((angle * Math.PI) / 180)
+      const chord = 2 * Math.sqrt(1 - (offset / ior) ** 2)
+      // Crop the 60 degree shot to put the exit outside the image.
+      const length = yield* measured({ mesh: "ball", position: [-offset, 0, 0] }, 3, angle === 60 ? 0.6 : 2.4)
+      expect(Math.abs(length - chord)).toBeLessThan(0.03)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("samples the picture at the refracted exit of a sphere", () =>
+  Effect.gen(function* () {
+    const angle = Math.PI / 3
+    const bent = Math.asin(Math.sin(angle) / ior)
+    const x = -2 * Math.cos(bent) * Math.sin(angle - bent)
+    // A narrow green stripe behind the exit. The entry and the old slab estimate see white.
+    const shot = through("ball", {})
+    const image = yield* drawn({
+      ...shot,
+      things: [
+        shot.things[0]!,
+        { mesh: "blocker", position: [x, 0, -1.5], material: { unlit: true }, color: "#00ff00" },
+        { mesh: "ball", position: [-Math.sin(angle), 0, 0], material: { ior, roughness: 0, volume: {} } },
+      ],
+    })
+    const [red = 255, green = 0, blue = 255] = image.at(32, 32)
+    expect(red + blue).toBe(0)
+    expect(green).toBeGreaterThan(235)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("intersects parallel and sloped far faces and stops at an opaque bed", () =>
+  Effect.gen(function* () {
+    for (const angle of [0, 30, 60]) {
+      const sin = Math.sin((angle * Math.PI) / 180) / ior
+      const cos = Math.sqrt(1 - sin ** 2)
+      for (const slope of [0, 0.3]) {
+        // The front is z=0 and the back is z=-0.5 + slope*x in local coordinates.
+        const length = yield* measured({ mesh: slope === 0 ? "parallel" : "wedge", rotation: [0, angle, 0] })
+        expect(Math.abs(length - 0.5 / (cos + slope * sin))).toBeLessThan(0.02)
+      }
+      const depth = yield* measured({ mesh: "parallel", rotation: [0, angle, 0] }, 0.2)
+      const tilt = (angle * Math.PI) / 180 - Math.asin(sin)
+      expect(Math.abs(depth - 0.2 / Math.cos(tilt))).toBeLessThan(0.02)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps the entry on double-sided shells in either triangle order", () =>
+  Effect.gen(function* () {
+    const material = { volume: { ...dye, distance: 0.5 }, doubleSided: true }
+    for (const antialias of [false, true]) {
+      const reference = yield* drawn({ ...through("slab", { volume: material.volume }), antialias })
+      for (const mesh of ["slab", "reordered"]) {
+        const image = yield* drawn({ ...through(mesh, material), antialias })
+        expect(image.at(32, 32)).toEqual([170, 170, 255, 255])
+        for (const x of [8, 16, 32, 45, 55]) expect(image.at(x, 21)).toEqual(reference.at(x, 21))
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps foreground color out of a refracted ray and handles mirrored scale", () =>
+  Effect.gen(function* () {
+    const shot = through("parallel", {})
+    const pane: Space.Thing = { mesh: "parallel", rotation: [0, 60, 0], material: { ior, roughness: 0, volume: dye } }
+    const blocker: Space.Thing = {
+      mesh: "blocker",
+      position: [-0.21, 0, 0.8],
+      material: { unlit: true },
+      color: "#00FF00",
+    }
+    const clear = yield* drawn({ ...shot, things: [shot.things[0]!, pane] })
+    const blocked = yield* drawn({ ...shot, things: [shot.things[0]!, blocker, pane] })
+    expect(blocked.at(26, 32)).toEqual([0, 255, 0, 255])
+    expect(blocked.at(32, 32)).toEqual(clear.at(32, 32))
+    const length = yield* measured({ mesh: "slab", scale: [-1, 1, 3] })
+    expect(Math.abs(length - 1.5)).toBeLessThan(0.02)
+  }).pipe(Effect.provide(services)),
+)
+
 const h = Space.tags
 const prepare = (scene: Space.Picture) => {
   const Shot = Video.view({ name: "Volume", view: (v) => v.space(scene) })
@@ -157,6 +271,36 @@ const prepare = (scene: Space.Picture) => {
     }),
   )
 }
+
+it.effect.skipIf(!spaceReady)("traces the vertices displaced by a film shader", () =>
+  Effect.gen(function* () {
+    const a = Space.input.picture("a", { read: "data" })
+    const b = Space.input.picture("b", { read: "data" })
+    const c = Space.input.picture("c", { read: "data" })
+    const d = Space.input.picture("d", { read: "data" })
+    const white = { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]) }
+    const stretch = Space.shader("Stretch", {
+      vertex: { maxDisplacement: () => 0.25, wgsl: Space.wgsl`vertex.position.z *= 1.0 + ${a.sample}(vertex.uv).r;` },
+      surface: Space.wgsl`surface.color = (${b.sample}(input.uv) + ${c.sample}(input.uv) + ${d.sample}(input.uv)).rgb / 3.0;`,
+    }).with({ a: white, b: white, c: white, d: white })
+    // Both layouts must fit four authored textures even on a sixteen-slot device.
+    const pane = h.mesh(slab).scale([0.5, 1, 1]).material({ transmission: 1, ior: 1, roughness: 0 }).material(stretch)
+    const film = yield* prepare(
+      h.world
+        .camera(front)
+        .environment({ light: false, sky: dark })
+        .children(
+          h.plane.geometry({ width: 4, height: 4 }).position([0, 0, -2]).material({ unlit: true, color: "white" }),
+          pane.position([-0.5, 0, 0]),
+          pane.position([0.5, 0, 0]).material({ volume: dye }),
+        ),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const image = yield* look(yield* film.sceneAt(Film.FrameIndex.make(0)))
+    expect(image.at(20, 32)).toEqual([255, 255, 255])
+    expect(image.at(44, 32)).toEqual([170, 170, 255])
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("inspects a volume as its setters merge it, and whether light reaches it", () =>
   Effect.gen(function* () {
