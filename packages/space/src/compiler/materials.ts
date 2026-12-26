@@ -52,6 +52,9 @@ export const freeVolume = Effect.fnUntraced(function* (
   here: string,
 ) {
   const { grid: field, medium, ...placement } = props
+  if (medium === undefined) {
+    return yield* treeError("Call h.volume(grid).medium(medium) before adding it to the scene", here)
+  }
   const grid = yield* volumeGrid(refs, field, here)
   const bounds = build({ kind: "box" })
   const positions = bounds.positions.map((x, i) => (x < 0 ? grid.low : grid.high)[i % 3] ?? 0)
@@ -64,7 +67,7 @@ export const freeVolume = Effect.fnUntraced(function* (
     ...placement,
     mesh,
     shadow: false,
-    material: { ior: 1, roughness: 0, volume: medium ?? {}, volumeGrid: { ...grid, free: true } },
+    material: { ior: 1, roughness: 0, volume: medium, volumeGrid: { ...grid, free: true } },
   }
 })
 

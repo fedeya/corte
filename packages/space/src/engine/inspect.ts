@@ -117,7 +117,6 @@ const volumeOf = (
     ...(density && {
       density: {
         ...density.coordinates,
-        boundary: density.grid.free ? "grid" : "mesh",
         toObject: density.toObject.map((n) => (n === 0 ? 0 : n)),
         source: typeof density.grid.values === "string" ? "array" : Computes.labelOf(density.grid.values),
         cells: density.grid.cells,

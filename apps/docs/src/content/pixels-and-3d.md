@@ -2223,7 +2223,7 @@ import { Space } from "corte-video"
 const h = Space.tags
 const points = Space.list([-0.1, -0.2, 0, 0, 0.1, 0, 0.1, 0.3, 0], { size: 3 })
 const smoke = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
-const medium = {
+const medium: Space.Medium = {
   absorption: { color: "#444444", distance: 1 },
   scattering: { distance: 1, tint: "#B8D6FF", forward: 0.2 },
 }
@@ -2231,19 +2231,26 @@ export const cloud = h.volume(smoke).medium(medium).position([0, 2, 0])
 export const ink = h.sphere.material({ ior: 1.33, volume: { ...medium, density: smoke } })
 ```
 
-Move, rotate and scale the grid around its local origin. Scaling changes how far
-light travels through it in world units. The ray starts at the near plane if
-it crosses the grid there and stops at an opaque hit, the far plane or the
+Call `.medium` before adding the cloud to a scene. A first call with `{}` gives
+clear air. Later calls keep omitted channels and merge scattering fields just
+as on a mesh. Use `false` to disable a channel or `undefined` to withdraw an edit.
+A cloud has no model to inherit from.
+
+Move, rotate and scale the grid around its local origin before or after setting
+the medium. Scaling changes how far light travels through it in world units.
+When the camera is inside the smoke, the ray starts at the near plane. It
+stops at the first opaque hit, the far plane or the
 grid exit, whichever comes first. A zero grid or a medium with neither channel
 leaves the picture unchanged. Each grid describes one instant. A film can
 supply a different grid at every sample.
 
 The renderer estimates the light reaching a free volume from the sun, points
-and spots using the optical depth toward the eye. It also uses the sky. A
-rectangle light illuminates the objects seen through smoke. Its surface lighting
-does not contribute directly to scattering. As with other transparent draws,
-overlapping volumes composite in depth order. Their densities are not added
-together along a shared ray.
+and spots using the optical depth toward the eye. It also uses the sky.
+The cloud casts no shadows. A lamp's `scatter` controls only `Space.Fog`, so
+even a lamp with `scatter: 0` can light the smoke. A rectangle light illuminates
+objects seen through the smoke without lighting the smoke directly.
+Overlapping volumes composite in depth order like other transparent draws.
+Their densities are not added together along a shared ray.
 
 On a mesh only the overlap with the grid contributes. Making the mesh smaller
 clips the field. How you apply the grid determines its coordinates.
@@ -2279,19 +2286,21 @@ Resampling can change the field between the original samples.
 
 The GPU integrates each cell the refracted ray crosses inside the mesh, skipping air gaps.
 It places the 24 scattering samples by accumulated density, then uses their world positions
-for light distances and shadows. Incoming light uses the same tangent-plane approximation
-as a uniform volume, with the accumulated optical depth along the view ray.
+for light distances and shadows. For a contained medium, incoming light uses the same
+tangent-plane approximation as a uniform volume, with the accumulated optical
+depth along the view ray.
 Each draw with a grid adds four bytes per sample to the GPU's triangle hierarchy, padded
 to a multiple of 16 bytes. The renderer checks computed values on the GPU.
-Use `corte frame` to read the grid placement. In `corte frame --json`, look under
+Use `corte frame` to read the grid placement and the optical channels.
+It reports `clear` when neither channel is active. In `corte frame --json`, look under
 `optics[].volume.density`. In `Movie.inspect`, each item of `layout` can have the same
 `optics` entries. They describe the first shutter sample.
 
-- `boundary` is `"grid"` for free smoke and `"mesh"` for a contained medium.
+- `boundary` is `"grid"` for free smoke (always in the `"object"` frame) and `"mesh"` for a contained medium.
 - `source` names the producing column or an array. `cells` counts the samples on each
   axis. Look under `computes` for the runs behind the field.
-- `frame` tells you where `low` and `high` were measured. `"object"` means the mesh as
-  a whole, `"part"` a placed part or boolean operand and `"node"` a rigid glTF node named by `node`.
+- `frame` tells you where `low` and `high` were measured. `"object"` means the cloud or
+  mesh as a whole, `"part"` a placed part or boolean operand and `"node"` a rigid glTF node named by `node`.
 - `toObject` maps a point in that frame to the object before placing it in the world.
   Read three rows of four numbers. Each row multiplied by `[x, y, z, 1]` gives one
   coordinate. This includes nested part placements or the glTF pose and model fit.

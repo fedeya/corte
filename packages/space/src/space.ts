@@ -248,6 +248,16 @@ export type Content<R = never, Clock extends boolean = boolean> = Spatial.Entry<
 export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "world", R, Clock>
 
 /**
+ * The optical channels shared by `h.volume(grid).medium(medium)` and
+ * `.material({ volume: medium })`. Distances are in world units at density one.
+ * Each call keeps omitted channels. Set a channel to `false` to disable it or
+ * `undefined` to withdraw the edit. A free volume has no underlying material,
+ * so `.medium({})` on a new grid leaves it clear.
+ *
+ * @category models
+ */
+export type Medium = Spatial.Medium
+/**
  * What a material takes, for a helper's parameter. `texture` and `normalMap` each take pixels
  * made in code (a `Space.Texture`), an image file (`Assets.image`) or a video drawing at a size
  * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its

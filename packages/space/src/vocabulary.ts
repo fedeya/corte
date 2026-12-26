@@ -523,15 +523,16 @@ interface Animated {
    */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
-type Medium = Pick<NonNullable<Painting["volume"]>, VolumePart>
-interface Cloud extends Placement, Entry<never, "node", never, never> {
+export type Medium = Pick<NonNullable<Painting["volume"]>, VolumePart>
+interface CloudWithoutMedium extends Placement {
   /**
    * How the medium absorbs and scatters light per world unit at density one.
    * The same channels as a material's `volume`. A further call edits those
    * fields, `false` disables a channel and `undefined` withdraws an edit.
    */
-  medium<const P extends Medium>(value: P & StrictFields<P, Medium> & StrictParts<P>): this
+  medium<const P extends Medium>(value: P & StrictFields<P, Medium> & StrictParts<P>): Cloud
 }
+interface Cloud extends CloudWithoutMedium, Entry<never, "node"> {}
 
 interface Contour<A = Empty> extends Shadowed, Ambient, Surfaced<A> {
   reflections(value: EnvironmentReflection): this
@@ -1122,9 +1123,13 @@ export interface Tags {
   /**
    * Smoke or a cloud without a surface. A scalar grid from `Space.density` or
    * `Space.field.toGrid` supplies both the samples and the local extent, including
-   * its offset from the origin. Place, turn or scale it as a whole. Give it
-   * `.medium({ absorption, scattering })` to make it visible. Neither channel
-   * bends the view or reflects light from the grid boundary.
+   * its offset from the origin. Call `.medium(medium)` before adding it to a scene.
+   * Place, turn or scale it before or after that call. Inside the smoke, the
+   * camera sees the medium from its near plane to the first opaque hit, grid
+   * exit or far plane. The cloud casts no shadows and its boundary neither
+   * reflects nor bends light. The sky, sun, point and spot lights illuminate
+   * the smoke. A lamp's `scatter` controls only its contribution to `Space.Fog`.
+   * Rectangle lights illuminate surfaces but do not light the smoke directly.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -1139,7 +1144,7 @@ export interface Tags {
    *
    * @also smoke, clouds, fog volume, heterogeneous volume, volume density, free volume
    */
-  readonly volume: (grid: SampledGrid) => Cloud
+  readonly volume: (grid: SampledGrid) => CloudWithoutMedium
   /**
    * A flat shape made solid: `.geometry({ shape, depth })`, a polygon of `[x, y]` points pushed
    * `depth`, 0.2 by default, along z and centered there. An arrow, a logo, a slab. See `Space.extrude`.

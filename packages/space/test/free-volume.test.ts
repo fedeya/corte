@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest"
+import { expect, expectTypeOf, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
@@ -48,7 +48,10 @@ it.effect("puts the free grid and its optical channels in the first shutter samp
       }),
     )
     const { layout } = yield* Movie.inspect(film, frame)
-    expect(layout.flatMap((node) => node.optics ?? [])).toMatchObject([
+    const optics = layout.flatMap((node) => node.optics ?? [])
+    const density = optics[0]?.volume?.density
+    if (density?.boundary === "grid") expectTypeOf(density.frame).toEqualTypeOf<"object">()
+    expect(optics).toMatchObject([
       {
         ior: 1,
         volume: {
@@ -68,7 +71,30 @@ it.effect("puts the free grid and its optical channels in the first shutter samp
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("requires an explicit medium even for clear air", () =>
+  Effect.gen(function* () {
+    // @ts-expect-error A grid alone cannot enter the world.
+    const film = yield* prepare(() => studio.children(h.volume(grid(1))))
+    expect((yield* Effect.flip(Movie.inspect(film, frame))).message).toContain("h.volume(grid).medium(medium)")
+  }).pipe(Effect.provide(services)),
+)
+
 it("accepts only sampled grids and the two medium channels", () => {
+  const field = grid(1)
+  const start = h.volume(field)
+  // @ts-expect-error Placement alone cannot complete a cloud.
+  h.group(start.scale(2))
+  const medium: Space.Medium = { absorption, scattering: false }
+  const cloud = start.position([0, 1, 0]).medium(medium).scale(2)
+  expectTypeOf(cloud).toExtend<Space.Content<never, false>>()
+  expectTypeOf(cloud).not.toExtend<Space.Content<never, true>>()
+  expect(studio.children(cloud, start.medium({}), h.box.material({ volume: medium }))).toBeDefined()
+  const extra = { absorption, density: field }
+  // @ts-expect-error A variable cannot supply a second density.
+  start.medium(extra)
+  const typo = { scattering: { distance: 1, forwards: 0.2 } }
+  // @ts-expect-error Nested fields stay strict for variables too.
+  start.medium(typo)
   const raw = Space.grid([1], { cells: [1, 1, 1], low: [0, 0, 0], high: [1, 1, 1] })
   // @ts-expect-error Convert raw grids to the sampled lattice first.
   h.volume(raw)
@@ -155,9 +181,23 @@ it.effect.skipIf(!spaceReady)(
       const bare = yield* render(room.children(stripes))
       const empty = yield* render(room.children(stripes, cloud(0)))
       expect(empty.pixels).toEqual(bare.pixels)
+      for (const clear of [h.volume(grid(1)).medium({}), cloud(1).medium({ scattering: false })]) {
+        expect((yield* render(room.children(stripes, clear))).pixels).toEqual(bare.pixels)
+      }
       const lit = yield* render(room.children(cloud(1)))
       expect(lit.at(48, 48)[0]).toBeGreaterThan(70)
     }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps lamp scatter specific to world fog", () =>
+  Effect.gen(function* () {
+    const cloud = h.volume(grid(1)).medium({ scattering: { distance: 1 } })
+    const lamp = h.pointLight.position([0, 0, 2]).style({ color: "white", intensity: 4, range: 5 })
+    const lit = yield* render(studio.children(cloud, lamp))
+    const muted = yield* render(studio.children(cloud, lamp.style({ scatter: 0 })))
+    expect(lit.at(48, 48)[0]).toBeGreaterThan(0)
+    expect(muted.pixels).toEqual(lit.pixels)
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("integrates only the visible gradient while looking from inside the cloud", () =>

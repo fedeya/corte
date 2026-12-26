@@ -317,20 +317,22 @@ export interface SpatialContents {
           }
         | false
       /**
-       * The grid before intersecting the mesh. `low` and `high` are in the indicated frame.
+       * A free grid in object coordinates or a contained grid before clipping to its mesh. `low` and `high` are in the indicated frame.
        * A part belongs to a combination or boolean, a node to a rigid glTF primitive. `toObject` maps
        * those coordinates into the object before its placement or any copies. Three rows
        * of four numbers multiply [x, y, z, 1]. This does not measure which cells are visible.
        */
       readonly density?: {
-        /** The grid itself bounds a free medium. A contained grid is clipped by its mesh. */
-        readonly boundary: "grid" | "mesh"
         readonly toObject: ReadonlyArray<number>
         readonly source: string
         readonly cells: Space.Vec3
         readonly low: Space.Vec3
         readonly high: Space.Vec3
-      } & ({ readonly frame: "object" | "part" } | { readonly frame: "node"; readonly node: string })
+      } & (
+        | { readonly boundary: "grid"; readonly frame: "object" }
+        | { readonly boundary: "mesh"; readonly frame: "object" | "part" }
+        | { readonly boundary: "mesh"; readonly frame: "node"; readonly node: string }
+      )
     }
     /**
      * Whether its material lets light through to its volume: none without transmission. Where that's
