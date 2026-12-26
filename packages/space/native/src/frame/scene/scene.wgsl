@@ -93,8 +93,12 @@ struct Lit {
   @location(0) world: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,
-  @location(3) color: vec4<f32>,
-  @location(4) depth: f32,
+  // Alpha already travels in tint.a. Pack view depth here to leave
+  // locations 11–14 for film attributes and room for front_facing.
+  @location(3) color_depth: vec4f,
+  // On an MSAA edge the center can be outside this triangle, behind its
+  // neighbor on a concave surface. Only the ray needs a covered point.
+  @location(4) @interpolate(perspective, centroid) receiver: vec3f,
   @location(5) material: vec4<f32>,
   // Finish map flags, relief, optics, layer and unlit mode are constant across the triangle.
   @location(6) @interpolate(flat) extra: vec4f,
@@ -104,10 +108,6 @@ struct Lit {
   @location(9) local_position: vec3f,
   @location(10) tint: vec4f,
   // @film-fields
-  // Locations 11–14 hold the film's attributes. On an MSAA edge the center
-  // can be outside this triangle, behind its neighbor on a concave surface.
-  // Only the shadow ray needs a point inside the covered part of the pixel.
-  @location(15) @interpolate(perspective, centroid) receiver: vec3f,
 }
 
 // A row of a cloud draws its points from `extra.x` on, one card each, at the point placed as
@@ -264,8 +264,8 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.uv = placed.uv;
   out.local_position = placed.local_position;
   out.tint = placed.tint;
-  out.color = vec4<f32>(placed.color.xyz * placed.tint.rgb, placed.tint.a);
-  out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
+  let depth = (frame.view * vec4f(placed.position, 1.0)).z;
+  out.color_depth = vec4f(placed.color.xyz * placed.tint.rgb, depth);
   out.material = instance.material;
   out.extra = vec4f(instance.n2.w, instance.extra.yzw);
   // @film-varyings
@@ -638,7 +638,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     surface = -surface;
     normal = -normal;
   }
-  var albedo = texel.rgb * in.color.rgb;
+  var albedo = texel.rgb * in.color_depth.rgb;
   // What it glows in, as much as its emission says: its own color, or the one its surface glows
   // in, pixel by pixel, as a glTF's emissive factor and texture say.
   var glow = select(albedo, own.glow * glowing, own.glows > 0.5) * in.material.z;
@@ -863,7 +863,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
 // The author's edit changes the material. Coverage fades everything it
 // contributes, including highlights, while transmission only replaces diffuse.
 fn composite(in: Lit, shaded: Shaded, alpha: f32) -> vec4f {
-  var opacity = clamp(alpha * in.color.a, 0.0, 1.0);
+  var opacity = clamp(alpha * in.tint.a, 0.0, 1.0);
   var color = shaded.color;
   // @film-composite
   return vec4f(color, opacity);
@@ -890,7 +890,7 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   out.color = composite(in, shaded, 1.0);
   // Zero means empty. The low bit distinguishes lit surfaces from unlit ones in every layer.
   out.normal = view_normal(in, shaded);
-  out.depth = in.depth;
+  out.depth = in.color_depth.w;
   return out;
 }
 
@@ -911,7 +911,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   var out: Samples;
   out.color = vec4<f32>(composite(in, shaded, 1.0).rgb, coverage);
   out.normal = view_normal(in, shaded);
-  out.depth = in.depth;
+  out.depth = in.color_depth.w;
   return out;
 }
 
@@ -920,10 +920,10 @@ fn clear_color(in: Lit, front: bool) -> vec4f {
   if (alpha <= 0.0) { discard; }
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
   let layer = composite(in, illuminate(in, front, 1.0), alpha);
-  let color = mix(layer.rgb, frame.fog, mist(in.depth, in.world.y));
+  let color = mix(layer.rgb, frame.fog, mist(in.color_depth.w, in.world.y));
   // The destination already includes all the scattered light. Replace the
   // covered share of its foreground light so only the air behind us fades.
-  let foreground = volume_light(ambient_map, in.clip.xy, in.depth);
+  let foreground = volume_light(ambient_map, in.clip.xy, in.color_depth.w);
   return vec4f((color + foreground) * layer.a, layer.a);
 }
 
@@ -941,7 +941,7 @@ fn fs_clear_depth(in: Lit, @builtin(front_facing) front: bool) -> PaneSurface {
   let shaded = illuminate(in, front, 1.0);
   let layer = composite(in, shaded, alpha);
   if (layer.a <= 0.0) { discard; }
-  return PaneSurface(in.depth, view_normal(in, shaded));
+  return PaneSurface(in.color_depth.w, view_normal(in, shaded));
 }
 
 // What the occlusion pass reads, one sample a pixel over a frame wider than the picture: the
@@ -960,7 +960,7 @@ fn fs_front(in: Lit, @builtin(front_facing) front: bool) -> Front {
   let surface = select(-1.0, 1.0, front) * normalize(in.normal);
   var out: Front;
   out.normal = vec4<f32>((frame.view * vec4<f32>(surface, 0.0)).xyz, 1.0);
-  out.depth = vec2<f32>(in.depth, 0.0);
+  out.depth = vec2<f32>(in.color_depth.w, 0.0);
   return out;
 }
 
@@ -971,7 +971,7 @@ fn fs_back(in: Lit) -> @location(0) vec2<f32> {
     discard;
   }
   cut(in);
-  return vec2<f32>(0.0, in.depth);
+  return vec2<f32>(0.0, in.color_depth.w);
 }
 
 struct Counted {

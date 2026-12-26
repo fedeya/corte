@@ -187,7 +187,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
   out.tint = vec4f(changed.tint.rgb, instance.tint.a);
   t = changed.tangent;";
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams()/*@fragment-attributes*/);";
-const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
+const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.color_depth.w),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams()/*@fragment-attributes*/);
   shiny = shiny || (paintable && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
@@ -197,7 +197,7 @@ const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in
   metalness = clamp(painted.metalness, 0.0, 1.0);";
 
 const COMPOSITE: &str = "let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
+  let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.color_depth.w, shaded.shadow);";
 
 // A surface-only discard leaves an invisible caster behind. Inspect the parsed
 // statements so comments and local names never trigger the diagnostic. Follow

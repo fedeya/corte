@@ -1,28 +1,18 @@
 //! Stackless, depth-first bounding volume hierarchy. The fourth component of
 //! a branch's low corner skips its entire subtree on a miss. A zero marks a
 //! triangle. A record is three vec4s in portable.wgsl.
+use super::triangles::Triangle;
 use crate::failure;
-use crate::layout::{Instance, Vertex};
+use crate::layout::Instance;
 use crate::world::Vec3;
 use napi::bindgen_prelude::Result;
-use std::array::from_fn;
 
-type Triangle = [Vec3; 3];
 type Record = [[f32; 4]; 3];
 
-pub(super) fn triangles(vertices: &[Vertex], indices: &[u32]) -> Vec<Triangle> {
-    indices
-        .chunks_exact(3)
-        .map(|indices| {
-            from_fn(|i| {
-                let [x, y, z, _] = vertices[indices[i] as usize].position;
-                [x, y, z]
-            })
-        })
-        .collect()
-}
-
-pub(super) fn build<'a>(device: &wgpu::Device, casters: impl Iterator<Item = (&'a Instance, &'a [Triangle])>) -> Result<wgpu::Buffer> {
+pub(super) fn build<'a>(
+    device: &wgpu::Device,
+    casters: impl Iterator<Item = (&'a Instance, &'a [Triangle])>,
+) -> Result<wgpu::Buffer> {
     let mut all = Vec::new();
     let limit = device.limits().max_storage_buffer_binding_size as usize / size_of::<Record>();
     for (row, mesh) in casters {
@@ -31,7 +21,9 @@ pub(super) fn build<'a>(device: &wgpu::Device, casters: impl Iterator<Item = (&'
                 "Panel shadow geometry exceeds this GPU's storage buffer. Reduce caster detail or turn off shadow on the panel",
             ));
         }
-        let place = |[x, y, z]: Vec3| [row.model_x, row.model_y, row.model_z].map(|[a, b, c, d]| a * x + b * y + c * z + d);
+        let place = |[x, y, z]: Vec3| {
+            [row.model_x, row.model_y, row.model_z].map(|[a, b, c, d]| a * x + b * y + c * z + d)
+        };
         all.extend(mesh.iter().map(|triangle| triangle.map(place)));
     }
     let mut records = Vec::with_capacity(all.len() * 2);
