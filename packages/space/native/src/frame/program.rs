@@ -103,6 +103,8 @@ enum Alpha {
 }
 
 pub(super) struct Surface {
+    /// Whether it can cut pixels away.
+    pub(super) cuts: bool,
     pub(super) solid: scene::Lit,
     pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
@@ -749,8 +751,11 @@ impl Stage {
                 // a solid, one-sided thing antialiased, the way most are drawn, is made now, inside
                 // the error scope, so a film's mistake is told here, naming its shader.
                 let solid = things.lit(scene::Mode::Solid);
-                solid.get(1, false, false);
+                // A vertex block can write its alpha too.
+                let cuts = def.cutout.is_some() || def.vertex.is_some();
+                solid.get(scene::Way { many: true, double_sided: false, mirrored: false, traces: false, cuts });
                 Pipeline::Surface(Box::new(Surface {
+                    cuts,
                     solid,
                     layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),

@@ -10,7 +10,10 @@ use crate::{
 use napi::bindgen_prelude::Result;
 use std::sync::OnceLock;
 
+mod boxes;
 mod portable;
+
+pub(super) use boxes::boxes;
 
 const BINDING: u32 = 18;
 pub(super) const PORTABLE: &str = include_str!("portable.wgsl");
@@ -66,12 +69,15 @@ pub(crate) struct Geometry {
     usage: wgpu::BufferUsages,
     cutout: bool,
     reads_alpha: bool,
+    /// The low and high corners of the box round its vertices, in the mesh's own axes.
+    bounds: [[f32; 3]; 2],
     triangles: Vec<[[f32; 3]; 3]>,
 }
 impl Geometry {
     pub(crate) fn new(device: &wgpu::Device, vertices: &[Vertex], indices: &[u32], cutoff: f32) -> Self {
         Self {
             reads_alpha: cutoff > 0.0,
+            bounds: boxes::bounds(vertices.iter().map(|v| [v.position[0], v.position[1], v.position[2]])),
             triangles: if hardware(device) {
                 Vec::new()
             } else {
@@ -143,27 +149,40 @@ impl Geometry {
     }
 }
 
+/// A thing that can block a panel's light, posed by its row.
+pub(super) struct Caster<'a> {
+    row: &'a crate::layout::Instance,
+    mesh: &'a Mesh,
+    geometry: &'a Geometry,
+}
+
+/// What the panels' rays can meet in this exposure: nothing when no panel casts shadows.
+pub(super) fn casters<'a>(exposure: &'a Exposure, meshes: &'a [Mesh]) -> Result<Vec<Caster<'a>>> {
+    let mut casters = Vec::new();
+    if !exposure.world.area_lights.iter().any(|light| light.shadow) {
+        return Ok(casters);
+    }
+    for row in &exposure.instances {
+        if row.flags as u32 & CASTS_SHADOW == 0 {
+            continue;
+        }
+        let mesh = meshes.get(row.mesh as usize).ok_or_else(|| failure("missing panel caster mesh"))?;
+        if mesh.count == 0 {
+            continue;
+        }
+        let geometry = mesh.geometry.as_ref().ok_or_else(|| failure("missing panel geometry"))?;
+        casters.push(Caster { row, mesh, geometry });
+    }
+    Ok(casters)
+}
+
 #[derive(Clone)]
 pub(crate) enum Index {
     Hardware(wgpu::Tlas),
     Portable(wgpu::Buffer),
 }
 impl Index {
-    pub(super) fn new(gpu: &Gpu, exposure: &Exposure, meshes: &[Mesh], mapped: bool) -> Result<Self> {
-        let mut casters = Vec::new();
-        if !mapped && exposure.world.area_lights.iter().any(|light| light.shadow) {
-            for row in &exposure.instances {
-                if row.flags as u32 & CASTS_SHADOW == 0 {
-                    continue;
-                }
-                let mesh = meshes.get(row.mesh as usize).ok_or_else(|| failure("missing panel caster mesh"))?;
-                if mesh.count == 0 {
-                    continue;
-                }
-                let geometry = mesh.geometry.as_ref().ok_or_else(|| failure("missing panel geometry"))?;
-                casters.push((row, mesh, geometry));
-            }
-        }
+    pub(super) fn new(gpu: &Gpu, casters: &[Caster]) -> Result<Self> {
         if casters.is_empty() {
             if let Some(empty) = gpu.empty_visibility.get() {
                 return Ok(empty.clone());
@@ -178,7 +197,7 @@ impl Index {
         if !hardware(&gpu.device) {
             return Ok(Self::Portable(portable::build(
                 &gpu.device,
-                casters.iter().map(|(row, _, g)| (*row, g.triangles.as_slice())),
+                casters.iter().map(|caster| (caster.row, caster.geometry.triangles.as_slice())),
             )?));
         }
         let count = casters.len() as u32;
@@ -187,16 +206,16 @@ impl Index {
         }
         if casters
             .iter()
-            .any(|(_, mesh, _)| mesh.count / 3 > gpu.device.limits().max_blas_primitive_count)
+            .any(|caster| caster.mesh.count / 3 > gpu.device.limits().max_blas_primitive_count)
         {
             return Err(failure(
                 "Panel caster exceeds this GPU's triangle limit. Reduce mesh detail or turn off casting on that mesh",
             ));
         }
-        Self::instances(gpu, &casters)
+        Self::instances(gpu, casters)
     }
 
-    fn instances(gpu: &Gpu, casters: &[(&crate::layout::Instance, &Mesh, &Geometry)]) -> Result<Self> {
+    fn instances(gpu: &Gpu, casters: &[Caster]) -> Result<Self> {
         let count = casters.len() as u32;
         let mut tlas = gpu.device.create_tlas(&wgpu::CreateTlasDescriptor {
             label: Some("shadow casters"),
@@ -204,7 +223,7 @@ impl Index {
             flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
             update_mode: wgpu::AccelerationStructureUpdateMode::Build,
         });
-        for (i, (row, mesh, geometry)) in casters.iter().enumerate() {
+        for (i, Caster { row, mesh, geometry }) in casters.iter().enumerate() {
             let mut matrix = [0.0; 12];
             matrix.copy_from_slice([row.model_x, row.model_y, row.model_z].as_flattened());
             tlas[i] = Some(wgpu::TlasInstance::new(geometry.build(gpu, mesh)?, matrix, 0, 255));

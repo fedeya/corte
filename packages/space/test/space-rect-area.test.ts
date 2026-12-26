@@ -782,6 +782,95 @@ it.effect.skipIf(!spaceReady)("keeps a close blocker between the receiver and th
   }).pipe(Effect.provide(services)),
 )
 
+// A rod, a sheet and a cube, then the same in a mesh with two specks far off on opposite sides.
+// The box round the second holds the whole scene, so nothing tells a point that its panel is open
+// before its rays do. The specks themselves never stand in the light's way.
+const blockers = {
+  rod: Space.box({ width: 0.02, height: 0.02, depth: 3 }),
+  sheet: Space.plane({ width: 0.9, height: 0.4 }),
+  cube: Space.box({ width: 0.3, height: 0.3, depth: 0.3 }),
+}
+const specked = (mesh: Space.Mesh): Space.Mesh => {
+  const count = mesh.positions.length / 3
+  const speck = (at: number) => [at, at, at, at + 0.01, at, at, at, at + 0.01, at]
+  return {
+    ...(mesh.doubleSided === undefined ? {} : { doubleSided: mesh.doubleSided }),
+    positions: Float32Array.from([...mesh.positions, ...speck(-40), ...speck(40)]),
+    normals: Float32Array.from([...mesh.normals, ...Array.from({ length: 6 }, () => [0, 0, 1]).flat()]),
+    triangles: Uint32Array.from([...mesh.triangles, ...Array.from({ length: 6 }, (_, i) => count + i)]),
+  }
+}
+const parted = spaceSource("Parted", {
+  meshes: {
+    floor: Space.plane({ width: 8, height: 8 }),
+    ball: Space.sphere({ radius: 0.6, segments: 32, rings: 16 }),
+    ...blockers,
+    rodFar: specked(blockers.rod),
+    sheetFar: specked(blockers.sheet),
+    cubeFar: specked(blockers.cube),
+  },
+  textures: {},
+})
+
+it.effect.skipIf(!spaceReady)(
+  "skips a panel's rays only where they'd all miss: thin blockers at any pose shade the same either way",
+  () =>
+    Effect.gen(function* () {
+      const { fill } = yield* parted[PrepareId]
+      const width = 128
+      const draw = Effect.fnUntraced(function* (things: ReadonlyArray<Space.Thing>, shadow = true) {
+        const canvas = { width, height: width, rgba: new Uint8Array(width * width * 4) }
+        yield* fill(canvas, {
+          camera: { position: [0, 2.5, 4], target: [0, 0.4, 0], projection: { kind: "perspective", fov: 45 } },
+          light: dark,
+          lights: [{ ...overhead, shadow, position: [0.5, 3, 0.8], width: 1.4, height: 0.6, intensity: 0.8 }],
+          things: [
+            { mesh: "floor", rotation: [-90, 0, 0], color: "#C0C0C0" },
+            { mesh: "ball", position: [-0.8, 0.6, 0], color: "#FFFFFF", material: { roughness: 0.15, metalness: 1 } },
+            {
+              mesh: "ball",
+              position: [0.8, 0.6, 0],
+              color: "#C04040",
+              material: { roughness: 0.8, coat: { roughness: 0.08 } },
+            },
+            ...things,
+          ],
+        })
+        return Buffer.from(canvas.rgba)
+      })
+      const open = yield* draw([])
+      let shaded = 0
+      for (let i = 0; i < 24; i++) {
+        // Spread the poses over the space the light crosses, some of them outside its way.
+        const spread = (k: number) => ((i + 1) * k) % 1
+        const pose = {
+          position: [spread(0.7549) * 3 - 1.5, 0.3 + spread(0.5698) * 2.6, spread(0.3819) * 3 - 1] as const,
+          rotation: [spread(0.618) * 180, spread(0.4142) * 180, spread(0.7321) * 180] as const,
+          color: "#101010",
+        }
+        const mesh = (["rod", "sheet", "cube"] as const)[i % 3] ?? "rod"
+        const near = yield* draw([{ mesh, ...pose }])
+        const far = yield* draw([{ mesh: `${mesh}Far` as const, ...pose }])
+        expect(near.equals(far), `${mesh} ${JSON.stringify(pose)}`).toBe(true)
+        if (!near.equals(open)) shaded++
+      }
+      expect(shaded).toBeGreaterThan(20)
+      // Past 64 casters some share a box. Small ones behind the panel's face block nothing.
+      const rod = { mesh: "rod", position: [0.3, 1.6, 0.4], rotation: [0, 30, 0], color: "#101010" } as const
+      const crowd = Array.from({ length: 200 }, (_, i): Space.Thing => ({
+        mesh: "cube",
+        scale: 0.2,
+        position: [(i % 20) - 10, 9 + Math.floor(i / 20), 4],
+        color: "#101010",
+      }))
+      expect((yield* draw([rod, ...crowd])).equals(yield* draw([rod]))).toBe(true)
+      // With nothing in front of the panel its shadows change nothing.
+      const above = { mesh: "sheet", position: [0.5, 5, 1.2], color: "#101010", rotation: [90, 0, 0] } as const
+      expect((yield* draw([above])).equals(open)).toBe(true)
+      expect((yield* draw([above], false)).equals(open)).toBe(false)
+    }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("a curved part loses its metal or clear-coat stripe on the reflected side", () =>
   Effect.gen(function* () {
     const draw = yield* prepareFlag

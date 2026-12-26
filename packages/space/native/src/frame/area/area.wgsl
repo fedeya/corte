@@ -15,6 +15,8 @@ struct AreaLight {
   right: vec3f,
   shadow: f32,
   top: vec3f,
+  // Mapped, the first of its shadow maps' views in `lamp_matrices`. Traced, the first of the
+  // boxes round what casts, `layer` of them.
   first_view: f32,
   // The light its face sends: its color times its intensity, in linear light.
   color: vec3f,
@@ -28,6 +30,8 @@ struct AreaLight {
 @group(0) @binding(17) var<storage, read> area_table: array<vec4f>;
 
 const AREA_TABLE: u32 = 64u;
+// Whether any panel's shadow is traced. A pipeline made without it holds no ray query.
+override PANEL_RAYS: bool = true;
 
 // A lobe of the table: the transform into its cosine's space, how much it reflects with a white
 // Fresnel, and the share of that its glancing term weighs.
@@ -225,15 +229,17 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, norma
     if (coat > 0.0) { coat_share = area_covered_by(lacquer, a, b, c, d); }
     if (receives && lamp.shadow > 0.0 && matte + specular_share + coat_share > 0.0) {
       let origin = receiver + surface * (0.000005 * max(length(receiver), length(middle)));
-      visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer);
-      // When the lobe is narrower than the panel, uniform samples can all
-      // miss its peak. Concentrate a second set on just that reflection.
-      if (lamp.shadow < 1.5) {
-        if (specular_share > 0.1) {
-          visibility.y = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, gloss, visibility.y);
-        }
-        if (coat_share > 0.1) {
-          visibility.z = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, lacquer, visibility.z);
+      if (!panel_open(lamp, origin)) {
+        visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer);
+        // When the lobe is narrower than the panel, uniform samples can all
+        // miss its peak. Concentrate a second set on just that reflection.
+        if (PANEL_RAYS && lamp.shadow < 1.5) {
+          if (specular_share > 0.1) {
+            visibility.y = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, gloss, visibility.y);
+          }
+          if (coat_share > 0.1) {
+            visibility.z = focused_visibility(lamp.center, lamp.right, lamp.top, at, origin, lacquer, visibility.z);
+          }
         }
       }
     }
@@ -268,7 +274,7 @@ fn panel_sample(lamp: AreaLight, i: u32, jitter: vec2f) -> vec3f {
 
 fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: vec3f) -> f32 {
   if (lamp.shadow < 1.5) {
-    return select(0.0, 1.0, visible_segment(origin, point-origin));
+    return select(0.0, 1.0, !PANEL_RAYS || visible_segment(origin, point-origin));
   }
   let side = 256u;
   let dim = textureDimensions(lamp_maps).x;
@@ -282,6 +288,60 @@ fn panel_visible(lamp: AreaLight, i: u32, point: vec3f, origin: vec3f, surface: 
   let xy = vec2f(f32(tile%columns), f32((tile/columns)%columns)) * f32(side);
   let pixel = xy + clamp((ndc.xy * vec2f(0.5,-0.5)+0.5)*f32(side),vec2f(0.5),vec2f(f32(side)-0.5));
   return textureSampleCompareLevel(lamp_maps,shadow_sampler,pixel/f32(dim),i32(tile/(columns*columns)),ndc.z-0.002*(1.0-ndc.z));
+}
+
+// Whether nothing stands between `origin` and any point of a traced panel: no caster's box touches
+// the pyramid from the point to the panel. It says so only where a plane parts them, one of the
+// pyramid's faces or one of the box's. The rays decide the rest.
+fn panel_open(lamp: AreaLight, origin: vec3f) -> bool {
+  if (!PANEL_RAYS || lamp.shadow > 1.5) { return false; }
+  let middle = lamp.center - origin;
+  let a = middle - lamp.right - lamp.top;
+  let b = middle + lamp.right - lamp.top;
+  let c = middle + lamp.right + lamp.top;
+  let d = middle - lamp.right + lamp.top;
+  // Its faces' normals, each facing out: the panel's, then its four sides'. Seen edge on, a side has
+  // no direction, and parts nothing.
+  let face = -normalize(cross(lamp.right, lamp.top));
+  let out = -sign(dot(cross(a, b), middle));
+  let sides = transpose(mat4x3f(outward(a, b, out), outward(b, c, out), outward(c, d, out), outward(d, a, out)));
+  let front = dot(face, middle);
+  let first = u32(lamp.first_view);
+  for (var i = first; i < first + u32(lamp.layer); i++) {
+    let m = lamp_matrices[i];
+    let at = m[3].xyz - origin;
+    // How far it is past each face, against the ball round the box, then the box itself.
+    let past = sides * at;
+    let ahead = dot(face, at) - front;
+    if (ahead > m[3].w || any(past > vec4f(m[3].w))) { continue; }
+    let half = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
+    let reach = abs(sides * half[0]) + abs(sides * half[1]) + abs(sides * half[2]);
+    if (ahead > dot(abs(face * half), vec3f(1.0)) || any(past > reach)
+      || box_parts(half[0], cross(half[1], half[2]), at, a, b, c, d)
+      || box_parts(half[1], cross(half[2], half[0]), at, a, b, c, d)
+      || box_parts(half[2], cross(half[0], half[1]), at, a, b, c, d)) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+// The normal of the side of a pyramid from the origin through `a` and `b`, turned by `out`.
+fn outward(a: vec3f, b: vec3f, out: f32) -> vec3f {
+  let n = cross(a, b);
+  return n * (out / max(length(n), 1e-30));
+}
+
+// Whether the pyramid from the origin to `a`, `b`, `c` and `d` is all past one of the two faces of
+// a box round `at` that face along `n`, `side` from its middle.
+fn box_parts(side: vec3f, n: vec3f, at: vec3f, a: vec3f, b: vec3f, c: vec3f, d: vec3f) -> bool {
+  let far = vec4f(dot(n, a), dot(n, b), dot(n, c), dot(n, d));
+  let low = min(0.0, min(min(far.x, far.y), min(far.z, far.w)));
+  let high = max(0.0, max(max(far.x, far.y), max(far.z, far.w)));
+  let middle = dot(n, at);
+  let reach = abs(dot(n, side));
+  return low > middle + reach || high < middle - reach;
 }
 
 // A stable sub-stratum shift breaks up bands at a moving edge. It depends

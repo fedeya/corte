@@ -319,7 +319,7 @@ impl Gpu {
         });
         let white_view = upload_texture(&device, &queue, &passes.mipmap, 1, 1, &[255, 255, 255, 255], Holds::Data);
         let white_layers = crate::store::upload_layers(&device, &queue, &passes.mipmap, 1, 1, LAYER_MAPS, &[255; 4 * LAYER_MAPS as usize]);
-        let white = material(&device, &layouts.material, &white_view, &smooth_sampler);
+        let white = crate::store::Material { opaque: true, ..material(&device, &layouts.material, &white_view, &smooth_sampler) };
         let no_points = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("no points"), contents: &[0; 32], usage: wgpu::BufferUsages::STORAGE });
         let mut card = crate::layout::SurfaceUniform::zeroed();
         card.cutoff = 0.5;

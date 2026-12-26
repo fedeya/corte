@@ -13,7 +13,7 @@ use super::{Exposure, storage, uniform};
 use crate::failure;
 use crate::gpu::{AMBIENT_BINDING, CAPTURES_BINDING, COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, LAYER_DEPTHS, Layouts, MSAA, NORMAL, common, sky_lighting};
 use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, TRANSMITS, FrameUniform, LampUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
-use crate::store::{Material, Mesh, SkyResources};
+use crate::store::{Cuts, Material, Mesh, SkyResources};
 use crate::targets::Targets;
 use crate::world::World;
 
@@ -58,25 +58,50 @@ struct Maker {
 /// A pipeline made the first time it's asked for.
 type Made = std::sync::OnceLock<wgpu::RenderPipeline>;
 
-/// Pipelines that draw things lit, in `mode`: by samples a pixel (one, then `MSAA`), on both sides
-/// or one, and by winding (counterclockwise, then mirrored).
+/// Pipelines that draw things lit, in `mode`, one for each `Way`, and each again to count layers.
 pub(super) struct Lit {
     maker: Arc<Maker>,
     mode: Mode,
-    made: [[[[Made; 2]; 2]; 2]; 2],
+    made: [[Made; Way::ALL]; 2],
+}
+
+/// How a run of things is drawn, which its pipeline is made for.
+#[derive(Clone, Copy)]
+pub(super) struct Way {
+    /// `MSAA` samples a pixel, and not one.
+    pub(super) many: bool,
+    pub(super) double_sided: bool,
+    /// Wound the other way round.
+    pub(super) mirrored: bool,
+    /// Whether a panel's shadow is traced. A shader that holds a ray query costs several times one
+    /// that doesn't, even where it traces none.
+    pub(super) traces: bool,
+    /// Whether a pixel or a sample of it can be cut away. A shader that can throw a pixel away
+    /// makes the GPU light what's hidden behind it too, rays included.
+    pub(super) cuts: bool,
+}
+
+impl Way {
+    const ALL: usize = 32;
+
+    fn index(self) -> usize {
+        [self.many, self.double_sided, self.mirrored, self.traces, self.cuts]
+            .into_iter()
+            .fold(0, |index, bit| index * 2 + usize::from(bit))
+    }
 }
 
 impl Lit {
-    /// The pipeline for `many` (0 for one sample a pixel, 1 for `MSAA`), made now if no frame has
-    /// drawn this way yet.
-    pub(super) fn get(&self, many: usize, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
-        let samples = if many == 0 { 1 } else { MSAA };
+    /// The pipeline that draws in `way`, made now if no frame has drawn this way yet.
+    pub(super) fn get(&self, way: Way) -> &wgpu::RenderPipeline {
         let counted = matches!(self.mode, Mode::Blend | Mode::Transmission) && super::timing::counting();
-        let slot = &self.made[usize::from(counted)][many][usize::from(double_sided)][usize::from(mirrored)];
+        // What's clear is blended whole or not at all, and never hides what it's drawn over.
+        let way = Way { cuts: way.cuts || self.mode != Mode::Solid, ..way };
+        let slot = &self.made[usize::from(counted)][way.index()];
         super::timing::record(|work| {
             if slot.get().is_some() { work.pipeline_hits += 1; } else { work.pipeline_misses += 1; }
         });
-        slot.get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), samples, counted))
+        slot.get_or_init(|| self.maker.pipeline(self.mode, way, counted))
     }
 }
 
@@ -89,7 +114,7 @@ pub(super) struct Pane {
 
 impl Pane {
     pub(super) fn get(&self, double_sided: bool, mirrored: bool) -> &wgpu::RenderPipeline {
-        self.made[usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, !double_sided, winding(mirrored), 1, false))
+        self.made[usize::from(double_sided)][usize::from(mirrored)].get_or_init(|| self.maker.pipeline(self.mode, Way { many: false, double_sided, mirrored, traces: true, cuts: true }, false))
     }
 }
 
@@ -164,7 +189,8 @@ impl Things {
 }
 
 impl Maker {
-    fn pipeline(&self, mode: Mode, cull: bool, front_face: wgpu::FrontFace, samples: u32, counted: bool) -> wgpu::RenderPipeline {
+    fn pipeline(&self, mode: Mode, way: Way, counted: bool) -> wgpu::RenderPipeline {
+        let samples = if way.many { MSAA } else { 1 };
         let layout = if mode == Mode::Transmission { &self.transmission } else { &self.frame };
         super::COUNTERS.pipelines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let clear = matches!(mode, Mode::Blend | Mode::Transmission);
@@ -185,7 +211,7 @@ impl Maker {
         // The faces where a one-sided thing ends are those turned away from the camera.
         let cull_mode = match mode {
             Mode::Back => Some(wgpu::Face::Front),
-            _ => cull.then_some(wgpu::Face::Back),
+            _ => (!way.double_sided).then_some(wgpu::Face::Back),
         };
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -196,7 +222,7 @@ impl Maker {
             }),
             layout: Some(layout),
             vertex: wgpu::VertexState { module: &self.vs, entry_point: Some("vs_scene"), compilation_options: Default::default(), buffers: &buffers(&vertex, &instance) },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face, cull_mode, ..Default::default() },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, front_face: winding(way.mirrored), cull_mode, ..Default::default() },
             // Depth reversed: near is 1, far 0, for precision all the way out.
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
@@ -206,7 +232,7 @@ impl Maker {
                 bias: Default::default(),
             }),
             // A cutout covers the samples its alpha does, when there are several.
-            multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: mode == Mode::Solid && samples > 1 },
+            multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: mode == Mode::Solid && way.many && way.cuts },
             fragment: Some(wgpu::FragmentState {
                 module: &self.fs,
                 entry_point: Some(match mode {
@@ -217,10 +243,13 @@ impl Maker {
                     Mode::Transmission => "fs_transmission",
                     Mode::ClearDepth => "fs_clear_depth",
                     Mode::Blend => "fs_clear",
-                    Mode::Solid if samples > 1 => "fs_scene_covered",
+                    Mode::Solid if way.many => "fs_scene_covered",
                     Mode::Solid => "fs_scene",
                 }),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[super::area::rays(way.traces), ("CUTS", f64::from(u8::from(way.cuts)))],
+                    ..Default::default()
+                },
                 targets: match mode {
                     Mode::ClearDepth => &clear_depth_targets,
                     Mode::Front => &front_targets,
@@ -251,6 +280,8 @@ pub(super) struct Batch {
     pub(super) mirrored: bool,
     pub(super) double_sided: bool,
     pub(super) transmits: bool,
+    /// Whether any of its rows reads its vertices from the palette, as a morph's, alpha included.
+    morphs: bool,
     /// The copies placed on the GPU whose rows it draws, or none for the instance buffer's.
     copies: Option<usize>,
     /// For a template row inside levels of detail, which row of how many: each view draws the
@@ -258,6 +289,11 @@ pub(super) struct Batch {
     chosen: Option<(u32, u32)>,
     first: u32,
     count: u32,
+}
+
+/// Whether a row's vertices are rows of the palette, as skin.wgsl's `place` reads them.
+fn morphs(row: &Instance) -> bool {
+    row.skin < -1.5
 }
 
 /// Where a template row's copies are drawn from: the copies it belongs to, and the run of their rows.
@@ -291,8 +327,11 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
         // need separate draws so the next pane sees the preceding one.
         let transmits = ordered && row.flags as u32 & TRANSMITS != 0;
         match batches.last_mut() {
-            Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
-            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
+            Some(last) if !transmits && !last.transmits && last.layer == layer && last.views == views && last.shader == shader && last.mesh == mesh && last.points == points && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => {
+                last.count += 1;
+                last.morphs |= morphs(row);
+            }
+            _ => batches.push(Batch { mesh, points, shader, layer, views, transmits, morphs: morphs(row), texture, normal_map, mirrored, double_sided, copies: None, chosen: None, first: index as u32, count: 1 }),
         }
     }
     for (row, copied) in copied {
@@ -304,6 +343,7 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
             layer: row.unlit as u32 / 4,
             views: row.views as u32,
             transmits: false,
+            morphs: morphs(row),
             texture: row.texture as i32,
             normal_map: row.normal_map as i32,
             mirrored: row.flags as u32 & MIRRORED != 0,
@@ -407,6 +447,8 @@ pub(super) struct Scene<'a> {
     lights: wgpu::Buffer,
     area_lights: wgpu::Buffer,
     visibility: super::visibility::Index,
+    /// Whether any panel's shadow is traced: only then do its shaders carry rays.
+    pub(super) traces: bool,
     pub(super) panel_views: Vec<crate::world::Matrix>,
     lamp_matrices: wgpu::Buffer,
     /// What casts shadows, what's solid, and what's clear, back to front.
@@ -504,8 +546,14 @@ impl<'a> Scene<'a> {
             .collect::<Result<Vec<_>>>()?;
         let mut lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
         let mapped = super::visibility::mapped_panels(exposure, meshes) > 0;
-        let (panels, panel_views) = super::area::lights(world, mapped, targets.size.lamp_size, lamp_matrices.len()/16);
-        lamp_matrices.extend(panel_views.iter().flatten());
+        let mut blockers = if mapped { Vec::new() } else { super::visibility::casters(exposure, meshes)? };
+        let boxes = super::visibility::boxes(&blockers);
+        let (panels, panel_views) = super::area::lights(world, mapped, targets.size.lamp_size, lamp_matrices.len()/16, &boxes);
+        lamp_matrices.extend(panel_views.iter().chain(&boxes).flatten());
+        let traces = panels.iter().any(|panel| panel.shadow == 1.0);
+        if !traces {
+            blockers.clear();
+        }
         Ok(Scene {
             gpu,
             world,
@@ -521,7 +569,8 @@ impl<'a> Scene<'a> {
             palette: storage(device, "palette", bytemuck::cast_slice(&captured_palette(exposure)), 64),
             patches: patch_rows(exposure),
             lights: storage(device, "lights", bytemuck::cast_slice(&uniform::lamps(world, targets.size.lamp_size)), std::mem::size_of::<LampUniform>()),
-            visibility: super::visibility::Index::new(gpu, exposure, meshes, mapped)?,
+            visibility: super::visibility::Index::new(gpu, &blockers)?,
+            traces,
             panel_views,
             area_lights: storage(device, "area lights", bytemuck::cast_slice(&panels), std::mem::size_of::<crate::layout::AreaUniform>()),
             lamp_matrices: storage(device, "lamp matrices", bytemuck::cast_slice(&lamp_matrices), 64),
@@ -654,6 +703,26 @@ impl<'a> Scene<'a> {
 
     pub(super) fn copy_draws(&self) -> &[Option<wgpu::Buffer>] {
         &self.copy_draws
+    }
+
+    /// How `batch` is drawn through `view`, with several samples a pixel when `many`. It can be cut
+    /// by the view's clip plane, its points' round cards, its shader, a morph's alpha, its mesh's or
+    /// its picture's.
+    pub(super) fn way(&self, view: &View, batch: &Batch, shader: Option<&super::program::Surface>, many: bool) -> Way {
+        Way {
+            many,
+            double_sided: batch.double_sided,
+            mirrored: batch.mirrored != view.mirrored,
+            traces: self.traces,
+            cuts: view.uniform.clip != [0.0; 4]
+                || batch.points >= 0
+                || shader.is_some_and(|shader| shader.cuts)
+                || match self.mesh(batch.mesh).map_or(Cuts::Always, |mesh| mesh.cuts) {
+                    Cuts::Never => false,
+                    Cuts::ByPicture => batch.morphs || !self.material(batch.texture).is_ok_and(|picture| picture.opaque),
+                    Cuts::Always => true,
+                },
+        }
     }
 
     /// Select a pipeline and bindings for every run, including switches back to plain materials.

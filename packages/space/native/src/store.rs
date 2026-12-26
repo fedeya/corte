@@ -10,7 +10,7 @@ use bytemuck::Zeroable;
 
 use crate::frame::mipmap::Mipmap;
 use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_POINTS, SURFACE_UNIFORM};
-use crate::layout::{LAYER_MAPS, SurfaceUniform, VERTEX_FLOATS};
+use crate::layout::{LAYER_MAPS, SurfaceUniform, VERTEX_FLOATS, Vertex};
 use crate::{failure, gpu, sky, tangents};
 
 /// What a texture holds: colors, encoded as sRGB and decoded when sampled, or numbers, as a
@@ -181,6 +181,8 @@ pub(crate) struct Material {
     pub(crate) group: wgpu::BindGroup,
     pub(crate) view: wgpu::TextureView,
     pub(crate) sampler: wgpu::Sampler,
+    /// Whether every pixel of its picture is known to be opaque.
+    pub(crate) opaque: bool,
 }
 
 pub(crate) fn material(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> Material {
@@ -192,7 +194,7 @@ pub(crate) fn material(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, vi
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
         ],
     });
-    Material { group, view: view.clone(), sampler: sampler.clone() }
+    Material { group, view: view.clone(), sampler: sampler.clone(), opaque: false }
 }
 
 /// What a mesh's surface holds of its own, as `api::Renderer::add_mesh` takes it: the textures
@@ -216,11 +218,35 @@ pub(crate) struct Surface {
     pub(crate) blend: bool,
 }
 
+/// Whether what a mesh covers can be cut away where it's drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Cuts {
+    Never,
+    /// By its picture's alpha, if it has a picture that isn't opaque.
+    ByPicture,
+    /// By its own alpha, or as a sprite's round card, which `vs_scene` tells by its vertices.
+    Always,
+}
+
+impl Cuts {
+    fn of(vertices: &[Vertex], cutoff: f32) -> Self {
+        let round = |v: &Vertex| v.joints[3] == -2.0 || v.joints[3] == -5.0;
+        if vertices.iter().any(|v| round(v) || (cutoff > 0.0 && v.color[3] != 1.0)) {
+            Self::Always
+        } else if cutoff > 0.0 {
+            Self::ByPicture
+        } else {
+            Self::Never
+        }
+    }
+}
+
 pub(crate) struct Mesh {
     pub(crate) geometry: Option<crate::frame::visibility::Geometry>,
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     pub(crate) count: u32,
+    pub(crate) cuts: Cuts,
     /// Its surface's pictures and what it says of its glow and its alpha, as the scene binds them.
     pub(crate) surface: wgpu::BindGroup,
 }
@@ -342,6 +368,7 @@ impl Stage {
         let (vertices, indices) = if make_tangents { tangents::made(vertices, indices) } else { (vertices.to_vec(), indices.to_vec()) };
         let geometry = crate::frame::visibility::Geometry::new(&gpu.device, bytemuck::cast_slice(&vertices), &indices, surface.cutoff);
         let input = geometry.usage();
+        let cuts = Cuts::of(bytemuck::cast_slice(&vertices), surface.cutoff);
         let surface = self.surface_group(gpu, surface)?;
         let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertices"),
@@ -355,7 +382,7 @@ impl Stage {
             usage: wgpu::BufferUsages::INDEX | input,
         });
         let mut meshes = self.meshes.write().map_err(|_| failure("the meshes are unusable after a panic"))?;
-        meshes.push(Mesh { geometry: Some(geometry), vertices, indices, count, surface });
+        meshes.push(Mesh { geometry: Some(geometry), vertices, indices, count, cuts, surface });
         Ok(meshes.len() as u32 - 1)
     }
 
@@ -367,7 +394,8 @@ impl Stage {
         }
         let view = upload_texture(&gpu.device, &gpu.queue, &gpu.passes.mipmap, width, height, rgba, if color { Holds::Color } else { Holds::Data });
         let sampler = if pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler };
-        let group = material(&gpu.device, &gpu.layouts.material, &view, sampler);
+        let opaque = rgba.chunks_exact(4).all(|pixel| pixel[3] == 255);
+        let group = Material { opaque, ..material(&gpu.device, &gpu.layouts.material, &view, sampler) };
         let mut materials = self.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;
         materials.push(group);
         Ok(materials.len() as u32 - 1)
@@ -410,5 +438,23 @@ impl Stage {
         let mut skies = self.skies.write().map_err(|_| failure("the skies are unusable after a panic"))?;
         skies.push(staged);
         Ok(skies.len() as u32 - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn a_mesh_is_whole_unless_its_alpha_its_picture_or_a_round_card_cuts_it() {
+        let corner = |alpha: f32, joint: f32| Vertex { color: [1.0, 1.0, 1.0, alpha], joints: [0.0, 0.0, 0.0, joint], ..Vertex::zeroed() };
+        assert_eq!(Cuts::of(&[corner(1.0, 0.0)], 0.0), Cuts::Never);
+        assert_eq!(Cuts::of(&[corner(0.0, 0.0)], 0.0), Cuts::Never, "an opaque surface reads no alpha");
+        assert_eq!(Cuts::of(&[corner(1.0, 0.0)], 0.5), Cuts::ByPicture);
+        assert_eq!(Cuts::of(&[corner(1.0, 0.0), corner(0.75, 0.0)], 0.5), Cuts::Always);
+        for round in [-2.0, -5.0] {
+            assert_eq!(Cuts::of(&[corner(1.0, round)], 0.0), Cuts::Always);
+        }
     }
 }
