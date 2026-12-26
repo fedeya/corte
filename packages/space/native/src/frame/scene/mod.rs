@@ -548,9 +548,8 @@ impl<'a> Scene<'a> {
         let mut lamp_matrices: Vec<f32> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).flat_map(|s| s.views.iter().flatten().copied()).collect();
         let ordinary = world.shadow.is_some() || !lamp_matrices.is_empty();
         let mut blockers = plan.traced(exposure, meshes)?;
-        let boxes = super::visibility::boxes(&blockers);
-        let (panels, panel_views) = super::area::lights(world, plan, targets.size.lamp_size, lamp_matrices.len()/16, &boxes);
-        lamp_matrices.extend(boxes.iter().flatten());
+        let (panels, panel_views) = super::area::lights(world, plan, targets.size.lamp_size, lamp_matrices.len()/16);
+        lamp_matrices.extend(plan.ray_bounds.iter().flatten());
         let panel_casters = (!panel_views.is_empty()).then(|| {
             lamp_matrices.extend(plan.bounds.as_deref().unwrap_or_default().iter().flatten());
             lamp_matrices.extend(panel_views.iter().flatten());
