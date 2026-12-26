@@ -32,6 +32,8 @@ export interface Part {
    * sheen color maps, as its `color` tints their pictures.
    * A `volume.density` grid uses this part's local coordinates, before placement.
    * Giving it by this part's name with `.materials` uses the same coordinates.
+   * When parts nest, an inherited grid keeps its own frame even if an outer part
+   * renames it. A new grid given by that name uses the outer part's frame.
    */
   readonly material?: PaintedMaterial & { readonly shader?: never }
   /**

@@ -1,7 +1,7 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { densityOf, bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
+import { surfacePlacement, densityOf, bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
@@ -14,7 +14,7 @@ import * as Computes from "./computes.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
-import type { Copies, Group, RectAreaLight, Thing, VolumeGrid, World } from "../world.ts"
+import type { Copies, Group, RectAreaLight, Thing, World } from "../world.ts"
 import * as Area from "./area.ts"
 import {
   type AnimationSummary,
@@ -109,17 +109,19 @@ const hex = (linear: Space.Vec3) =>
 /** A volume with its defaults, and what the renderer makes of each of its parts that isn't off. */
 const volumeOf = (
   volume: NonNullable<Space.Material["volume"]>,
-  grid: VolumeGrid | undefined,
+  density: ReturnType<typeof densityOf>,
 ): NonNullable<Optics["volume"]> => {
   const { absorption, scattering } = volume
   const coefficients = Layers.coefficientsOf(volume)
   return {
-    ...(grid && {
+    ...(density && {
       density: {
-        source: typeof grid.values === "string" ? "array" : Computes.labelOf(grid.values),
-        cells: grid.cells,
-        low: grid.low,
-        high: grid.high,
+        ...density.coordinates,
+        toObject: density.toObject.map((n) => (n === 0 ? 0 : n)),
+        source: typeof density.grid.values === "string" ? "array" : Computes.labelOf(density.grid.values),
+        cells: density.grid.cells,
+        low: density.grid.low,
+        high: density.grid.high,
       },
     }),
     ...(absorption === undefined
@@ -164,7 +166,8 @@ const inspectSurfaces = (
   const surfaces = new Map<string | undefined, boolean>()
   for (const run of runs?.success ?? [undefined]) {
     const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
-    if (part !== undefined && nodes?.[part.node]?.visible === false) continue
+    const node = part === undefined ? undefined : nodes?.[part.node]
+    if (node?.visible === false) continue
     const key = named ? run?.name : undefined
     const { call, override } = bindingOf(thing, run?.name, inherited, at)
     const outer = materialOver(override, thing.material)
@@ -256,8 +259,8 @@ const inspectSurfaces = (
             ...(call ? (["shader"] as const) : []),
           ]
         : []
-    const grid = densityOf(override, thing.material, run)?.grid
-    if (grid && typeof grid.values !== "string") computed.add(grid.values)
+    const density = densityOf(override, thing.material, run, surfacePlacement(mesh, run, node))
+    if (density && typeof density.grid.values !== "string") computed.add(density.grid.values)
     optics.push({
       at,
       copies,
@@ -270,7 +273,7 @@ const inspectSurfaces = (
       thickness,
       dispersion: resolved.dispersion,
       effectiveDispersion: amount > 0 && (thickness > 0 || m.volume !== undefined) ? resolved.dispersion : 0,
-      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume, grid), effectiveVolume: amount > 0 }),
+      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume, density), effectiveVolume: amount > 0 }),
       roughness,
       metalness,
       matte: m.matte ?? false,
@@ -487,7 +490,11 @@ export const inspectWorld =
           const piece = typeof shape === "string" && parent > 0 ? pieces.get(thing) : undefined
           if (piece !== undefined) shapes.push({ at, copies: parent, kind: "piece", ...piece })
           let nodes: ReadonlyArray<Posed> | undefined
-          if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
+          // Static rigid nodes also place density, even with no animation or edits.
+          const gridOnModel =
+            mesh?.scene &&
+            (thing.material?.volumeGrid || Object.values(thing.materials ?? {}).some((p) => p.volumeGrid))
+          if (mesh && (thing.nodes || thing.animation || gridOnModel || mesh.scene?.nodes.some((n) => n.morphs))) {
             const posed = pose(mesh, thing, at)
             if (Result.isFailure(posed)) {
               poseIssues.push(posed.failure)

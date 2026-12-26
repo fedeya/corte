@@ -4,6 +4,7 @@ import { Film, Movie, Space, Video } from "corte-video"
 import { Inter, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { prepare } from "./field-check.ts"
+import { imported, square } from "../../../tests/fixtures/gltf.ts"
 import { model } from "../../../tests/fixtures/gltf-surfaces.ts"
 
 const linear = (c: number) => ((c / 255 + 0.055) / 1.055) ** 2.4
@@ -392,17 +393,27 @@ it.effect.skipIf(!spaceReady)("keeps the named frame even when a part starts wit
     const draw = (frame: Film.FrameIndex) => Effect.flatMap(film.sceneAt(frame), look)
     const first = Film.FrameIndex.make(0)
     const optics = yield* inspect(first)
+    const grid = optics[0]?.volume?.density
+    expect(grid?.frame).toBe("part")
+    // The local z axis turns into x and local x into -z.
+    const expected = [0, 0, 1.5, 0.5, 0, 0.75, 0, 0, -1.25, 0, 0, 0]
+    for (const [i, value] of expected.entries()) expect(grid?.toObject[i]).toBeCloseTo(value, 6)
     const directImage = yield* draw(first)
     for (const index of [2, 1, 3, 5, 4, 1]) {
       const frame = Film.FrameIndex.make(index)
       const image = yield* draw(frame)
-      expect(yield* inspect(frame)).toEqual(optics)
+      const actual = yield* inspect(frame)
+      const grid = actual[0]?.volume?.density
       if (index === 3) {
+        expect(grid).toMatchObject({ frame: "object", toObject: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] })
         // The combined mesh samples along z. Its integral is one.
         expect(image.at(72, 48)[1]).toBe(128)
       } else if (index >= 4) {
+        expect(grid?.frame).toBe("part")
+        expect(grid?.toObject[3]).toBe(0.25)
         for (const x of [56, 64, 72]) expect(image.at(x - 8, 48)).toEqual(directImage.at(x, 48))
       } else {
+        expect(actual).toEqual(optics)
         expect(image.pixels).toEqual(directImage.pixels)
       }
     }
@@ -466,6 +477,50 @@ it.effect.skipIf(!spaceReady)("samples both raw layouts at corners and clips the
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps the supplying part's frame when a parent renames it for several copies", () =>
+  Effect.gen(function* () {
+    const density = field(() => 1)
+    const material = { volume: { absorption: ink, density } }
+    const inner = Space.combine([{ mesh: Space.box(), position: [1, 0, 0], material }])
+    const outer = Space.combine([{ name: "shell", mesh: inner, scale: 2, position: [0, 3, 0] }])
+    const inherited = h.mesh(outer).position([7, 0, 0])
+    const edited = inherited.materials({ shell: { volume: { density } } })
+    const film = yield* prepare(() =>
+      h.world
+        .camera(camera)
+        .children(
+          h.instances.placements([{ position: [-4, 0, 0] }, { position: [4, 0, 0] }]).children(inherited, edited),
+        ),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.optics ?? [])).toMatchObject([
+      { copies: 2, volume: { density: { frame: "part", toObject: [2, 0, 0, 2, 0, 2, 0, 3, 0, 0, 2, 0] } } },
+      { copies: 2, volume: { density: { frame: "part", toObject: [2, 0, 0, 0, 0, 2, 0, 3, 0, 0, 2, 0] } } },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("reports the glTF node, rest pose, edited pose and model fit before object placement", () =>
+  Effect.gen(function* () {
+    const mesh = yield* model((doc) => [doc.createMaterial("Ink")], { mirrored: true })
+    const scene = mesh.scene
+    const name = scene?.nodes[0]?.name
+    if (!scene || name === undefined) return yield* Effect.die("Missing rigid glTF node")
+    const fit = [2, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2, 0]
+    const pane = h.mesh({ ...mesh, scene: { ...scene, fit } }).position([9, 0, 0])
+    const volume = { absorption: ink, density: field((x) => 1 + x) }
+    const whole = pane.material({ volume })
+    const named = pane.materials({ Ink: { volume } })
+    const moved = named.nodes({ [name]: { position: [0.5, 0, 0] } })
+    const film = yield* prepare(() => h.world.camera(camera).children(whole, named, moved))
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    const fields = layout.flatMap((n) => n.optics ?? []).map((o) => o.volume?.density)
+    expect(fields[0]).toEqual(fields[1])
+    expect(fields[0]).toMatchObject({ frame: "node", node: name, toObject: [-2, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2, 0] })
+    expect(fields[2]).toMatchObject({ frame: "node", node: name, toObject: [-2, 0, 0, 1, 0, 2, 0, 1, 0, 0, 2, 0] })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("keeps a mirrored glTF node's local axis on a named edit", () =>
   Effect.gen(function* () {
     const mesh = yield* model((doc) => [doc.createMaterial("Ink").setMetallicFactor(0)], { mirrored: true })
@@ -480,5 +535,121 @@ it.effect.skipIf(!spaceReady)("keeps a mirrored glTF node's local axis on a name
     const named = yield* render(shot.children(wall, pane.materials({ Ink: { volume: { density } } })))
     expect(direct.pixels).toEqual(named.pixels)
     expect(named.at(32, 48)[1]).toBeLessThan(named.at(64, 48)[1] ?? 0)
+  }).pipe(Effect.provide(services)),
+)
+
+const unit = { low: [-0.5, -0.5, -0.5], high: [0.5, 0.5, 0.5] } as const
+const uniformGrid = (value: number) =>
+  Space.field.toGrid(Space.grid([value], { ...unit, cells: [1, 1, 1] }), { ...unit, cellSize: 0.5 })
+const absorption = { color: "#808080", distance: 1 }
+const clear = { ior: 1, roughness: 0 }
+const cube = Space.box({ width: 1, height: 1, depth: 1 })
+const studio = h.world.camera(camera).environment({ sky, light: false, antialias: false })
+const back = h.plane.geometry({ width: 5, height: 5 }).position([0, 0, -2]).material({ color: "white", unlit: true })
+
+it.effect.skipIf(!spaceReady)("reuses boolean geometry without freezing a combined surface's computed column", () =>
+  Effect.gen(function* () {
+    const film = yield* prepare((age) => {
+      const density = uniformGrid(Math.round(age * 24))
+      const mesh = Space.combine([{ mesh: cube, material: { ...clear, volume: { absorption, density } } }])
+      const pane = h.mesh(mesh)
+      return studio.children(back, pane.position([-0.75, 0, 0]), h.union(pane).position([0.75, 0, 0]))
+    })
+    const { look } = yield* skiaOver(film.assets)
+    for (const index of [2, 0, 1, 2]) {
+      const frame = Film.FrameIndex.make(index)
+      const image = yield* look(yield* film.sceneAt(frame))
+      expect(image.at(24, 48)[0]).toBe([255, 128, 61][index])
+      expect(image.at(72, 48)).toEqual(image.at(24, 48))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps an operand's grid on its triangles through each boolean and nested edits", () =>
+  Effect.gen(function* () {
+    const density = uniformGrid(1)
+    const pane = h
+      .mesh(cube)
+      .position([0.75, 0, 0])
+      .material({ ...clear, volume: { absorption, density } })
+    const center = h.group.position([-0.75, 0, 0])
+    const direct = yield* render(studio.children(back, center.children(pane)))
+    expect(direct.at(48, 48)).toEqual([128, 128, 128])
+    const solids = [
+      h.union(pane),
+      h.subtract(pane, h.mesh(cube).position([1.5, 0, 0]).scale([1, 2, 2])),
+      h.intersect(pane, h.mesh(cube).position([0.5, 0, 0]).scale([1, 2, 2])),
+      h.union(
+        h
+          .union(h.mesh(cube).material({ volume: { absorption } }))
+          .position([0.75, 0, 0])
+          .material({ ...clear, volume: { density } }),
+      ),
+      h.union(
+        h
+          .mesh(Space.combine([{ mesh: cube, name: "ink", position: [0.25, 0, 0] }]))
+          .position([0.5, 0, 0])
+          .material({ ...clear, volume: { absorption } })
+          .materials({ ink: { volume: { density } } }),
+      ),
+    ]
+    for (const [index, solid] of solids.entries()) {
+      const film = yield* prepare(() => studio.children(back, center.children(solid)))
+      const { look } = yield* skiaOver(film.assets)
+      const frame = Film.FrameIndex.make(0)
+      const { layout } = yield* Movie.inspect(film, frame)
+      const fields = layout.flatMap((n) => n.optics ?? []).flatMap((o) => o.volume?.density ?? [])
+      expect(fields).toMatchObject([{ frame: "part", toObject: [1, 0, 0, 0.75, 0, 1, 0, 0, 0, 0, 1, 0] }])
+      const image = yield* look(yield* film.sceneAt(frame))
+      expect(image.at(48, 48)).toEqual(direct.at(48, 48))
+      if (index === 1 || index === 2) expect(image.at(60, 48)).toEqual([255, 255, 255])
+    }
+    const outer = h.union(pane.material({ volume: { density: undefined } })).material({ volume: { density } })
+    const image = yield* render(studio.children(back, center.children(outer)))
+    expect(image.at(48, 48)).toEqual([255, 255, 255])
+    expect(image.at(36, 48)).toEqual([128, 128, 128])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps each rigid node of a shared glTF material when cutting its operand", () =>
+  Effect.gen(function* () {
+    const { document, node } = square()
+    const primitive = node.getMesh()?.listPrimitives()[0]
+    if (!primitive) return yield* Effect.die("Missing primitive")
+    primitive.getAttribute("POSITION")?.setArray(Float32Array.from(cube.positions))
+    primitive.getAttribute("NORMAL")?.setArray(Float32Array.from(cube.normals))
+    primitive.getIndices()?.setArray(Uint16Array.from(cube.triangles))
+    primitive.setMaterial(document.createMaterial("Ink").setMetallicFactor(0))
+    node.setName("Left").setTranslation([-0.75, 0, 0])
+    document
+      .getRoot()
+      .listScenes()[0]
+      ?.addChild(document.createNode("Right").setMesh(node.getMesh()).setTranslation([0.75, 0, 0]))
+    const mesh = yield* imported(document)
+    const pane = h
+      .mesh(mesh)
+      .position([0.25, 0, 0])
+      .material({ ...clear, transmission: 1, volume: { absorption } })
+    const paint = { volume: { density: uniformGrid(1) } }
+    const whole = pane.material(paint)
+    const direct = yield* render(studio.children(back, whole))
+    expect(direct.at(32, 48)).toEqual([128, 128, 128])
+    for (const solid of [
+      h.union(whole),
+      h.union(pane.materials({ Ink: paint })),
+      h.union(pane).materials({ Ink: paint }),
+    ]) {
+      const film = yield* prepare(() => studio.children(back, solid))
+      const { look } = yield* skiaOver(film.assets)
+      const frame = Film.FrameIndex.make(0)
+      const { layout } = yield* Movie.inspect(film, frame)
+      const fields = layout.flatMap((n) => n.optics ?? []).flatMap((o) => o.volume?.density ?? [])
+      expect(fields).toMatchObject([
+        { frame: "node", node: "Left", toObject: [1, 0, 0, -0.5, 0, 1, 0, 0, 0, 0, 1, 0] },
+        { frame: "node", node: "Right", toObject: [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0] },
+      ])
+      const image = yield* look(yield* film.sceneAt(frame))
+      for (const x of [32, 80]) expect(image.at(x, 48)).toEqual(direct.at(x, 48))
+    }
   }).pipe(Effect.provide(services)),
 )

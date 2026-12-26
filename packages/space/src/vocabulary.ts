@@ -1538,7 +1538,7 @@ const layerOver = (previous: unknown, next: unknown, key: string): Record<string
   }
   return Record.filter(merged, Predicate.isNotUndefined)
 }
-const painted = (previous: unknown, next: unknown) => {
+export const painted = (previous: unknown, next: unknown) => {
   const merged: Record<string, unknown> = fields(previous, next)
   for (const key of layerKeys) {
     const layer = layerOver(previous, next, key)

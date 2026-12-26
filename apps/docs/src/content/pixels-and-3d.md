@@ -2249,8 +2249,13 @@ world distance through it.
   its parts, in the combination's coordinates. That is why the example places the box
   first and paints the combination.
 - On an unskinned glTF drawn directly, each rigid node uses its own local coordinates,
-  including when several nodes share a material. A grid follows rigid placement.
-  It does not deform with individual joints.
+  including when several nodes share a material. This applies both to `.material`
+  and to edits by material name. A skinned primitive uses model coordinates before
+  fitting. The grid does not deform with individual joints. `Space.combine` flattens
+  the model into a part, so a grid on that part uses the flattened mesh's coordinates.
+- In `h.union`, `h.subtract` and `h.intersect`, a grid follows the operand where you
+  paint it, including nested operands and rigid glTF nodes. A grid on the outer
+  operation spans the solid. An edit by name follows the named part or node.
 
 Keep `Space.Material` props as JSON and attach the grid in the view with `Space.Paint`
 or on a `Space.Part`. A later `density: undefined` withdraws that setter's edit and
@@ -2272,10 +2277,26 @@ for light distances and shadows. Incoming light uses the same tangent-plane appr
 as a uniform volume, with the accumulated optical depth along the view ray.
 Each draw with a grid adds four bytes per sample to the GPU's triangle hierarchy, padded
 to a multiple of 16 bytes. The renderer checks computed values on the GPU.
-In `corte frame --json`, look under `optics[].volume.density` for the producing column,
-sample counts and local bounds, and under `computes` for the runs behind it. These are
-the grid bounds before clipping. Inspection does not detect clipping or run computed
-grids to check their values. Render a frame to check those samples.
+Use `corte frame` to read the grid placement. In `corte frame --json`, look under
+`optics[].volume.density`. In `Movie.inspect`, each item of `layout` can have the same
+`optics` entries. They describe the first shutter sample.
+
+- `source` names the producing column or an array. `cells` counts the samples on each
+  axis. Look under `computes` for the runs behind the field.
+- `frame` tells you where `low` and `high` were measured. `"object"` means the mesh as
+  a whole, `"part"` a placed part or boolean operand and `"node"` a rigid glTF node named by `node`.
+- `toObject` maps a point in that frame to the object before placing it in the world.
+  Read three rows of four numbers. Each row multiplied by `[x, y, z, 1]` gives one
+  coordinate. This includes nested part placements or the glTF pose and model fit.
+  Copies share this transform even when they sit in different places.
+
+For example, moving a part two units right leaves its grid bounds alone. The first
+row of `toObject` is then `[1, 0, 0, 2]` for a grid on that part and `[1, 0, 0, 0]`
+for a grid painted over the entire combination, with no other transforms.
+
+These bounds describe the grid before the mesh clips it. Even a transformed bounding
+box cannot tell which parts of the mesh a ray crosses. Inspection does not run the
+GPU to check computed values. Render a frame to check those samples.
 
 ### Programmable materials
 

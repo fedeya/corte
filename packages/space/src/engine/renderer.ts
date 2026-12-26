@@ -1,7 +1,17 @@
 import { localLighting, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
-import { densityOf, bindingOf, pieceOf, materialOver, runsOf, finishOf, packedGrid, type Run } from "./surfaces.ts"
+import {
+  surfacePlacement,
+  densityOf,
+  bindingOf,
+  pieceOf,
+  materialOver,
+  runsOf,
+  finishOf,
+  packedGrid,
+  type Run,
+} from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import * as Facing from "./facing.ts"
 import * as Groups from "./groups.ts"
@@ -814,10 +824,8 @@ const prepare = (
       const node = original.node === undefined ? undefined : transforms?.[original.node]
       if (node?.visible === false) return []
       const geometry = original.local
-      const transform =
-        node === undefined || geometry === undefined || geometry.mesh.scene?.skin !== undefined
-          ? mesh.scene?.fit
-          : localPlacement(mesh, node.matrix)
+      const runPlacement = surfacePlacement(mesh, original.own, node)
+      const { transform } = runPlacement
       if (geometry !== undefined && last?.geometry !== geometry) last = warp(geometry, node)
       const { base, warped } = geometry === undefined || last === undefined ? (common ??= warp(staged)) : last
       const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
@@ -916,7 +924,7 @@ const prepare = (
         { roughness: (piece.pictured & Finish.roughness) !== 0, metalness: (piece.pictured & Finish.metalness) !== 0 },
         !!call,
       )
-      const density = densityOf(override, thing.material, piece.own)
+      const density = densityOf(override, thing.material, piece.own, runPlacement)
       let column: number | undefined
       const participation = Shadows.participation(thing, { unlit: !!material?.unlit, blends: !!blends, transmission })
       const mode = 4 * frame.graph.layer(layer) + (participation.receive ? 0 : 2) + (material?.unlit === true ? 1 : 0)
@@ -1013,14 +1021,16 @@ const prepare = (
           if (material?.volume !== undefined) {
             frame.palette.push(...Layers.volumeRow(material.volume))
             if (density) {
-              const { grid, local } = density
+              const { grid, toObject } = density
               const problem = (message: string) => invalid(here, "materials", "volume.density", message)
               if (column === undefined) {
                 const sources = { programs: pictures.programs, buffers: frame.buffers, problem }
                 column = Computes.scalarColumn(frame, grid.cells, grid.values, sources, "volume.density")
                 frame.densities.add(column)
               }
-              const inverse = M.inverse(local ? M.compose(matrix, local) : matrix)
+              const inverse = M.inverse(
+                toObject === (transform ?? M.identity) ? matrix : M.compose(placement, toObject),
+              )
               if (!inverse.every((n) => Number.isFinite(Math.fround(n)))) {
                 throw problem("volume.density needs an invertible placement. Give every axis a nonzero scale")
               }

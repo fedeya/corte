@@ -8,7 +8,7 @@ import * as Record from "effect/Record"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Renderer from "effect/ui/Renderer"
-import { Shape, type Mesh } from "@corte/core/Space"
+import { Shape, type Mesh, type Surface } from "@corte/core/Space"
 import { isResource, placed } from "@corte/core/internal/space-engine"
 import {
   drawnIn,
@@ -22,19 +22,28 @@ import {
 import { build } from "@corte/geometry/internal/build"
 import * as V from "@corte/runtime/Vector"
 import * as M from "../engine/math.ts"
-import { bakedDensity, bakedThickness } from "../engine/surfaces.ts"
-import { model } from "../engine/resources.ts"
+import { pose } from "../engine/pose.ts"
+import {
+  bakedDensity,
+  bakedThickness,
+  runsOf,
+  surfaceOf,
+  surfacePlacement,
+  type DensityPlacement,
+} from "../engine/surfaces.ts"
+import { fingerprint, model } from "../engine/resources.ts"
 import { texturesTag } from "../drawings.ts"
 import { isCall } from "../shader.ts"
 import { kernel, evaluate, type Cut, type Operation, type Problem, type Tree } from "../internal/solids.ts"
 import { movesIssue } from "../solids.ts"
-import { besideTag, solidTag } from "../vocabulary.ts"
+import { besideTag, painted, solidTag } from "../vocabulary.ts"
 import * as Space from "../world.ts"
 import { meshWithMaterials } from "./materials.ts"
 import type { WorldResources } from "./resources.ts"
 
 // What paints an operand's faces, as the builders hold it: the nearer an operand, the more it says.
 interface Paint {
+  readonly operand?: M.Affine
   readonly material?: unknown
   readonly materials?: Readonly<Record<string, unknown>>
   readonly shadow?: unknown
@@ -43,7 +52,7 @@ interface Paint {
 }
 interface Leaf {
   readonly mesh: Mesh
-  /** What the mesh came from, as a key: equal keys and placements are equal leaves. */
+  /** Key for geometry and surface boundaries, independent of this frame's paint. */
   readonly source: string
   readonly matrix: M.Affine
   readonly paint: Paint
@@ -53,16 +62,22 @@ interface Leaf {
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
 const participation = (value: unknown) => (typeof value === "boolean" ? { cast: value } : value)
-const over = (outer: Paint, props: ElementNode["props"]): Paint => {
+const suppliesDensity = (paint: unknown) =>
+  Predicate.hasProperty(paint, "volume") &&
+  Predicate.hasProperty(paint.volume, "density") &&
+  paint.volume.density !== undefined
+
+const over = (outer: Paint, props: ElementNode["props"], matrix?: M.Affine): Paint => {
   const material = props["material"]
   const named = props["materials"]
   const shadow = props["shadow"]
   return {
     ...outer,
-    ...(material === undefined ? {} : { material: fields(outer.material, material) }),
+    ...(material === undefined ? {} : { material: painted(outer.material, material) }),
+    ...(matrix && suppliesDensity(material) ? { operand: matrix } : {}),
     ...(!Predicate.isObject(named)
       ? {}
-      : { materials: outer.materials === undefined ? named : Record.union(outer.materials, named, fields) }),
+      : { materials: outer.materials === undefined ? named : Record.union(outer.materials, named, painted) }),
     // A boolean edits casting alone, as .shadow does on a part, and an object edits each choice.
     ...(shadow === undefined
       ? {}
@@ -109,13 +124,68 @@ const place = (mesh: Mesh, matrix: M.Affine): Mesh => {
       triangles[index + 2] = second
     }
   }
+  return { ...mesh, positions, normals, triangles }
+}
+
+// Manifold needs the surface boundaries, never the pictures, grid programs or samples.
+// Reusing a mesh also reuses the fingerprint of just these geometry inputs.
+const geometries = new WeakMap<Mesh, Mesh>()
+const geometryOf = (mesh: Mesh): Mesh => {
+  const known = geometries.get(mesh)
+  if (known) return known
   const { tangents: _, scene: __, surfaces, ...kept } = mesh
-  const placed = surfaces?.map(({ thicknessTransform, ...surface }) => ({
-    ...surface,
-    ...bakedThickness(matrix, surface.material, thicknessTransform),
-    ...bakedDensity(matrix, surface),
-  }))
-  return { ...kept, positions, normals, triangles, ...(placed === undefined ? {} : { surfaces: placed }) }
+  const geometry = { ...kept, ...(surfaces && { surfaces: surfaces.map(({ triangles }) => ({ triangles })) }) }
+  geometries.set(mesh, geometry)
+  return geometry
+}
+
+// Flattened glTF positions already include the node and fit. Keep those frames
+// for the surfaces painted in node coordinates, even across a shared material.
+const nodeSurfaces = (
+  mesh: Mesh,
+  matrix: M.Affine,
+  paint: Paint,
+  own: boolean,
+  at: string,
+): Result.Result<Mesh, string> => {
+  const named = (name?: string) => name !== undefined && suppliesDensity(paint.materials?.[name])
+  if (!mesh.scene || !(own || mesh.surfaces?.some((s) => named(s.name)))) return Result.succeed(mesh)
+  const runs = runsOf(mesh)
+  if (Result.isFailure(runs)) return Result.fail(runs.failure)
+  const posed = pose(mesh, {}, at)
+  if (Result.isFailure(posed)) return Result.fail(posed.failure.issue)
+  const scene = mesh.scene
+  const surfaces = runs.success.map((run) => {
+    const surface = surfaceOf(run)
+    if (!own && !named(run.name)) return surface
+    const part = run.part === undefined ? undefined : scene.parts[run.part]
+    const placed = part === undefined ? undefined : posed.success.nodes[part.node]
+    const { node, transform } = surfacePlacement(mesh, run, placed)
+    return node === undefined || !transform
+      ? surface
+      : { ...surface, bakedNode: { node, toObject: M.compose(matrix, transform) } }
+  })
+  return Result.succeed({ ...mesh, surfaces })
+}
+
+// The cut keeps triangle counts in operand order, including surfaces cut down to zero.
+// Bind the current frame's surfaces after every cache lookup, including a miss.
+const paintedPiece = (piece: Mesh, leaf: Leaf): Mesh => {
+  const { operand } = leaf.paint
+  if (!piece.surfaces && !operand) return piece
+  const counts = piece.surfaces ?? [{ triangles: piece.triangles.length / 3 }]
+  const surfaces = counts.map(({ triangles }, index) => {
+    const original: (Surface & DensityPlacement) | undefined = leaf.mesh.surfaces?.[index]
+    const { thicknessTransform, ...surface } = original ?? { triangles }
+    return {
+      ...surface,
+      triangles,
+      ...bakedThickness(leaf.matrix, surface.material, thicknessTransform),
+      ...bakedDensity(leaf.matrix, surface),
+      ...(operand && !surface.bakedNode ? { operandTransform: operand } : {}),
+    }
+  })
+  return { ...piece, surfaces }
 }
 
 const usesVertices = (paint: unknown) =>
@@ -143,7 +213,7 @@ const piecesOf = (tree: Tree, leaves: ReadonlyArray<Leaf>) =>
     const result = evaluate(
       top,
       tree,
-      leaves.map(({ mesh, matrix }) => place(mesh, matrix)),
+      leaves.map(({ mesh, matrix }) => place(geometryOf(mesh), matrix)),
       trace,
     )
     made.set(key, result)
@@ -216,7 +286,7 @@ const gather = Effect.fnUntraced(function* (
         node.children,
         here,
         placedMatrix,
-        over(paint, node.props),
+        over(paint, node.props, placedMatrix),
         leaves,
         refs,
         inner,
@@ -252,6 +322,7 @@ const gather = Effect.fnUntraced(function* (
     if (reflections === "mirror" || (Predicate.isObject(reflections) && reflections["kind"] === "mirror")) {
       return yield* operandError(node, here, `${name}: a solid isn't a flat mirror. Use "sky" or "surroundings"`)
     }
+    const applied = over(paint, node.props, placedMatrix)
     const source = node.props["mesh"]
     let mesh: Mesh
     let key: string
@@ -267,8 +338,10 @@ const gather = Effect.fnUntraced(function* (
       }
       const moving = movesIssue(value)
       if (moving !== undefined) return yield* operandError(node, here, `${name}: h.mesh: ${moving}`)
-      mesh = value
-      key = source.name
+      const bound = nodeSurfaces(value, placedMatrix, applied, suppliesDensity(node.props["material"]), here)
+      if (Result.isFailure(bound)) return yield* operandError(node, here, `${name}: h.mesh: ${bound.failure}`)
+      mesh = bound.success
+      key = "mesh/" + fingerprint(geometryOf(mesh))
       label = "h.mesh"
     } else {
       const decoded = decodeShape(source)
@@ -304,7 +377,7 @@ const gather = Effect.fnUntraced(function* (
       mesh,
       source: key,
       matrix: placedMatrix,
-      paint: over(paint, node.props),
+      paint: applied,
       label: path + label,
       at: ownerOf(node) ?? here,
     })
@@ -344,13 +417,14 @@ export const solidPart = Effect.fnUntraced(function* (node: ElementNode, at: str
   const unknown = unnamed(props, leaves)
   if (unknown !== undefined) return yield* treeError(`${name}: ${unknown}`, at)
   const things: Array<Space.Thing> = []
-  for (const [index, { mesh: piece, vertices }] of pieces.entries()) {
+  for (const [index, { mesh: cut, vertices }] of pieces.entries()) {
     const leaf = leaves[index]
     // A piece of no triangles draws nothing and is still listed, so a cutter that misses shows.
     if (leaf === undefined) continue
     // A name the boolean paints reaches the pieces that have it; an operand's own names are its own.
+    const piece = paintedPiece(cut, leaf)
     const names = namesOf(piece)
-    const { materials, ...paint } = leaf.paint
+    const { materials, operand: _, ...paint } = leaf.paint
     const reaching = materials === undefined ? undefined : Record.filter(materials, (_, surface) => names.has(surface))
     const value = yield* meshWithMaterials(
       refs,
