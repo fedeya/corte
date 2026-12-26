@@ -701,6 +701,8 @@ type Repeated<
    * One copy of its children for each row, in order: each a `Space.Instance`, its placement in the
    * batch's group, a `tint` that multiplies its colors in linear light and an `opacity` that fades
    * its surfaces and dims its lamps. With `.variants`, each row's `variant` names the version it shows.
+   * A `key` says which copy a row is, as an element's does among its siblings, so it stays the same
+   * copy wherever its row moves in the list. Without one, a copy is known by its row's index.
    */
   placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
     rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,

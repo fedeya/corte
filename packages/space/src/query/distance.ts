@@ -6,7 +6,7 @@ import * as M from "../engine/math.ts"
 import { combine } from "../meshes.ts"
 import { solidError, solidPieces } from "../solids.ts"
 import * as Geometry from "./geometry.ts"
-import type { Copy } from "./parts.ts"
+import { type Copy, keysOf } from "./parts.ts"
 import { placedCopies } from "./query.ts"
 
 /**
@@ -203,7 +203,7 @@ export const distanceField = Effect.fn("Space.distanceField")(function* (
   if (!copies.length) return yield* problem({ _tag: "Empty" }, "give at least one visible closed solid")
   const pieces = yield* solidPieces({ operation: "union", operands: copies.map((_, i) => i) }, copies.map(placed)).pipe(
     Effect.mapError((issue) =>
-      solidError(issue, (i) => `Space.distanceField part ${i} ${copies[i]?.keys.join("/") ?? ""}`),
+      solidError(issue, (i) => `Space.distanceField part ${i} ${keysOf(copies[i]?.path ?? []).join("/")}`),
     ),
   )
   const mesh = combine(pieces.map((mesh) => ({ mesh })))
@@ -254,7 +254,7 @@ export const distanceField = Effect.fn("Space.distanceField")(function* (
       offset += piece.triangles.length / 3
       return face < offset
     })
-    const keys = copies[part]?.keys ?? []
+    const keys = keysOf(copies[part]?.path ?? [])
     return yield* problem(
       { _tag: "Underresolved", triangle: face, suggestedCellSize: cellSize / 2, keys },
       `triangle ${face} of the union (${keys.join("/") || "part " + part}) has no samples on both sides. Reduce cellSize below ${cellSize}`,

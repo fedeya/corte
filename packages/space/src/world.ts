@@ -1,5 +1,6 @@
 import { Layer } from "./pass.ts"
 import * as Detail from "./engine/detail.ts"
+import * as Groups from "./engine/groups.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
@@ -471,6 +472,13 @@ export type Thing<Names extends string = string> =
  */
 export const Instance = Schema.Struct({
   ...placed,
+  /**
+   * Which copy this row is, whatever its place in the list: reorder the rows, or add one before it,
+   * and it's still the same copy. No other row of the batch has it, whichever variant it shows.
+   * Without one, a copy is known by its row's index. `Space.Hit` gives it in its `rows`. A shader's
+   * instance attributes go by index: make them from the same sorted list as the rows.
+   */
+  key: Schema.optionalKey(Schema.String),
   variant: Schema.optionalKey(Schema.NonEmptyString),
   tint: Schema.optionalKey(Tint),
   /** Additional degrees of camera-relative roll for every sprite in this copy. */
@@ -575,8 +583,12 @@ interface Reflecting {
 const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
 /** One version of a part in a group's `levels`. See `Space.DetailLevel`. @category worlds */
 export const DetailLevel = Schema.Struct({ pictureHeight: Schema.optionalKey(Positive), things: parts })
-const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
-const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
+const single = Schema.Array(Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })).check(
+  Groups.distinctKeys,
+)
+const selected = Schema.Array(Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })).check(
+  Groups.distinctKeys,
+)
 const reflecting = { reflections: Schema.optionalKey(Reflections), ambient: Schema.optionalKey(Ambient) }
 export const Group: Schema.Codec<Group> = Schema.Union([
   // Before rows, which would otherwise take copies as a group with excess fields.
@@ -591,14 +603,14 @@ export const Group: Schema.Codec<Group> = Schema.Union([
     ...placed,
     ...reflecting,
     things: parts,
-    placements: Schema.optionalKey(Schema.Array(single)),
+    placements: Schema.optionalKey(single),
     copies: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     ...placed,
     ...reflecting,
     variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
-    placements: Schema.Array(selected),
+    placements: selected,
     copies: Schema.optionalKey(Schema.Never),
   }).check(
     Schema.makeFilter(({ placements, variants }) =>
@@ -815,7 +827,9 @@ export type Sky<Panoramas extends string | Texture | Assets.ImageFile | Panorama
 const LampNodes = Schema.Struct({
   mesh: Schema.NonEmptyString,
   names: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  groups: Schema.Array(Schema.Struct({ ...placed, placements: Schema.optionalKey(Schema.Array(Instance)) })),
+  groups: Schema.Array(
+    Schema.Struct({ ...placed, placements: Schema.optionalKey(Schema.Array(Instance).check(Groups.distinctKeys)) }),
+  ),
   ...Pose.fields,
 })
 
