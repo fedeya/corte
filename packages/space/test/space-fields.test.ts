@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, it } from "@effect/vitest"
-import { Array as Arr, Effect, flow, pipe } from "effect"
+import { Array as Arr, Effect, flow, pipe, Schema } from "effect"
 import { Film, Movie, Space } from "corte-video"
 import { services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
@@ -201,7 +201,7 @@ it("preserves explicit component counts in stored grid options", () => {
     outputs: { speed: { size: 1 } },
     wgsl: Space.wgsl`output.speed = length(${input.load}(vec3u(0)) + ${frames.load}(0u, vec3u(0)));`,
   })
-  const one: { readonly size?: 1 } = { size: 1 }
+  const one = Schema.Struct({ size: Schema.optionalKey(Schema.Literal(1)) }).make({ size: 1 })
   const scalar = Space.grid(new Float32Array(8), { cells: layout.cells, low: origin, high: layout.high, ...one })
   const scalarShape = { dimensions: 3, ...one } as const
   expectTypeOf(scalar.size).toEqualTypeOf<1>()
