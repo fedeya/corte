@@ -1262,7 +1262,16 @@ const surfacesOf = (things: Instances["base"], meshes: Meshes, pictures: Picture
           return false
         }
         const staged = meshes.get(part.mesh)
-        if (part.material?.shader || Object.values(part.materials ?? {}).some((value) => value.shader)) return false
+        // The retained pass has no shot columns or palette. A grid can come
+        // from the object, a named edit or the mesh itself.
+        if (
+          part.material?.shader ||
+          part.material?.volumeGrid ||
+          Object.values(part.materials ?? {}).some((value) => value.shader || value.volumeGrid) ||
+          staged?.pieces.some((piece) => piece.own?.volumeGrid)
+        ) {
+          return false
+        }
         if (part.deformation !== undefined || staged === undefined || staged.mesh.scene !== undefined) {
           return false
         }

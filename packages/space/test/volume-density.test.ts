@@ -673,3 +673,19 @@ it.effect.skipIf(!spaceReady)("attenuates an opaque panel-lit contact through sa
     expect(empty.at(48, 48)).toEqual(plain.at(48, 48))
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("binds density columns before drawing a perspective view with static placements", () =>
+  Effect.gen(function* () {
+    const volume = { absorption, density: uniformGrid(1) }
+    const shot = studio.camera({ position: [0, 0, 4], projection: { kind: "perspective", fov: 45 } })
+    const named = Space.combine([{ mesh: cube, name: "ink", material: { ...clear, volume: { absorption } } }])
+    for (const pane of [
+      h.mesh(cube).material({ ...clear, volume }),
+      h.mesh(named).materials({ ink: { volume } }),
+      h.mesh(Space.combine([{ mesh: cube, material: { ...clear, volume } }])),
+    ]) {
+      const image = yield* render(shot.children(back, pane))
+      expect(image.at(48, 48)).toEqual([128, 128, 128])
+    }
+  }).pipe(Effect.provide(services)),
+)
