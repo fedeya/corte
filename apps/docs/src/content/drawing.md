@@ -879,9 +879,22 @@ Raster footage holds each original picture from its presentation time until the 
 
 Copy a time from `corte find`. The text gives source times in a form you can paste into a clip, with up to nine decimal places. At 60 fps, `from: "2.183333333 seconds"` starts on picture 131. Rounding to `"2.183 seconds"` starts one picture earlier. In JSON the same times are numbers in seconds. Convert them with `Duration.seconds` before passing them to the film.
 
-A text occurrence runs from `start` up to but excluding `end`, so use those values as `from` and `to`. For `--changes`, `end` is the **start of the last changed picture**. Using it as `to` leaves that picture out. Both kinds of times follow the file's presentation timestamps, even at a variable rate.
+A text occurrence and a run of changes both include the first and last indices in `frames`. Copy `start` and `end` into `from` and `to` to include both pictures. The exclusive `end` is the next picture's presentation time or the end of the picture track. If neither is known, the result omits `end`. Check for it before trimming. Leaving out `to` plays to the end of the file, which can include more sound.
 
-For example, in the 120 fps dial from `benchmarks/footage`, the corner lights up on picture 62 and goes dark again on 63. Run `corte find benchmarks/footage/regular.mp4 --changes --region 30x30+0+0` after generating the recording. The two changes are consecutive. Use the start of the return to dark as the exclusive cut to isolate the flash for one frame at 30 fps.
+For `--changes`, `start` is when the first changed picture begins and `lastStart` is when the last one begins. For a single change at 1.04 seconds lasting until 1.08, both starts are 1.04 and `end` is 1.08. **Migration** — use `lastStart` wherever you previously read the start of the last changed picture from `end`. With `--footage`, read these fields on `change.video`. The outer `frame` belongs to the film.
+
+```ts
+import { Assets, Footage } from "corte-video"
+import { Duration, Effect } from "effect"
+
+export const playChange = (file: Assets.VideoFile, change: { readonly start: number; readonly end?: number }) =>
+  Effect.gen(function* () {
+    if (change.end === undefined) return yield* Effect.fail(new Error("Choose an out point for this change"))
+    return yield* Footage.play(file, { from: Duration.seconds(change.start), to: Duration.seconds(change.end) })
+  })
+```
+
+For example, in the 120 fps dial from `benchmarks/footage`, the corner lights up on picture 62 and goes dark again on 63. Run `corte find benchmarks/footage/regular.mp4 --changes --region 30x30+0+0` after generating the recording. The two changes are consecutive. The full run ends at 0.533333333 seconds and includes the first dark picture. Use its `lastStart` of 0.525 seconds as the exclusive cut to isolate the flash for one frame at 30 fps.
 
 ```ts
 import { Assets, Footage } from "corte-video"

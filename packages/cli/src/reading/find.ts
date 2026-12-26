@@ -76,9 +76,11 @@ export const step = (previous: Uint8Array, next: Uint8Array, width: number): Ste
 export const Change = Schema.Struct({
   /** The video's time of its first changed frame, in seconds. */
   start: Schema.Finite,
-  /** The video's time of its last changed frame. */
-  end: Schema.Finite,
-  /** Its first and last frames, counted from 0 in the order the file has them. */
+  /** When its last changed picture starts, in source seconds. Previously called end. */
+  lastStart: Schema.Finite,
+  /** Exclusive source out point after the last changed picture. Absent if unknown. */
+  end: Schema.optionalKey(Schema.Finite),
+  /** Inclusive first and last indices, counted from 0 in file presentation order. */
   frames: Schema.Tuple([Schema.Int, Schema.Int]),
   /** The most of the region one of its frames changed, from 0 to 1. */
   share: Schema.Finite,
@@ -119,14 +121,23 @@ const union = (one: Box, other: Box): Box => ({
 export const areasOf = (steps: ReadonlyArray<Step>, scan: Scan): ReadonlyArray<Box | undefined> =>
   steps.map((step) => (step.box === undefined ? undefined : unscaled(step.box, scan)))
 
+// A change and a text occurrence cover all their frames, including the last.
+// At the end of the track there may be no known out point to copy.
+const outPoint = (times: ReadonlyArray<number>, last: number, end: number | undefined) => {
+  const after = times[last + 1] ?? end
+  return after === undefined ? {} : { end: sourceSeconds(after) }
+}
+
 /**
  * The runs of frames in which the region changed: `steps[i]` is how frame `i` differs from frame
- * `i - 1` (the first frame's is nothing changed), `times[i]` its time.
+ * `i - 1` (the first frame's is nothing changed), `times[i]` its time. The optional
+ * track end closes a run that includes the file's last picture.
  */
 export const changesOf = (
   steps: ReadonlyArray<Step>,
   times: ReadonlyArray<number>,
   scan: Scan,
+  end?: number,
 ): ReadonlyArray<Change> => {
   const total = scan.width * scan.height
   const changes: Array<Change> = []
@@ -135,7 +146,8 @@ export const changesOf = (
     if (open === undefined) return
     changes.push({
       start: sourceSeconds(times[open.first] ?? 0),
-      end: sourceSeconds(times[open.last] ?? 0),
+      lastStart: sourceSeconds(times[open.last] ?? 0),
+      ...outPoint(times, open.last, end),
       frames: [open.first, open.last],
       share: Math.round(open.share * 10_000) / 10_000,
       box: unscaled(open.box, scan),
@@ -275,11 +287,10 @@ export const occurrencesOf = (
   const done: Array<Occurrence> = []
   let open: Array<{ line: string; first: number; last: number; box: Box; confidence: number }> = []
   const finish = (entry: (typeof open)[number]) => {
-    const after = times?.[entry.last + 1] ?? end
     done.push({
       line: entry.line,
       ...(times === undefined ? {} : { start: sourceSeconds(times[entry.first] ?? 0) }),
-      ...(times === undefined || after === undefined ? {} : { end: sourceSeconds(after) }),
+      ...(times === undefined ? {} : outPoint(times, entry.last, end)),
       frames: [entry.first, entry.last],
       box: rounded(entry.box),
       confidence: thousandth(entry.confidence),
@@ -621,10 +632,10 @@ const boxText = ({ left, top, right, bottom }: Box) => `[${left}, ${top}, ${righ
 export const describeChange = (change: Change, where = boxText(change.box)) => {
   const { before, after } = change.brightness
   const shift = after - before > 0.05 ? ", lighter after" : before - after > 0.05 ? ", darker after" : ""
-  const when =
-    change.frames[0] === change.frames[1]
-      ? `at ${seconds(change.start)} (frame ${change.frames[0]})`
-      : `from ${seconds(change.start)} to ${seconds(change.end)} (frames ${change.frames[0]}–${change.frames[1]})`
+  const [first, last] = change.frames
+  const frames = first === last ? `frame ${first}` : `frames ${first}–${last}`
+  const until = change.end === undefined ? "" : ` to ${seconds(change.end)} exclusive`
+  const when = `from ${seconds(change.start)}${until} (${frames}, lastStart ${seconds(change.lastStart)})`
   return `changes ${when}: ${(change.share * 100).toFixed(2)}% of the region, in ${where}${shift}`
 }
 

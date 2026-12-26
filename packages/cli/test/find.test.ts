@@ -43,11 +43,24 @@ describe("corte find", () => {
     // Scanned at half size: boxes come back in the picture's pixels.
     const changes = Find.changesOf(stepsOf(frames, 40), times, { region: box(10, 0, 90, 40), width: 40, height: 20 })
     expect(changes).toEqual([
-      expect.objectContaining({ start: 0.2, end: 0.2, frames: [3, 3], box: box(18, 8, 30, 16) }),
+      expect.objectContaining({ start: 0.2, lastStart: 0.2, end: 0.24, frames: [3, 3], box: box(18, 8, 30, 16) }),
       // The box moving two frames running: one change from its first to its last.
-      expect.objectContaining({ start: 0.28, end: 0.32, frames: [5, 6], box: box(18, 8, 38, 16) }),
+      expect.objectContaining({ start: 0.28, lastStart: 0.32, end: 0.36, frames: [5, 6], box: box(18, 8, 38, 16) }),
     ])
     expect(changes[0]?.brightness.after).toBeLessThan(changes[0]?.brightness.before ?? 0)
+  })
+
+  it("leaves the out point off a last change with no known end", () => {
+    const steps = stepsOf([gray(20, 10, 0), gray(20, 10, 255)], 20)
+    const scan = { region: box(0, 0, 20, 10), width: 20, height: 10 }
+    const [change] = Find.changesOf(steps, [0, 1.04], scan)
+    if (!change) return expect.fail("missing change")
+    expect(change).not.toHaveProperty("end")
+    expect(change.lastStart).toBe(1.04)
+    expect(Find.describeChange(change)).toContain("from 1.040 seconds (frame 1, lastStart 1.040 seconds)")
+    const [known] = Find.changesOf(steps, [0, 1.04], scan, 1.08)
+    if (!known) return expect.fail("missing final change")
+    expect(Find.describeChange(known)).toContain("from 1.040 seconds to 1.080 seconds exclusive")
   })
 
   it("leaves out what moves a gray level less than a video's noise, or fewer pixels than a blink", () => {
@@ -60,7 +73,15 @@ describe("corte find", () => {
 
   it("reads a text once a still run, and at most ten times a second", () => {
     const changes: ReadonlyArray<Find.Change> = [
-      { start: 1, end: 1, frames: [25, 25], share: 0.1, box: box(0, 0, 1, 1), brightness: { before: 1, after: 1 } },
+      {
+        start: 1,
+        lastStart: 1,
+        end: 1.04,
+        frames: [25, 25],
+        share: 0.1,
+        box: box(0, 0, 1, 1),
+        brightness: { before: 1, after: 1 },
+      },
     ]
     const times = Array.from({ length: 50 }, (_, index) => index / 25)
     expect(Find.stillRuns(changes, times)).toEqual([
@@ -204,7 +225,8 @@ describe("corte find", () => {
     ])
     const change: Find.Change = {
       start: 0.1,
-      end: 0.1,
+      lastStart: 0.1,
+      end: 0.2,
       frames: [2, 2],
       share: 0.01,
       box: box(5, 5, 6, 6),
@@ -505,7 +527,7 @@ describe("corte find", () => {
     const shown = Array.from({ length: 20 }, (_, frame) => ({ frame, source: frame, time: frame / 10, placement }))
     const change = (frames: readonly [number, number], at: Find.Box): Find.Change => ({
       start: 0,
-      end: 0,
+      lastStart: 0,
       frames,
       share: 0.01,
       box: at,
@@ -568,7 +590,7 @@ describe("corte find", () => {
     }
     const change = (frames: readonly [number, number], at: Find.Box): Find.Change => ({
       start: 0,
-      end: 0,
+      lastStart: 0,
       frames,
       share: 0.01,
       box: at,

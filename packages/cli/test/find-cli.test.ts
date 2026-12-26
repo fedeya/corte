@@ -122,7 +122,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           frames: 75,
           rate: { steady: false },
           changes: [
-            { start: 1.04, frames: [26, 26], box: first },
+            { start: 1.04, lastStart: 1.04, end: 1.08, frames: [26, 26], box: first },
             { start: 2.32, frames: [50, 50], box: second },
           ],
           warnings: [expect.stringContaining("didn't come evenly")],
@@ -145,7 +145,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           ok: true,
           footage: { name: "Recording", width: 320, height: 180 },
           changes: [
-            { frame: 32, box: halved, video: { frames: [26, 26] } },
+            { frame: 32, box: halved, video: { start: 1.04, lastStart: 1.04, end: 1.08, frames: [26, 26] } },
             { frame: 70, box: halvedSecond, video: { frames: [50, 50] } },
           ],
         })
@@ -212,7 +212,13 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const beyond = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         expect(beyond.answer).toMatchObject({
           ok: true,
-          changes: [{ frame: 32, box: { ...halved, left: 420, right: 450 }, video: { frames: [26, 26] } }],
+          changes: [
+            {
+              frame: 32,
+              box: { ...halved, left: 420, right: 450 },
+              video: { start: 1.04, lastStart: 1.04, end: 1.08, frames: [26, 26] },
+            },
+          ],
         })
         expect(beyond.answer).toHaveProperty("changes.length", 1)
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
@@ -259,7 +265,15 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
       const late = yield* corte(folder, ["find", "late.mp4", "--changes", "--region", "100x100+1+1"])
       expect(late.answer).toMatchObject({
         ok: true,
-        changes: [{ start: 1.04, frames: [26, 26], box: { left: 40, top: 40, right: 100, bottom: 70 } }],
+        changes: [
+          {
+            start: 1.04,
+            lastStart: 1.04,
+            end: 1.08,
+            frames: [26, 26],
+            box: { left: 40, top: 40, right: 100, bottom: 70 },
+          },
+        ],
       })
       // Frames cut at an odd place and size come out that size, every one asked for.
       const media = yield* Media.probe(`${folder}/late.mp4`)
@@ -470,7 +484,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         "-f",
         "lavfi",
         "-i",
-        "color=white:s=64x36:r=10:d=0.4",
+        "color=white:s=64x36:r=10:d=0.4,drawbox=x=0:y=0:w=30:h=30:color=black:t=fill:enable='gte(n,3)'",
         "-vf",
         "setpts='N+7*gte(N,3)'",
         "-fps_mode",
@@ -487,6 +501,8 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
       const [hit] = Find.occurrencesOf(reads, "End", times, end)
       expect(hit?.end).toBe(1.1)
       expect(hit?.end).toBe(media.seconds)
+      const tail = yield* corte(folder, ["find", "tail.mkv", "--changes"])
+      expect(tail.answer).toMatchObject({ changes: [{ start: 1, lastStart: 1, end: 1.1, frames: [3, 3] }] })
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -546,20 +562,24 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
             answer.answer,
           )
           const [change] = changes
-          if (!change || occurrence.start === undefined || occurrence.end === undefined) {
+          if (!change || change.end === undefined || occurrence.start === undefined || occurrence.end === undefined) {
             return expect.fail("missing times")
           }
           expect(change.frames).toEqual([131, 133])
           expect(occurrence.frames).toEqual([131, 132])
-          expect([change.start, change.end]).toEqual([occurrence.start, occurrence.end])
-          if (!variable) expect([change.start, change.end]).toEqual([2.183333333, 2.216666667])
-          const text = yield* spans(Find.describeOccurrence(found))
-          expect(yield* spans(Find.describeChange(change))).toEqual(text)
+          expect([change.start, change.lastStart]).toEqual([occurrence.start, occurrence.end])
+          expect([change.start, change.lastStart, change.end]).toEqual(
+            variable ? [2.183416667, 2.220666667, 2.237333333] : [2.183333333, 2.216666667, 2.233333333],
+          )
+          const description = Find.describeChange(change)
+          const last = yield* copy(/lastStart ([\d.]+ seconds)/.exec(description)?.[1])
           const file = Assets.video("Replay", path)
-          for (const trim of [
-            text,
-            { from: Duration.seconds(occurrence.start), to: Duration.seconds(occurrence.end) },
-          ]) {
+          for (const [trim, final] of [
+            [yield* spans(Find.describeOccurrence(found)), 132],
+            [{ from: Duration.seconds(occurrence.start), to: Duration.seconds(occurrence.end) }, 132],
+            [yield* spans(description), 133],
+            [{ from: Duration.seconds(change.start), to: Duration.seconds(change.end) }, 133],
+          ] as const) {
             const prepared = yield* Film.prepare(
               Film.make({
                 video: { width: 64, height: 36, fps: 60 },
@@ -586,8 +606,10 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
                 return (yield* source.frameAt(Duration.seconds(node.time))).index
               }),
             )
-            expect(shown).toEqual([131, 132])
-            expect((yield* source.frameAt(trim.to)).index).toBe(133)
+            expect(shown).toEqual([131, final])
+            expect((yield* source.frameAt(trim.to)).index).toBe(final + 1)
+            expect((yield* source.frameAt(last)).index).toBe(133)
+            expect((yield* source.frameAt(Duration.seconds(change.lastStart))).index).toBe(133)
           }
         }
       }).pipe(Effect.scoped, Effect.provide(services)),
@@ -619,7 +641,10 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           film.replace("{ gain: 0 }", '{ gain: 0, rate: 0.25, to: "1 second" }'),
         )
         const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
-        expect(through.answer).toMatchObject({ ok: true, changes: [expect.objectContaining({ frame: 62 })] })
+        expect(through.answer).toMatchObject({
+          ok: true,
+          changes: [{ frame: 62, video: { start: 0.516666667, lastStart: 0.525, end: 0.533333333, frames: [62, 63] } }],
+        })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )

@@ -81,7 +81,7 @@ const look = Effect.fnUntraced(function* (
     media.kind === "image"
       ? { times: [0], steps: [{ changed: 0, box: undefined, brightness: 0 }], end: undefined }
       : yield* Monitor.spinning(`scanning ${media.file}`, Media.scan(media, region))
-  const changes = media.kind === "image" ? [] : Find.changesOf(scanned.steps, scanned.times, scan)
+  const changes = media.kind === "image" ? [] : Find.changesOf(scanned.steps, scanned.times, scan, scanned.end)
   if (options.text === undefined || reader === undefined) return { scanned, changes, text: undefined }
   // The text is read once a still run of frames, on its first: it can't appear without a change.
   const runs = media.kind === "image" ? [{ first: 0, last: 0 }] : Find.stillRuns(changes, scanned.times)
@@ -139,7 +139,7 @@ export const find = Command.make(
     ),
     changes: Flag.Boolean("changes").pipe(
       Flag.withDescription(
-        "When the region changes: each run of changed frames, how much, where, darker or lighter after",
+        "Runs of changed pictures with inclusive indices, lastStart and an exclusive end when known",
       ),
       Flag.withDefault(false),
     ),

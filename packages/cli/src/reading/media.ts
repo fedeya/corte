@@ -94,16 +94,33 @@ export interface Timeline {
   readonly end: number
 }
 
-// The video can end before the sound. Without an exact duration, use
-// the last packet's length or the previous interval, capped at the file end.
-const pictureEnd = (media: Media, times: ReadonlyArray<number>, duration?: number) => {
-  const last = times.at(-1)
-  if (last === undefined) return undefined
+const packets = Effect.fn("Media.packets")(function* (media: Media) {
+  const { file, clock } = media
+  const failed = (reason: string) => new MediaError({ file, reason })
+  const json = yield* Ffmpeg.read(file, "packet=pts,dts,duration,flags", ["-select_streams", "v:0"]).pipe(
+    Effect.mapError(() => unavailable(file)),
+  )
+  const read = yield* decodePackets(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
+  if (clock === undefined) return yield* failed("its picture has no time base")
+  return (read.packets ?? [])
+    .flatMap(({ pts, dts, duration, flags }) => {
+      const at = pts ?? dts
+      return at === undefined || (flags ?? "").includes("D")
+        ? []
+        : [{ at: clock.time(at), lasting: (duration ?? 0) * clock.unit }]
+    })
+    .sort((one, other) => one.at - other.at)
+})
+
+// A trim needs a known boundary. The file can continue with sound alone,
+// and the previous interval says nothing about a VFR picture's duration.
+const pictureEnd = (media: Media, last: number, duration?: number) => {
   const end = media.clock?.end
   if (end !== undefined && end > last) return end
-  const before = times.at(-2)
-  const interval = duration !== undefined && duration > 0 ? duration : before === undefined ? undefined : last - before
-  return interval === undefined ? media.seconds : Math.min(last + interval, media.seconds ?? Infinity)
+  const limit = media.seconds
+  if (limit !== undefined && limit <= last) return undefined
+  if (duration !== undefined && duration > 0) return Math.min(last + duration, limit ?? Infinity)
+  return media.hasSound ? undefined : limit
 }
 
 /**
@@ -115,23 +132,17 @@ const pictureEnd = (media: Media, times: ReadonlyArray<number>, duration?: numbe
  * shows for as long as its packet says, a GIF's held one included, or as long as the one before.
  */
 export const times = Effect.fn("Media.times")(function* (media: Media) {
-  const { file, clock } = media
-  const failed = (reason: string) => new MediaError({ file, reason })
-  const json = yield* Ffmpeg.read(file, "packet=pts,dts,duration,flags", ["-select_streams", "v:0"]).pipe(
-    Effect.mapError(() => unavailable(file)),
-  )
-  const read = yield* decodePackets(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
-  if (clock === undefined) return yield* failed("its picture has no time base")
-  const frames = (read.packets ?? [])
-    .flatMap(({ pts, dts, duration, flags }) => {
-      const at = pts ?? dts
-      return at === undefined || (flags ?? "").includes("D")
-        ? []
-        : [{ at: clock.time(at), lasting: (duration ?? 0) * clock.unit }]
-    })
-    .sort((one, other) => one.at - other.at)
+  const frames = yield* packets(media)
   const times = frames.map(({ at }) => at)
-  const timeline: Timeline = { times, end: pictureEnd(media, times, frames.at(-1)?.lasting) ?? 0 }
+  const last = frames.at(-1)
+  const before = frames.at(-2)
+  // Render inspection also needs an estimate when the file gives no end.
+  const end =
+    last === undefined
+      ? 0
+      : (pictureEnd(media, last.at, last.lasting) ??
+        Math.min(last.at + (last.at - (before?.at ?? last.at)), media.seconds ?? Infinity))
+  const timeline: Timeline = { times, end }
   return timeline
 })
 
@@ -237,7 +248,13 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
       reason: `ffmpeg gave ${steps.length} frames and ${times.length} times for them`,
     })
   }
-  const scanned: Scanned = { times, steps, end: pictureEnd(media, times) }
+  const last = times.at(-1)
+  let end = last === undefined ? undefined : pictureEnd(media, last)
+  if (end === undefined && last !== undefined) {
+    const packet = (yield* packets(media)).at(-1)
+    if (packet?.at === last) end = pictureEnd(media, last, packet.lasting)
+  }
+  const scanned: Scanned = { times, steps, end }
   return scanned
 }, Effect.scoped)
 
