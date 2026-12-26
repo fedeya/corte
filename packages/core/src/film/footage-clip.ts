@@ -62,29 +62,25 @@ export type Looped = typeof Looped.Type
 export const Clip = Schema.Union([Placed, Looped])
 export type Clip = typeof Clip.Type
 
-/**
- * The video's time, in seconds, a clip shows on the frame `now` is at. A frame shows what happens
- * in it: the frame its start falls in shows its in point, and each frame after shows the video `rate`
- * frames on, so what's at a whole frame of the video is seen on the frame it's heard in. Before its
- * start, its first frame; past its end, its last, held. Its frames are the video's at the film's
- * rate, as a clip is decoded, so its last is the last of those before its out point.
- */
-export const timeAt = (clip: Clip, now: { readonly at: Moment.Moment; readonly fps: Moment.FrameRate }): number => {
+/** The first film frame touched by a clip shows its in point. */
+export const timeAt = (clip: Clip, now: { readonly at: Moment.Moment; readonly fps: Moment.FrameRate }, raster = true, out?:number): number => {
   const from = Duration.toSeconds(clip.from)
-  if ("loop" in clip) {
-    // Round and round: from its in point, back to it at its out point, as long as its shot lasts.
-    const first = Moment.fromFrameUnsafe(Moment.toFrame(clip.start, now.fps), now.fps).flicks
-    const elapsed = Math.max(0, now.at.flicks - first) / Moment.flicksPerSecond
-    const span = Duration.toSeconds(clip.to) - from
-    return span > 0 ? from + ((elapsed * clip.rate) % span) : from
-  }
-  const { start, end, rate } = clip
-  const to = from + ((end.flicks - start.flicks) / Moment.flicksPerSecond) * rate
-  const first = Moment.fromFrameUnsafe(Moment.toFrame(start, now.fps), now.fps).flicks
+  const first = Moment.fromFrameUnsafe(Moment.toFrame(clip.start, now.fps), now.fps).flicks
   const elapsed = Math.max(0, now.at.flicks - first) / Moment.flicksPerSecond
-  // A clip's frame is the one its time falls in, give or take a microsecond, as `frameAt` reads it.
-  const last = Math.max(from, (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps)
-  return Math.min(from + elapsed * rate, last)
+  const advanced = elapsed * clip.rate
+  if ("loop" in clip) {
+    const span = Duration.toSeconds(clip.to) - from
+    if (span <= 0) return from
+    if (!raster) return from + (advanced % span)
+    // Work in Duration's nanoseconds so a whole turn lands on the in point.
+    return from + (Math.round(advanced * 1e9) % Math.round(span * 1e9)) / 1e9
+  }
+  const to = out ?? from + ((clip.end.flicks - clip.start.flicks) / Moment.flicksPerSecond) * clip.rate
+  // Raster frames hold until the next presentation timestamp. The last
+  // representable instant before the cut excludes a picture starting on it.
+  // Nests and vector animations retain their film-frame hold.
+  const last = raster ? (Math.round(to * 1e9)-1)/1e9 : (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps
+  return Math.min(from + advanced, Math.max(from,last))
 }
 
 /**

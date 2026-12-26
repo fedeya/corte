@@ -178,7 +178,8 @@ describe("Runs of a clip read at once", () => {
         const [expected] = yield* fromTheStart(file, [430])
         const { decoders, spawner } = yield* counting
         const clip = yield* load(file, spawner)
-        // Interrupted once its decoder has given some of the frames before it.
+        // Interrupt a request partway through a running decoder window.
+        yield* clip.frameAt(at(425))
         const fiber = yield* Effect.forkChild(clip.frameAt(at(449)))
         while ((decoders.reads[0]?.bytes ?? 0) < stride * 5) yield* Effect.yieldNow
         yield* Fiber.interrupt(fiber)

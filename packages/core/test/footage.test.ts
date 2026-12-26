@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Assets, Film, Footage, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
+import { Assets, Film, Footage, Mix, Moment, Movie, type Scene, Skia, Sound, Video } from "corte-video"
 import { soundtrack } from "../src/audio/placements.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
@@ -1212,3 +1212,41 @@ describe("Footage", () => {
     30_000,
   )
 })
+
+it.effect("samples silent nested footage at two speeds, with an exclusive hold and a loop off the film grid",()=>
+ Effect.gen(function*(){
+   const directory=yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+   const {file}=yield* recording(directory,"silent",{rate:"120",silent:true})
+   const source=Assets.video("HighSpeed",file)
+   const Pair=Video.view({
+     name:"Pair",
+     props:Schema.Struct({slow:Footage.Clip,loop:Footage.Clip}),
+     reads:{time:Video.Time},
+     view:h=>h.group(
+       h.video.clip(h.props.slow,h.reads.time).geometry(full),
+       h.video.clip(h.props.loop,h.reads.time).geometry(full),
+     ),
+   })
+   const prepared=yield* Film.prepare(Film.make({video,defaultFont,timeline:()=>Effect.gen(function*(){
+     const nested=yield* Film.nest("pair",Film.shot(Pair,Effect.gen(function*(){
+       const slow=yield* Footage.play(source,{rate:0.25,to:"1 second"})
+       const loop=yield* Footage.loop(source,{from:"13 millis",to:"113 millis"})
+       yield* Effect.sleep("4.2 seconds")
+       return {slow,loop}
+     })),{size:full})
+     yield* shotOf(Footage.play(nested),"screen")
+   })}),undefined)
+   const [clip]=prepared.assets.videos.values()
+   if (clip?.kind !== "raster") return expect.fail("missing clip")
+   const read=Effect.fnUntraced(function*(frame:number){
+     const scene=yield* prepared.sceneAt(Film.FrameIndex.make(frame))
+     const videos=(node:Scene.Node):ReadonlyArray<number>=> node._tag==="Group"?node.children.flatMap(videos):node._tag==="Video" && node.asset==="HighSpeed"?[node.time]:[]
+     const times=videos(scene.root)
+     return yield* Effect.forEach(times,t=>Effect.map(clip.frameAt(Duration.seconds(t)),f=>f.index))
+   })
+   expect(yield* read(122)).toEqual([119,9])
+   expect(yield* read(62)).toEqual([62,9])
+   expect(yield* read(3)).toEqual([3,1])
+   expect(yield* read(1)).toEqual([1,5])
+   expect(yield* read(120)).toEqual([119,1])
+ }).pipe(Effect.scoped,Effect.provide(services)))

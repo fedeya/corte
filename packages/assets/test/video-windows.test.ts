@@ -27,9 +27,9 @@ const pixelsOf = Effect.fnUntraced(function* (args: ReadonlyArray<string>, pixel
   return Uint8Array.from(chunks.flatMap((chunk) => [...chunk]))
 })
 
-// The frame `index` at 30 fps, as decoding the whole file gives it: what a window must match.
+// The frame `index` in presentation order, as decoding the whole file gives it: what a window must match.
 const wholeFile = (file: string, index: number) =>
-  pixelsOf(["-i", file, "-vf", String.raw`fps=${fps},select=eq(n\,${index})`, "-frames:v", "1"], "rgba")
+  pixelsOf(["-i", file, "-vf", String.raw`select=eq(n\,${index})`, "-frames:v", "1"], "rgba")
 
 const clipOf = (loaded: Assets.Loaded, file: string) =>
   [...loaded.videos.values()].find(
@@ -129,6 +129,7 @@ describe("A clip's frames", () => {
         expect(
           (yield* fs.readDirectory(path.dirname(directory))).filter((name) => name.startsWith("corte-video-Long-")),
         ).toHaveLength(0)
+        expect([vfr.frames,straddle.frames]).toEqual([20,4])
         // A variable frame rate: each frame is the one showing then.
         for (const time of [0.55, 1.275, 1.9]) {
           const frame = yield* vfr.frameAt(Duration.seconds(time))
@@ -140,6 +141,7 @@ describe("A clip's frames", () => {
           expect(meanDifference(frame.rgba, yield* wholeFile(straddling, frame.index))).toBeLessThan(2)
         }
         const [atStart, atNext] = yield* Effect.forEach([2, 2.1], (time) => straddle.frameAt(Duration.seconds(time)))
+        expect([atStart?.index,atNext?.index]).toEqual([1,2])
         expect(meanDifference(atStart?.rgba ?? new Uint8Array(), atNext?.rgba ?? new Uint8Array())).toBeGreaterThan(40)
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
@@ -198,7 +200,7 @@ describe("A clip's frames", () => {
   )
 })
 
-it.effect("probes once and shares the first frame and soundtrack between concurrent requests", () =>
+it.effect("reads the header and presentation times once and shares the first frame and soundtrack between concurrent requests", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -231,16 +233,33 @@ it.effect("probes once and shares the first frame and soundtrack between concurr
     ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, counted))
     const video = clipOf(loaded, file)
     if (video?.sound === undefined) return expect.fail("no soundtrack")
-    expect(calls).toEqual(["ffprobe"])
+    expect(calls).toEqual(["ffprobe","ffprobe"])
     const [first, again] = yield* Effect.all([video.frameAt("0 seconds"), video.frameAt("0 seconds")], {
       concurrency: 2,
     })
     expect(first.rgba).toBe(again.rgba)
-    expect(calls).toEqual(["ffprobe", "ffmpeg"])
+    expect(calls).toEqual(["ffprobe","ffprobe", "ffmpeg"])
     const [sound, repeat] = yield* Effect.all([video.sound, video.sound], { concurrency: 2 })
     expect(sound).toBe(repeat)
     expect(sound.sampleRate).toBe(44_100)
     expect(sound.channels[0].length).toBe(44_100)
-    expect(calls).toEqual(["ffprobe", "ffmpeg", "ffmpeg"])
+    expect(calls).toEqual(["ffprobe","ffprobe", "ffmpeg", "ffmpeg"])
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
+
+it.effect("keeps fractional presentation order across seeks, B frames and an audio tail",()=>
+ Effect.gen(function*(){
+   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+   const file = (yield* Path.Path).join(directory,"fractional.mp4")
+   yield* ffmpeg(["-f","lavfi","-i","testsrc2=s=48x32:rate=120000/1001:d=1","-f","lavfi","-i","anullsrc=d=2","-c:v","libx264","-bf","3","-g","24","-c:a","aac",file])
+   for (const fps of [24,30000/1001]) {
+     const loaded=yield* Assets.load({fonts:[Assets.font("Inter",inter)],videos:[Assets.video("Fractional",file)]},{fps,width:320})
+     const clip=clipOf(loaded,file)
+     if (!clip) return expect.fail("missing footage")
+     expect(clip.frames).toBe(120)
+     const times=[1.7,62*1001/120000,62*1001/120000-1e-7,0,0.2002,2.1]
+     const frames=yield* Effect.forEach(times,t=>clip.frameAt(Duration.seconds(t)))
+     expect(frames.map(f=>f.index)).toEqual([119,62,61,0,24,119])
+     for (const {index,rgba} of frames.slice(0,3)) expect(meanDifference(rgba,yield* wholeFile(file,index))).toBeLessThan(1)
+   }
+ }).pipe(Effect.scoped,Effect.provide(services)),30000)

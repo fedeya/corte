@@ -1,3 +1,4 @@
+import * as Presentation from "./presentation.ts"
 import * as Span from "@corte/runtime/Span"
 import type * as Moment from "../moment.ts"
 import { ModelsId, Receiving, isResource, type Models, type Receiver } from "../space/resources.ts"
@@ -291,7 +292,7 @@ export interface Options<Sources extends Pixels.Any = never> {
 }
 
 /**
- * A decoded frame of a video: its index at the film's frame rate and its decoded straight
+ * A decoded frame of a video: its zero-based index in file presentation order and its decoded straight
  * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the film's
  * requested width, which may be smaller than `DecodedVideo.width` and `DecodedVideo.height`).
  *
@@ -314,7 +315,7 @@ export interface VideoFrame {
 export type DecodedVideo = RasterVideo | VectorVideo
 
 /**
- * A declared video decoded at the film's frame rate, with straight RGBA pixels for drawing.
+ * A declared video decoded at its original presentation times, with straight RGBA pixels for drawing.
  *
  * @category models
  */
@@ -327,6 +328,7 @@ export interface RasterVideo {
   readonly width: number
   readonly height: number
   readonly seconds: number
+  /** Number of pictures in the first video stream, independent of film rate and audio duration. */
   readonly frames: number
   /** Whether the source video carries an alpha channel. */
   readonly alpha: boolean
@@ -336,8 +338,9 @@ export interface RasterVideo {
    */
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
-   * Decoded straight-RGBA pixels for the frame showing `at` into the video, at the film's
-   * frame rate. Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
+   * Decoded straight-RGBA pixels for the frame showing `at` into the video. Each picture holds from its
+   * presentation timestamp up to, but excluding, the next, even at a variable rate.
+   * Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
    * bare number does not compile because Effect reads numbers as milliseconds. Values outside
    * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that
    * loaded the assets; do not mutate the returned `rgba` buffer.
@@ -646,13 +649,13 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     }
     const fps = Rate.snap(format.fps)
     if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(format.fps) }))
-    const { frame, sound, ...info } = yield* (yield* videoReader)
-      .readVideo(handle, id, file, { fps, ratio: Rate.ratio(fps), width: format.width })
+    const { frame, sound, indexAt, plan, ...info } = yield* (yield* videoReader)
+      .readVideo(handle, id, file, { fps, width: format.width })
       .pipe(
         Effect.mapError(assetError),
         Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
       )
-    videos.set(id, {
+    const raster: RasterVideo = {
       kind: "raster",
       ...info,
       sound: sound?.pipe(Effect.mapError(assetError)),
@@ -660,12 +663,13 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         Effect.suspend(() => {
           const duration = Span.durationOf(at, "frameAt")
           const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : info.seconds
-          return frame(Math.floor(time * fps + 1e-6)).pipe(
+          return frame(time).pipe(
             Effect.map(({ index, ...pixels }) => ({ index: FrameIndex.make(index), ...pixels })),
             Effect.mapError(assetError),
           )
         }),
-    })
+    }
+    videos.set(id,Object.assign(raster,{[Presentation.Key]: new Presentation.Presentation(indexAt,plan)}))
   })
   for (const handle of options.images ?? []) yield* readImage(handle)
   for (const handle of options.videos ?? []) yield* readVideo(handle)

@@ -417,7 +417,7 @@ export const nested: {
   const nest = found.value
   // A local clock can sample the nest without changing its frame-counted edit.
   const fps = nest.requiredFps ?? now.fps
-  const frame = nestFrame(timeAt(clip, now), fps, nest.end)
+  const frame = nestFrame(timeAt(clip, now,false), fps, nest.end)
   // What it heard is its own: the film's sound isn't the nest's.
   const shots = fps === nest.fps ? nest.shots : shotsAt(nest, fps)
   return Option.some({

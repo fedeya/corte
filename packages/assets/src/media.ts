@@ -117,6 +117,7 @@ export const probe = Effect.fn("Media.header")(function* (file: string, select?:
   const audio = streams.find(isSound)
   const duration = Number(format.duration)
   return {
+    container: format.format_name,
     picture: video === undefined ? undefined : picture(yield* decodeVideo(video), format.format_name),
     audio: audio === undefined ? undefined : yield* decodeAudio(audio),
     seconds: Number.isFinite(duration) ? duration : undefined,

@@ -1,3 +1,4 @@
+import * as Presentation from "./assets/presentation.ts"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
@@ -370,6 +371,7 @@ const loopVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     looping,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
   )
+  Presentation.of(decoded)?.plan(rate)
   return looping
 })
 
@@ -436,6 +438,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     recorder.sounds.push(record)
   }
   const made = yield* playing(video.name, start, end, range, record, playback)
+  Presentation.of(decoded)?.place(made,range.to)
   Playback.registerListenable(
     made,
     record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
