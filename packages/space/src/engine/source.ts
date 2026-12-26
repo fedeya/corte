@@ -228,14 +228,10 @@ const needsRotation = (staged: ReadonlyMap<string, { readonly mesh: Mesh }>, req
 
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
-/** The codecs whose pictures hold light brighter than white, as it was: a panorama's, not a texture's. */
-const highRange = new Set(["hdr", "exr"])
-
 /** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
 const decodeImage = Effect.fnUntraced(function* (reference: ImageRef) {
-  const { width, height, codec, pixels } = yield* (yield* media)
-    .readTexture(reference.path)
-    .pipe(Effect.mapError(spaceError))
+  const { highRange, readTexture } = yield* media
+  const { width, height, codec, pixels } = yield* readTexture(reference.path).pipe(Effect.mapError(spaceError))
   if (highRange.has(codec)) {
     return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
   }
@@ -254,19 +250,23 @@ const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
   return { width, height, rgb }
 }
 
+/** The most a 16-bit float holds. */
+const brightestHalf = 65_504
+
 /**
  * Reads an image file into a panorama of linear light: an HDR or EXR as it holds it, any other
- * picture's sRGB colors decoded.
+ * picture's sRGB colors decoded. An infinity in an EXR is a sun past what its 16 bits hold, which
+ * lights as the most they do: it adds up with the light round it, where an infinity wouldn't.
  */
 const decodePanorama = Effect.fnUntraced(function* (reference: ImageRef) {
-  const { width, height, codec, rgb } = yield* (yield* media)
-    .readFloatTexture(reference.path)
-    .pipe(Effect.mapError(spaceError))
-  const panorama: Panorama = {
-    width,
-    height,
-    rgb: highRange.has(codec) ? rgb : rgb.map((value) => toLinear(Math.min(Math.max(value, 0), 1))),
-  }
+  const { highRange, readFloatTexture } = yield* media
+  const { width, height, codec, rgb } = yield* readFloatTexture(reference.path).pipe(Effect.mapError(spaceError))
+  // In place: the floats were just read for this panorama, and a copy of a large one takes as much again.
+  const light = highRange.has(codec)
+    ? (value: number) => (value === Infinity ? brightestHalf : value)
+    : (value: number) => toLinear(Math.min(Math.max(value, 0), 1))
+  for (let at = 0; at < rgb.length; at++) rgb[at] = light(rgb[at] ?? 0)
+  const panorama: Panorama = { width, height, rgb }
   return panorama
 })
 

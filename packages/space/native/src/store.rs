@@ -393,7 +393,7 @@ impl Stage {
         let picture = sky::Picture {
             width: width as usize,
             height: height as usize,
-            rgb: rgb.chunks_exact(3).map(|texel| [texel[0], texel[1], texel[2]].map(sky::light)).collect(),
+            rgb: rgb.chunks_exact(3).map(|texel| [texel[0], texel[1], texel[2]].map(|c| if c.is_finite() { c.max(0.0) } else { 0.0 })).collect(),
         };
         let prepared = sky::prepare(&picture);
         // As wide as the GPU takes, drawn sharp from a level as wide as the frame's pixels.

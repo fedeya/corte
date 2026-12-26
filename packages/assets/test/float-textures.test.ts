@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { openExr } from "../../../tests/exr.ts"
 import { services } from "../../../tests/support.ts"
+import { floatTiff } from "../../../tests/tiff.ts"
 
 // A picture of floats is read as its file holds it: below 0, past 1, in 16 bits and 32, with an
 // alpha and without. Each value is one both sizes hold exactly.
@@ -27,6 +28,33 @@ for (const bits of [16, 32] as const) {
             red.flatMap((_, x) => names.map((channel) => light(channel, x, y))),
           ).flat()
           expect({ ...read, rgb: [...read.rgb] }).toEqual({ width, height, codec: "exr", rgb: held })
+        }),
+      ).pipe(Effect.provide(services)),
+    )
+  }
+}
+
+// A TIFF of floats keeps a texel's channels together, in the byte order of what wrote it. FFmpeg
+// converts from the one with an alpha to nothing, so it's read as it's decoded.
+for (const channels of [3, 4] as const) {
+  for (const littleEndian of [true, false]) {
+    const order = littleEndian ? "little" : "big"
+    it.effect(`reads the colors of a ${order}-endian TIFF of ${channels} floats a texel`, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-tiff-" })
+          const file = (yield* Path.Path).join(directory, "colors.tiff")
+          const [width, height] = [8, 4]
+          // No two values of the picture are the same, and a float holds each one exactly.
+          const color = (channel: number, x: number, y: number) => ((y * width + x) * 4 + channel - 8) / 64
+          yield* fs.writeFile(file, floatTiff({ width, height, channels }, color, { littleEndian }))
+          const read = yield* readFloatTexture(file)
+          const held = Array.from({ length: width * height * 3 }, (_, at) => {
+            const texel = Math.floor(at / 3)
+            return color(at % 3, texel % width, Math.floor(texel / width))
+          })
+          expect({ ...read, rgb: [...read.rgb] }).toEqual({ width, height, codec: "tiff", rgb: held })
         }),
       ).pipe(Effect.provide(services)),
     )

@@ -272,47 +272,65 @@ export const readTexture = Effect.fnUntraced(function* (source: string | URL) {
   return { width, height, codec, pixels }
 })
 
+/** The codecs whose pictures hold light brighter than white: a panorama's, not a texture's. */
+export const highRange: ReadonlySet<string> = new Set(["hdr", "exr"])
+
 /**
- * How FFmpeg lays a picture of floats out: the floats a texel takes, how far apart two texels of a
- * plane are, and the planes its red, green and blue are in.
+ * How FFmpeg lays a picture of floats out: the floats a texel takes, whether they're together or
+ * each in a plane of its own, and which of them are its red, green and blue.
  */
 interface FloatLayout {
   readonly samples: number
-  readonly step: number
-  readonly planes: readonly [red: number, green: number, blue: number]
+  readonly packed: boolean
+  readonly rgb: readonly [red: number, green: number, blue: number]
 }
-const planarRgb: FloatLayout = { samples: 3, step: 1, planes: [2, 0, 1] }
-// Every layout FFmpeg's EXR and HDR decoders write. An alpha is stepped over: the colors are the
-// light the file holds, already weighed by it.
+const planarRgb: FloatLayout = { samples: 3, packed: false, rgb: [2, 0, 1] }
+// Every layout of floats FFmpeg has, by the name of its pixel format. An alpha is stepped over: the
+// colors are the light the file holds, already weighed by it.
 const floatLayouts: ReadonlyMap<string, FloatLayout> = new Map([
   ["gbrp", planarRgb],
-  ["gbrap", { samples: 4, step: 1, planes: [2, 0, 1] }],
-  ["gray", { samples: 1, step: 1, planes: [0, 0, 0] }],
-  ["ya", { samples: 2, step: 2, planes: [0, 0, 0] }],
+  ["gbrap", { samples: 4, packed: false, rgb: [2, 0, 1] }],
+  ["rgb", { samples: 3, packed: true, rgb: [0, 1, 2] }],
+  ["rgba", { samples: 4, packed: true, rgb: [0, 1, 2] }],
+  ["gray", { samples: 1, packed: true, rgb: [0, 0, 0] }],
+  ["ya", { samples: 2, packed: true, rgb: [0, 0, 0] }],
 ])
+
+/** The pixels to ask FFmpeg for, and how to read them: a picture of floats as it's decoded. */
+const floatPixels = (format: string) => {
+  const [, name = "", bits, order] = /^(.+)f(16|32)(le|be)$/.exec(format) ?? []
+  const layout = floatLayouts.get(name)
+  return layout === undefined
+    ? { format: "gbrpf32le", layout: planarRgb, half: false, little: true, native: false }
+    : { format, layout, half: bits === "16", little: order === "le", native: true }
+}
 
 /**
  * The first picture at its native resolution as floats, red, green and blue a texel. A picture of
  * floats keeps every value its file holds, below 0 and past 1 too. Its pixels are read as they're
- * decoded, since FFmpeg converts between formats of floats through integers, which clip to 0 to 1.
+ * decoded, since FFmpeg converts between formats of floats through integers, which clip to 0 to 1,
+ * and can't convert from some at all. The array is the caller's own.
  */
 export const readFloatTexture = Effect.fnUntraced(function* (source: string | URL) {
   const { path, width, height, codec, format = "" } = yield* textureHeader(source)
-  const [, name, bits] = /^(.+)f(16|32)(?:le|be)$/.exec(format) ?? []
-  const layout = name === undefined ? planarRgb : floatLayouts.get(name)
-  if (layout === undefined) {
+  const { layout, half, little, native, format: read } = floatPixels(format)
+  // An EXR of whole numbers has no light past white to lose. One of floats in a layout FFmpeg adds
+  // later would be clipped as it's converted.
+  if (!native && highRange.has(codec) && /f(16|32)/.test(format)) {
     return yield* new TextureUnreadableError({ path, cause: `FFmpeg decodes it as ${format}, which corte can't read` })
   }
-  const { samples, step, planes } = layout
-  const [half, size] = bits === "16" ? [true, 2] : [false, 4]
+  const { samples, packed, rgb: channels } = layout
+  const size = half ? 2 : 4
   const texels = width * height
-  const pixels = yield* texturePixels(path, `${name ?? "gbrp"}f${half ? 16 : 32}le`, texels * samples * size)
+  const pixels = yield* texturePixels(path, read, texels * samples * size)
   const view = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
   const rgb = new Float32Array(texels * 3)
-  for (const [channel, plane] of planes.entries()) {
+  const step = (packed ? samples : 1) * size
+  for (const [channel, sample] of channels.entries()) {
+    const start = sample * (packed ? 1 : texels) * size
     for (let texel = 0; texel < texels; texel++) {
-      const at = (plane * texels + texel * step) * size
-      rgb[texel * 3 + channel] = half ? view.getFloat16(at, true) : view.getFloat32(at, true)
+      const at = start + texel * step
+      rgb[texel * 3 + channel] = half ? view.getFloat16(at, little) : view.getFloat32(at, little)
     }
   }
   return { width, height, codec, rgb }
