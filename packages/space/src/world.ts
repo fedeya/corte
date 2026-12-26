@@ -36,15 +36,15 @@ const scatter = {
 }
 
 /**
- * Shadows from one light, evaluated at each shutter sample. Omit or use false to
- * disable, true or an empty object for automatic settings. A later shadow value
+ * Shadows from one light, evaluated at each shutter sample. Omit, use true or give an empty
+ * object for automatic settings. Use false to disable. A later shadow value
  * replaces the whole preset. Surfaces and fog share the depth maps.
  * A point defaults to 682 texels per face, a spot to 2048 and the sun adapts
  * to the picture. The sun softens edges by 0.05 world units on surfaces.
  * Lamps filter across a few texels unless you set a world-space radius.
  * Leave `bias` and `normalBias` to work themselves out unless a surface shows stripes or
  * shadows float off what casts them. `corte frame --json` lists each light under `lights`
- * with whether it's shadowed and its settings, and each thing's own choice under `shadowSurfaces`.
+ * with whether it's shadowed and its settings, and each surface's participation under `shadowSurfaces`.
  *
  * @also cast shadows
  * @category worlds
@@ -141,7 +141,7 @@ export const Light = Schema.Struct({
   /** The color of the ambient light that comes from below: the sky's by default. */
   ground: Schema.optionalKey(Color),
   /**
-   * Things cast shadows where they block the sunlight. `softness` is how far a shadow's edge
+   * Things block sunlight by default. Set `shadow: false` to disable shadows. `softness` is how far a shadow's edge
    * spreads, in world units: 0.05 by default, 0 for a hard edge.
    */
   shadow: Schema.optionalKey(Shadow),
@@ -631,7 +631,7 @@ export const PointLight = Schema.Struct({
   /** How far it reaches, fading to nothing there. */
   range: Positive,
   /**
-   * Cast shadows in all directions on surfaces and in scattering fog. Off by default.
+   * Cast shadows in all directions on surfaces and in scattering fog. Use false to disable.
    * A point light draws casters from six directions, a spot from just one.
    */
   shadow: Schema.optionalKey(Shadow),
@@ -642,7 +642,7 @@ export type PointLight = typeof PointLight.Type
 
 /**
  * A light that shines from a point toward `target` in a cone `angle` degrees wide, as a stage
- * light does, its edge as soft as `softness`; it casts shadows when `shadow` says.
+ * light does, its edge as soft as `softness`; it casts shadows unless `shadow` is false.
  *
  * @category worlds
  */
@@ -657,7 +657,7 @@ export const SpotLight = Schema.Struct({
   angle: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 170 })),
   /** The share of the cone its edge fades over: 0.2 by default. */
   softness: Schema.optionalKey(Share),
-  /** Things in the cone cast shadows, on what's behind them and in a fog that scatters its light. */
+  /** Things in the cone cast shadows on surfaces and in scattering fog unless this is false. */
   shadow: Schema.optionalKey(Shadow),
   ...scatter,
 })

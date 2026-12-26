@@ -439,7 +439,12 @@ export const compile = (capture: CaptureShot) =>
     yield* resources.appendTo(inputs, view)
     return {
       params: capture(shot, resources.clouds),
-      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot, resources.pieces, resources.clouds),
+      inspect: inspectWorld(
+        "exposures" in shot ? shot.exposures[0] : shot,
+        resources.pieces,
+        resources.clouds,
+        resources.blended,
+      ),
       inputs,
     }
   })

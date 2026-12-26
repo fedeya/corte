@@ -85,6 +85,7 @@ interface SurfaceDrawing {
 export class WorldResources {
   /** A boolean operand belongs to one occurrence, even when several share the same mesh. */
   readonly pieces = new WeakMap<Thing, Piece>()
+  readonly blended = new Set<string>()
   readonly clouds = new Map<string, PointBuffer>()
   /** Each compute run as the world names it, once however many columns read it. */
   readonly runs = new WeakMap<Run, ComputeRun>()
@@ -121,6 +122,7 @@ export class WorldResources {
     ) {
       return Effect.fail(treeError("Two shaders are named " + value.name + ". Give each program its own name.", view))
     }
+    if (value.data.kind === "shader" && value.data.value.composite?.alpha === "blend") this.blended.add(value.name)
     this.resources.set(key, value)
     return Effect.succeed(value.name)
   }
