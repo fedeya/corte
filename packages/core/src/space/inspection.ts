@@ -296,21 +296,26 @@ export interface SpatialContents {
     /**
      * What fills it, as its material says it, each field resolved to what's drawn, and as
      * `coefficients`: how much red, green and blue linear light it takes, or turns aside, a unit
-     * of the world, of what's there. All 0 where it does nothing, as an absorption of white.
-     * Neither is there in a clear one.
+     * of the world, of what's there. A scattering's are its `tint` over its strongest channel and
+     * its `distance`. All 0 where it does nothing, as an absorption of white. A part is `false`
+     * where its material turns it off, and left out where nothing says it.
      */
     readonly volume?: {
-      readonly absorption?: {
-        readonly color: string
-        readonly distance: number
-        readonly coefficients: readonly [number, number, number]
-      }
-      readonly scattering?: {
-        readonly color: string
-        readonly distance: number
-        readonly forward: number
-        readonly coefficients: readonly [number, number, number]
-      }
+      readonly absorption?:
+        | {
+            readonly color: string
+            readonly distance: number
+            readonly coefficients: readonly [number, number, number]
+          }
+        | false
+      readonly scattering?:
+        | {
+            readonly tint: string
+            readonly distance: number
+            readonly forward: number
+            readonly coefficients: readonly [number, number, number]
+          }
+        | false
     }
     /**
      * Whether its material lets light through to its volume: none without transmission. Where that's

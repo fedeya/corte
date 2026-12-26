@@ -159,7 +159,12 @@ export const linearChannels = (input: string): readonly [number, number, number]
 
 /** An opaque color, kept as written where it says linear light, `color(srgb-linear …)`. */
 export const Unrounded = Schema.Union([
-  Schema.String.check(Schema.makeFilter((input) => linearChannels(input) !== undefined)),
+  Schema.String.check(
+    Schema.makeFilter(
+      (input) =>
+        linearChannels(input) !== undefined || "Expected opaque linear light such as color(srgb-linear 0.9 1 1)",
+    ),
+  ),
   Opaque,
 ])
 
@@ -168,7 +173,7 @@ export const Proportions = Unrounded.check(
   Schema.makeFilter(
     (input) =>
       (linearChannels(input) ?? channels(input)).some((channel) => channel > 0) ||
-      `Expected a color with some red, green or blue in it, got ${JSON.stringify(input)}: a scattering's color says how much of each it scatters beside the others. To scatter less, make its distance longer; for none, leave the scattering out`,
+      `Expected a color with some red, green or blue in it, got ${JSON.stringify(input)}: a scattering's tint says how much of each it scatters beside the others. To scatter less, make its distance longer; for none, say \`scattering: false\``,
   ),
 )
 

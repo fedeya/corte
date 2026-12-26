@@ -702,10 +702,14 @@ export const Material = Schema.Struct({
    * and with nothing behind it the medium has no end. Seen from inside, as under
    * the sea, it doesn't fill the view: give the world a fog there.
    *
-   * Like a layer, it's merged over the volume before it: one that says only its `scattering` keeps
-   * the `absorption` under it, and a `scattering` that leaves out its `color` or `forward` keeps
-   * those. `corte frame --json` lists it under `optics`, with how much it takes and scatters of
-   * each color a unit, and `effectiveVolume` false where nothing lets light through to it.
+   * Like a layer, it's merged over the volume before it, a thing's or its model's. A part left out
+   * stays as it was, so one that says only its `scattering` keeps the `absorption` under it. `false`
+   * turns a part off, a model's too, and leaves the other part and the bending as they were.
+   * `undefined` takes your own edit back, `false` included, and what the model says shows again. An
+   * `absorption` is said whole. A `scattering` that leaves out its `tint` or `forward` keeps the ones
+   * under it, and over a `false` starts from its defaults, white and 0. `corte frame --json` lists it
+   * under `optics`, `false` where a part is off, with how much it takes and scatters of each color a
+   * unit, and `effectiveVolume` false where nothing lets light through to it.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -713,18 +717,18 @@ export const Material = Schema.Struct({
    * // A drop of blood 8 mm across, bright red at its rim and dark at its middle.
    * export const drop = Space.tags.sphere.geometry({ radius: 0.004 }).material({
    *   roughness: 0.06, ior: 1.35,
-   *   volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, color: "#FF004B" } },
+   *   volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, tint: "#FF004B" } },
    * })
    * // Milk: light goes a millimetre in it before it's turned aside, and none is taken.
    * export const milk = Space.tags.sphere.material({
-   *   roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, color: "#FFF8E8" } },
+   *   roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, tint: "#FFF8E8" } },
    * })
    * // A sea, its depth measured to the bed under it.
    * export const sea = Space.tags.plane.material({
    *   roughness: 0.03, ior: 1.33,
    *   volume: {
    *     absorption: { color: "#2E8C8A", distance: 4 },
-   *     scattering: { distance: 8, color: "#88DDFF", forward: 0.6 },
+   *     scattering: { distance: 8, tint: "#88DDFF", forward: 0.6 },
    *   },
    * })
    * ```
@@ -737,11 +741,14 @@ export const Material = Schema.Struct({
        * The light it takes: after `distance` units of the world in it, white light has turned
        * `color`, and after twice as far, `color` times itself. Clear water turns pale blue-green
        * after some metres, blood dark red after a couple of millimetres. White takes nothing. A
-       * color written as linear light, `color(srgb-linear 0.996 1 1)`, isn't rounded.
+       * color written as linear light, `color(srgb-linear 0.996 1 1)`, isn't rounded. `false` takes
+       * none, whatever the volume under it does.
        *
        * @also attenuation, Beer-Lambert, tinted glass
        */
-      absorption: Schema.optionalKey(Schema.Struct({ color: Unrounded, distance: Positive })),
+      absorption: Schema.optionalKey(
+        Schema.Union([Schema.Struct({ color: Unrounded, distance: Positive }), Schema.Literal(false)]),
+      ),
       /**
        * The light it turns aside: `distance` is how far light goes in it, in units of the world,
        * before it's scattered once, on average, whatever it absorbs. Shorter is cloudier: a
@@ -749,22 +756,26 @@ export const Material = Schema.Struct({
        * sun, points and spots reach, shadows of what's solid included, and the sky from above, it
        * glows with what it sends to the eye.
        *
-       * `color`, white by default, says how much of each color it scatters beside the others: its
-       * strongest channel at `distance` and the rest less often, so a dark color scatters as much as
-       * a bright one of its hue, and black is refused. It tints it where it's thin. Where it's
-       * deep and nothing is absorbed, all the light comes back out whatever this says, and
-       * it's white: `absorption` colors it there. `forward` is how much more of the light goes on
-       * ahead than aside, as the fog's `scatter.forward`: from 0, every way alike, by default,
-       * to 0.9.
+       * `tint`, white by default, says how much of each color it scatters beside the others: its
+       * strongest channel at `distance` and the rest less often, in linear light. So a dark tint
+       * scatters as much as a bright one of its hue, only `distance` says how much, and black is
+       * refused. It shows where the volume is thin. Where it's deep and nothing is absorbed, all the
+       * light comes back out whatever this says, and it's white: `absorption` colors it there.
+       * `forward` is how much more of the light goes on ahead than aside, as the fog's
+       * `scatter.forward`: from 0, every way alike, by default, to 0.9. `false` turns none aside,
+       * whatever the volume under it does.
        *
        * @also subsurface scattering, translucency, cloudy, milky
        */
       scattering: Schema.optionalKey(
-        Schema.Struct({
-          color: Schema.optionalKey(Proportions),
-          distance: Positive,
-          forward: Schema.optionalKey(Forward),
-        }),
+        Schema.Union([
+          Schema.Struct({
+            tint: Schema.optionalKey(Proportions),
+            distance: Positive,
+            forward: Schema.optionalKey(Forward),
+          }),
+          Schema.Literal(false),
+        ]),
       ),
     }),
   ),

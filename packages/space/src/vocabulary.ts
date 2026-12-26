@@ -24,6 +24,7 @@ import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./
 import type { Sampling } from "@corte/core/internal/space-engine"
 import { Resource, picture, model, sky, PointCloud, PackedCloud } from "./engine/resources.ts"
 import { isComputed } from "./computed.ts"
+import { plainScattering } from "./engine/surfaces.ts"
 import type { InstanceColumns } from "./engine/copies.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
@@ -55,7 +56,7 @@ type Loose<T> = T extends object
   ? { readonly [F in keyof T]?: (F extends VolumePart ? Retractable<T[F]> : T[F]) | undefined }
   : T
 // What a volume does to light is said in fields of its own: a distance always, as it means nothing
-// without, and those it may leave out can be taken back too.
+// without, and those it may leave out can be taken back too. `false` turns it off.
 const volumeParts = ["absorption", "scattering"] as const
 type VolumePart = (typeof volumeParts)[number]
 type Retractable<T> = { readonly [F in keyof T]: Empty extends Pick<T, F> ? T[F] | undefined : T[F] }
@@ -92,7 +93,7 @@ type Volume = NonNullable<Space.Material["volume"]>
 type StrictParts<P> = P extends object
   ? [Extract<keyof P, VolumePart>] extends [never]
     ? unknown
-    : { readonly [K in Extract<keyof P, VolumePart>]?: StrictFields<P[K], NonNullable<Volume[K]>> }
+    : { readonly [K in Extract<keyof P, VolumePart>]?: StrictFields<P[K], Exclude<Volume[K], false | undefined>> }
   : P
 type Strict<P, Shape = Painting> = Refused<Exclude<keyof P, keyof Shape>> & StrictLayers<P>
 /**
@@ -1518,7 +1519,8 @@ const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), .
 const layerKeys = ["coat", "anisotropy", "iridescence", "sheen", "volume"] as const
 // A material's setters merge its layers field by field too, as a thing's material goes over a
 // model's: a field given as `undefined` takes back what came before, and the layer as `undefined`
-// takes the whole layer back. What a volume does to light merges as a layer in it does.
+// takes the whole layer back. What a volume does to light merges as a layer in it does, and `false`
+// stays until another edit: one said over it starts from what it says without a word.
 const layerOver = (previous: unknown, next: unknown, key: string): Record<string, unknown> | undefined => {
   const layer = Predicate.hasProperty(next, key) ? next[key] : undefined
   if (layer === undefined) return undefined
@@ -1526,8 +1528,11 @@ const layerOver = (previous: unknown, next: unknown, key: string): Record<string
   const merged: Record<string, unknown> = fields(before, layer)
   if (key === "volume") {
     for (const part of volumeParts) {
-      const over = layerOver(before, layer, part)
-      if (over !== undefined) merged[part] = over
+      const said = Predicate.hasProperty(layer, part) ? layer[part] : undefined
+      if (!Predicate.isObject(said)) continue
+      const was = Predicate.hasProperty(before, part) ? before[part] : undefined
+      const under = part === "scattering" && was === false ? plainScattering : was
+      merged[part] = Record.filter(fields(under, said), Predicate.isNotUndefined)
     }
   }
   return Record.filter(merged, Predicate.isNotUndefined)

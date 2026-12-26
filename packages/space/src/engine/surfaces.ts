@@ -29,16 +29,20 @@ export const packedGrid = (a: Grid, b: Grid) => {
 }
 
 type Volume = NonNullable<Material["volume"]>
-const volumeOver = (outer: Volume, inner: Volume): Volume => ({
-  ...inner,
-  ...outer,
-  ...(outer.scattering && inner.scattering ? { scattering: { ...inner.scattering, ...outer.scattering } } : {}),
-})
+/**
+ * What a scattering says without a word: white, and every way alike. One said over a `false` says
+ * all of it, so that neither what was turned off nor what's further under shows through it again.
+ */
+export const plainScattering = { tint: "#FFFFFF", forward: 0 } as const
+const volumeOver = (outer: Volume, inner: Volume): Volume => {
+  const before = inner.scattering === false ? plainScattering : inner.scattering
+  return { ...inner, ...outer, ...(outer.scattering ? { scattering: { ...before, ...outer.scattering } } : {}) }
+}
 
 /**
  * What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, a coat's,
  * anisotropy's, iridescence's, sheen's, volume's and its scattering's too. An absorption goes over
- * whole: its color is what's left at its own distance.
+ * whole: its color is what's left at its own distance. `false` turns either off.
  */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner

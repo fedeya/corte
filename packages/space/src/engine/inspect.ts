@@ -1,7 +1,7 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
+import { bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
@@ -106,22 +106,17 @@ const hex = (linear: Space.Vec3) =>
     .join("")
     .toUpperCase()
 
-/** A volume with its defaults, and what the renderer makes of each of its parts. */
+/** A volume with its defaults, and what the renderer makes of each of its parts that isn't off. */
 const volumeOf = (volume: NonNullable<Space.Material["volume"]>): NonNullable<Optics["volume"]> => {
   const { absorption, scattering } = volume
   const coefficients = Layers.coefficientsOf(volume)
   return {
-    ...(absorption === undefined ? {} : { absorption: { ...absorption, coefficients: coefficients.absorption } }),
+    ...(absorption === undefined
+      ? {}
+      : { absorption: absorption && { ...absorption, coefficients: coefficients.absorption } }),
     ...(scattering === undefined
       ? {}
-      : {
-          scattering: {
-            color: scattering.color ?? Layers.white,
-            distance: scattering.distance,
-            forward: scattering.forward ?? 0,
-            coefficients: coefficients.scattering,
-          },
-        }),
+      : { scattering: scattering && { ...plainScattering, ...scattering, coefficients: coefficients.scattering } }),
   }
 }
 

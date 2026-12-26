@@ -2053,7 +2053,7 @@ export const samples = Space.tags.group(
 | `iridescence` | A thin film whose reflections change color with the angle, as soap or oil. `thickness` in nanometres, 400 by default; `ior` the film's, 1.3 by default; `strength`, 0 to 1, 1 by default |
 | `sheen` | A soft glow at the edges, as velvet or felt. `color`, white by default; `strength`, 0 to 1, 1 by default; `roughness`, 0 to 1, 0.5 by default |
 | `dispersion` | How much the light through it splits into colors, 20 over its Abbe number: crown glass 0.33, diamond 0.36. Needs `transmission`, and a `thickness` or a `volume`. 0 by default |
-| `volume` | What fills it, as water, wine or milk (see Liquids). `absorption`, the light it takes: white light turns `color` after `distance` world units of it. `scattering`, the light it turns aside: once every `distance` world units on average, `color` saying how much of each color beside the others, white by default, and `forward`, 0 to 0.9, how much of it goes on ahead, 0 by default. Either, both or neither. Lets light through: `transmission` 1 unless said |
+| `volume` | What fills it, as water, wine or milk (see Liquids). `absorption`, the light it takes: white light turns `color` after `distance` world units of it. `scattering`, the light it turns aside: once every `distance` world units on average, `tint` saying how much of each color beside the others, white by default, and `forward`, 0 to 0.9, how much of it goes on ahead, 0 by default. Either, both or neither, and `false` turns one off. Lets light through: `transmission` 1 unless said |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 | `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
@@ -2131,28 +2131,30 @@ export const wine = h.cylinder.scale([0.06, 0.05, 0.06]).material({
 })
 // Milk: nothing absorbed, so all the light that goes in comes back out.
 export const milk = h.cylinder.scale([0.06, 0.05, 0.06]).material({
-  roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, color: "#FFF8E8" } },
+  roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, tint: "#FFF8E8" } },
 })
 // A drop of blood 8 mm across, on whatever it falls on.
 export const drop = h.sphere.geometry({ radius: 0.004 }).scale([1, 0.45, 1]).material({
   roughness: 0.06, ior: 1.35,
-  volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, color: "#FF004B" } },
+  volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, tint: "#FF004B" } },
 })
 // A sea over its bed: turquoise where it's shallow, blue where it's deep.
 export const sea = h.plane.geometry({ width: 200, height: 200 }).rotation([-90, 0, 0]).material({
   roughness: 0.03, ior: 1.33,
   volume: {
     absorption: { color: "#2E8C8A", distance: 4 },
-    scattering: { distance: 8, color: "#88DDFF", forward: 0.6 },
+    scattering: { distance: 8, tint: "#88DDFF", forward: 0.6 },
   },
 })
 ```
 
 - An open surface, as a sea's plane, is as deep as the eye goes under it: to the bed, or without end where nothing is under it, where only what it scatters shows.
 - Scattering makes it glow where it's deep and lit: the sun, points and spots light it through their cones and shadows, and the sky from above. In the dark it only hides what's behind.
-- A scattering's `color` is a proportion: its strongest channel scatters every `distance` and the others less often, however dark the color is. So `#FF0000` and `#400000` scatter alike, and black is refused. To scatter less, make `distance` longer.
-- That color shows where a volume is thin. Where it's deep and absorbs nothing, every color comes back out in the end and it looks white, as milk does. Give it a little `absorption` to color it there: `{ color: "#FFE9B0", distance: 0.01 }` turns that milk to cream.
-- Setters merge a volume by its parts. One that says only its `scattering` keeps the `absorption` before it, a thing's or its model's, and a `scattering` without `color` or `forward` keeps those. An `absorption` is said whole, as its color belongs to its distance. Give a part `undefined` to take your own edit back, and an `absorption` of white to turn off a model's.
+- A scattering's `tint` is a proportion, read in linear light: its strongest channel scatters every `distance` and the others less often, however dark the tint is. So `#FF0000` and `#400000` scatter alike, and black is refused. To scatter less, make `distance` longer. For none, say `scattering: false`.
+- The tint shows where a volume is thin. Where it's deep and absorbs nothing, every color comes back out in the end and it looks white, as milk does. Give it a little `absorption` to color it there: `{ color: "#FFE9B0", distance: 0.01 }` turns that milk to cream.
+- Setters merge a volume by its parts, and what a thing says goes over its model's the same way. A part left out stays as it was, so one that says only its `scattering` keeps the `absorption` before it. An `absorption` is said whole, as its color belongs to its distance. A `scattering` without `tint` or `forward` keeps those.
+- `false` turns a part off, a model's too: `volume: { absorption: false }` clears tinted glass, which still bends the view and scatters what it did. With both off the volume is clear.
+- `undefined` takes your own edit back, a `false` too, and what the model says shows again. A `scattering` said over a `false` starts from its defaults, a white `tint` and a `forward` of 0, and brings back nothing from before.
 - The view bends once at entry according to `ior`. The ray crosses the actual triangles after placement, skinning and vertex displacement, even where the exit is outside the image. Air gaps between separate shells in the same draw add no absorption. The volume replaces both the base tint and `thickness`.
 - Use a closed mesh wound outward, with the whole boundary in one material draw, or a single open surface facing the camera. A double-sided shell shades at its first entry. Shells before the camera's near plane don't count, and one the near plane cuts open isn't filled. For an underwater camera, use world fog to fill the view.
 - A unit sphere at 60° incidence with `ior: 1.35` gives a chord of about 1.534 world units. A half-unit plate at the same angle gives 0.652. Increasing the mesh resolution brings the measured distances closer to smooth curves.
@@ -2169,7 +2171,7 @@ An open surface has no far side, so its depth ends at a visible bed up to 1,000 
 
 For each volume draw in each view, the GPU records world positions in one point pass and builds a hierarchy of bounding boxes, one compute dispatch per level. Four triangles share a leaf. Neighbors in index order that are also close in space make the search faster. In the worst case a crossing tests every triangle. The temporary position image needs 16 bytes per vertex plus row padding. The tree uses 48 bytes per triangle plus 64 bytes per leaf, with the leaf count rounded up to a power of two. If the tree exceeds the GPU storage binding limit, the render reports the size and limit. Where the view also has something solid, each view halves the solid depths down to one pixel, the nearest of each group, in one pass per level: 1.33 more bytes per pixel, 1.4 MB at 1024 × 1024, and no other texture input. Open water with nothing solid in view skips that and the search. The search is slowest where the ray runs far behind something nearer, as it has to look at every pixel there. Ordinary glass skips all of it. With or without a volume, glass leaves four shader picture inputs on a 16-texture GPU and six on an 18-texture GPU.
 
-Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades, and for each part of a volume its `coefficients`: how much red, green and blue linear light it takes or scatters a unit. `transmission` is the number the material says. `effectiveTransmission` accounts for uniform metalness, and is `"per pixel"` where a transmission map, a metalness map or a shader can vary it across the surface, which `transmissionVariesBy` lists. It's worked out from the material: `corte frame` doesn't measure any pixel for it.
+Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades, and for each part of a volume its `coefficients`: how much red, green and blue linear light it takes or scatters a unit. A part that's off is `false`. `transmission` is the number the material says. `effectiveTransmission` accounts for uniform metalness, and is `"per pixel"` where a transmission map, a metalness map or a shader can vary it across the surface, which `transmissionVariesBy` lists. It's worked out from the material: `corte frame` doesn't measure any pixel for it.
 
 For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. A positive thickness factor enables volume attenuation, which is the volume's `absorption`. The renderer keeps the linear color from the file. A zero green channel in the thickness map selects a thin wall. Positive samples use the measured path through the mesh. An opaque part keeps its volume unseen, with a `transmission` of 0: give it a `transmission` to see through it, a `volume` alone doesn't. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
 

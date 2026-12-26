@@ -617,11 +617,13 @@ export const frame = Command.make(
                   volume !== undefined &&
                     [
                       "volume",
-                      volume.absorption === undefined && volume.scattering === undefined && "clear",
-                      volume.absorption !== undefined &&
+                      !volume.absorption && !volume.scattering && "clear",
+                      volume.absorption === false && "absorption off",
+                      volume.absorption &&
                         `absorbs to ${volume.absorption.color} after ${volume.absorption.distance} (${aUnit(volume.absorption.coefficients)})`,
-                      volume.scattering !== undefined &&
-                        `scatters ${volume.scattering.color} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
+                      volume.scattering === false && "scattering off",
+                      volume.scattering &&
+                        `scatters ${volume.scattering.tint} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
                       !effectiveVolume && "(nothing lets light through to it)",
                     ]
                       .filter(Boolean)

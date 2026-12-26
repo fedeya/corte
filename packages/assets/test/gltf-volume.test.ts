@@ -114,16 +114,24 @@ it.effect("says a transmission texture it can't lay, and keeps its surface opaqu
       "Its transmission texture isn't drawn: it's laid by texture coordinates 1, and Space lays pictures by the first",
     ])
     // A film's volume goes over the file's part by part, and light passes as the film says.
-    const volume = { scattering: { color: "#3C78B4", distance: 1 } }
+    const volume = { scattering: { tint: "#3C78B4", distance: 1 } }
     expect(materialOver({ volume }, surface?.material)?.volume).toEqual({ ...fill, ...volume })
     // And over what an earlier one scatters, field by field. What it absorbs is said whole.
     const clouded = materialOver({ volume }, surface?.material)
     expect(materialOver({ volume: { scattering: { distance: 3 } } }, clouded)?.volume).toEqual({
       ...fill,
-      scattering: { color: "#3C78B4", distance: 3 },
+      scattering: { tint: "#3C78B4", distance: 3 },
     })
     const absorption = { color: "#FFFFFF", distance: 1 }
     expect(materialOver({ volume: { absorption } }, clouded)?.volume).toEqual({ ...volume, absorption })
+    // Either one off, the other stays. One said over a `false` brings back nothing from under it.
+    expect(materialOver({ volume: { absorption: false } }, clouded)?.volume).toEqual({ ...volume, absorption: false })
+    const cleared = materialOver({ volume: { scattering: false } }, clouded)
+    expect(cleared?.volume).toEqual({ ...fill, scattering: false })
+    expect(materialOver({ volume: { scattering: { distance: 3 } } }, cleared)?.volume).toEqual({
+      ...fill,
+      scattering: { tint: "#FFFFFF", distance: 3, forward: 0 },
+    })
     expect(passing(mesh, { volume })).toBe(0)
     expect(passing(mesh, { volume, transmission: 0.4 })).toBe(0.4)
   }),

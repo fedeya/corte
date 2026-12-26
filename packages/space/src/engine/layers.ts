@@ -4,7 +4,7 @@ import { toLinear } from "@corte/runtime/Color"
 import type * as V from "@corte/runtime/Vector"
 import { LayerMaps, Optics } from "../internal/generated/space-native.ts"
 import * as M from "./math.ts"
-import { packedGrid, strengthOf } from "./surfaces.ts"
+import { packedGrid, plainScattering, strengthOf } from "./surfaces.ts"
 
 // What a thing's material says over its base, worked out once for drawing and inspection: how far
 // its highlights stretch and which way, the thin film over it, its sheen, and how much the light
@@ -186,30 +186,28 @@ const most = 1e30
 const each = (color: V.Vec, one: (channel: number) => number): V.Vec => [one(color[0]), one(color[1]), one(color[2])]
 
 /**
- * How much of each color a volume takes and scatters a unit of the world's length, of what's there:
- * white light is its absorption's `color` after its `distance`, as glTF's attenuation says it, and
- * the color it scatters most, scattered once each `distance` on average.
+ * How much of each color a volume takes and scatters a unit of the world's length, of what's there,
+ * and none by a part that's off: white light is its absorption's `color` after its `distance`, as
+ * glTF's attenuation says it, and the strongest channel of its scattering's `tint` is scattered once
+ * each `distance` on average.
  */
 export const coefficientsOf = ({ absorption, scattering }: Volume) => {
   const strongest = (color: V.Vec) => each(color, (channel) => channel / Math.max(...color))
   return {
     absorption:
-      absorption === undefined
+      absorption === undefined || absorption === false
         ? none
         : each(channelsOf(absorption.color), (through) =>
             through === 1 ? 0 : Math.min(-Math.log(through === 0 ? leastThrough : through) / absorption.distance, most),
           ),
     scattering:
-      scattering === undefined
+      scattering === undefined || scattering === false
         ? none
-        : each(strongest(channelsOf(scattering.color ?? white)), (share) =>
+        : each(strongest(channelsOf(scattering.tint ?? plainScattering.tint)), (share) =>
             Math.min(share / scattering.distance, most),
           ),
   }
 }
-
-/** A scattering's color where it says none. */
-export const white = "#FFFFFF"
 
 /**
  * The palette row after an optics block that volume.wgsl reads a volume from, sixteen floats: how
@@ -222,7 +220,7 @@ export const volumeRow = (volume: Volume): ReadonlyArray<number> => {
     absorption[0] + scattering[0],
     absorption[1] + scattering[1],
     absorption[2] + scattering[2],
-    volume.scattering?.forward ?? 0,
+    volume.scattering ? (volume.scattering.forward ?? plainScattering.forward) : 0,
     ...scattering,
     0,
     0,

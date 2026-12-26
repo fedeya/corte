@@ -138,7 +138,7 @@ it.effect.skipIf(!spaceReady)("glows in its scatter where it's lit, deepest wher
             roughness: 1,
             volume: {
               absorption: { color: "#2E8C8A", distance: 1 },
-              ...(scatter === undefined ? {} : { scattering: { color: scatter, distance: 7 } }),
+              ...(scatter === undefined ? {} : { scattering: { tint: scatter, distance: 7 } }),
             },
           },
         },
@@ -731,14 +731,14 @@ it.effect.skipIf(!spaceReady)("traces the vertices displaced by a film shader", 
 it.effect("inspects a volume as its setters merge it, and whether light reaches it", () =>
   Effect.gen(function* () {
     const blood = h.sphere.material({ volume: { absorption: { color: "#5A0008", distance: 0.002 } } })
-    const cloudy = blood.material({ volume: { scattering: { distance: 0.5, color: "#FF0000", forward: 0.3 } } })
+    const cloudy = blood.material({ volume: { scattering: { distance: 0.5, tint: "#FF0000", forward: 0.3 } } })
     const film = yield* prepare(
       h.world.camera(front).children(
         // Each part over the one before: its scattering, and then only how often it scatters.
         cloudy.material({ volume: { scattering: { distance: 0.25 } } }),
         // A field given as undefined takes back what came before, and so does a whole part.
         cloudy.material({
-          volume: { absorption: undefined, scattering: { distance: 2, color: undefined, forward: undefined } },
+          volume: { absorption: undefined, scattering: { distance: 2, tint: undefined, forward: undefined } },
         }),
         h.sphere.material({ volume: { absorption: { color: "white", distance: 3 } } }),
         h.sphere.material({ volume: {} }),
@@ -758,9 +758,9 @@ it.effect("inspects a volume as its setters merge it, and whether light reaches 
     expect(optics.map(({ volume }) => volume)).toEqual([
       {
         absorption: { color: "#5A0008", distance: 0.002, coefficients: taken("#5A0008", 0.002) },
-        scattering: { color: "#FF0000", distance: 0.25, forward: 0.3, coefficients: [4, 0, 0] },
+        scattering: { tint: "#FF0000", distance: 0.25, forward: 0.3, coefficients: [4, 0, 0] },
       },
-      { scattering: { color: "#FFFFFF", distance: 2, forward: 0, coefficients: [0.5, 0.5, 0.5] } },
+      { scattering: { tint: "#FFFFFF", distance: 2, forward: 0, coefficients: [0.5, 0.5, 0.5] } },
       { absorption: { color: "#FFFFFF", distance: 3, coefficients: [0, 0, 0] } },
       {},
       { absorption: { color: "#336699", distance: 1, coefficients: taken("#336699", 1) } },
@@ -768,19 +768,23 @@ it.effect("inspects a volume as its setters merge it, and whether light reaches 
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("goes over a model's volume: what's left out stays, undefined restores it, and white takes nothing", () =>
+it.effect("goes over a model's volume: what's left out stays, false turns it off and undefined restores it", () =>
   Effect.gen(function* () {
     const own = {
       absorption: { color: "#336699", distance: 2 },
-      scattering: { color: "#FF0000", distance: 4, forward: 0.5 },
+      scattering: { tint: "#FF0000", distance: 4, forward: 0.5 },
     }
     const model = h.mesh({
       ...slab,
       surfaces: [{ name: "Glass", triangles: slab.triangles.length / 3, material: { volume: own } }],
     })
     const absorption = { color: "#FFFFFF", distance: 1 }
-    const over = { volume: { absorption, scattering: { color: "#00FF00", distance: 1 } } } as const
+    const over = { volume: { absorption, scattering: { tint: "#00FF00", distance: 1 } } } as const
     const back = { volume: { absorption: undefined, scattering: undefined } }
+    const off = { volume: { absorption: false, scattering: false } } as const
+    const quiet = { volume: { scattering: false } } as const
+    const again = { volume: { scattering: { distance: 3 } } }
+    const plain = { tint: "#FFFFFF", distance: 3, forward: 0 }
     // Each by the thing's material and by the surface's name, then what it comes to.
     const cases = [
       [model.material({}), model.materials({ Glass: {} }), own],
@@ -801,15 +805,148 @@ it.effect("goes over a model's volume: what's left out stays, undefined restores
         model.materials({ Glass: over }).materials({ Glass: { volume: undefined } }),
         own,
       ],
+      // Off, one at a time and both.
+      [
+        model.material({ volume: { absorption: false } }),
+        model.materials({ Glass: { volume: { absorption: false } } }),
+        { ...own, absorption: false },
+      ],
+      [model.material(quiet), model.materials({ Glass: quiet }), { ...own, scattering: false }],
+      [model.material(off), model.materials({ Glass: off }), { absorption: false, scattering: false }],
+      // An edit of the other part leaves it off, and one taken back lets the model's show.
+      [
+        model.material(quiet).material({ volume: { absorption } }),
+        model.materials({ Glass: quiet }).materials({ Glass: { volume: { absorption } } }),
+        { absorption, scattering: false },
+      ],
+      [model.material(off).material(back), model.materials({ Glass: off }).materials({ Glass: back }), own],
+      // On again it says all of itself: neither the edit before nor the model's shows through.
+      [
+        model.material(over).material(quiet).material(again),
+        model.materials({ Glass: over }).materials({ Glass: quiet }).materials({ Glass: again }),
+        { absorption, scattering: plain },
+      ],
+      // The same across the thing's material and the surface's name.
+      [
+        model.material(quiet).materials({ Glass: again }),
+        model.material(off).materials({ Glass: { volume: { ...again.volume, absorption: own.absorption } } }),
+        { ...own, scattering: plain },
+      ],
+      // Its tint taken back is the model's again.
+      [
+        model
+          .material(quiet)
+          .material(again)
+          .material({ volume: { scattering: { distance: 3, tint: undefined } } }),
+        model
+          .materials({ Glass: quiet })
+          .materials({ Glass: again })
+          .materials({ Glass: { volume: { scattering: { distance: 3, tint: undefined } } } }),
+        { ...own, scattering: { ...plain, tint: own.scattering.tint } },
+      ],
     ] as const
     const film = yield* prepare(h.world.camera(front).children(...cases.flatMap(([all, named]) => [all, named])))
     const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
     const optics = layout.flatMap((n) => n.optics ?? [])
     expect(optics).toHaveLength(cases.length * 2)
     for (const [i, [, , wanted]] of cases.entries()) {
-      for (const { volume } of optics.slice(i * 2, i * 2 + 2)) expect(volume).toMatchObject(wanted)
+      for (const { volume, transmission, effectiveVolume } of optics.slice(i * 2, i * 2 + 2)) {
+        expect(volume).toMatchObject(wanted)
+        // Off or on, it's a volume that light passes into.
+        expect([transmission, effectiveVolume]).toEqual([1, true])
+      }
     }
-    expect(optics[4]?.volume?.absorption?.coefficients).toEqual([0, 0, 0])
+    expect(optics[4]?.volume).toMatchObject({ absorption: { coefficients: [0, 0, 0] } })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("turns a part off, on and back as a view's time does, whatever frame is asked first", () =>
+  Effect.gen(function* () {
+    const own = { absorption: { color: "#336699", distance: 2 }, scattering: { tint: "#FF0000", distance: 4 } }
+    const model = h.mesh({
+      ...slab,
+      surfaces: [{ name: "Glass", triangles: slab.triangles.length / 3, material: { volume: own } }],
+    })
+    const scatteringAt = (age: number) =>
+      age < 0.25 ? undefined : age < 0.5 ? false : { distance: 1 + age, tint: age < 0.75 ? "#00FF00" : "#0000FF" }
+    const Shot = Video.view({
+      name: "Clearing",
+      reads: { time: Video.Time },
+      view: (v) =>
+        v.space(
+          h.world.camera(front).children(model.material({ volume: { scattering: scatteringAt(v.reads.time.age) } })),
+        ),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 64, height: 64, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    for (const [frame, wanted] of [
+      [18, { tint: "#0000FF", distance: 1.75, coefficients: [0, 0, 1 / 1.75] }],
+      [6, false],
+      [12, { tint: "#00FF00", distance: 1.5, coefficients: [0, 1 / 1.5, 0] }],
+      [0, { tint: "#FF0000", distance: 4, coefficients: [0.25, 0, 0] }],
+    ] as const) {
+      const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(frame))
+      const [optics] = layout.flatMap((n) => n.optics ?? [])
+      expect(optics?.volume).toMatchObject({ absorption: own.absorption, scattering: wanted })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws a part that's off as one never said, still bending the view", () =>
+  Effect.gen(function* () {
+    const absorption = { color: "#3C78B4", distance: 0.7 }
+    const scattering = { tint: "#FF9040", distance: 0.6, forward: 0.4 }
+    const filled = (volume: Space.Material["volume"]) => ({
+      ...slab,
+      surfaces: [{ name: "Glass", triangles: slab.triangles.length / 3, ...(volume && { material: { volume } }) }],
+    })
+    const source = spaceSource("Off", {
+      meshes: { ...meshes, slab: filled({ absorption, scattering }), sheet: filled(undefined) },
+    })
+    // Turned on its side with an edge behind it, so that how the view bends shows.
+    const seen = (mesh: string, given: Omit<Space.Thing, "mesh">) =>
+      Effect.map(
+        drawn(
+          {
+            ...through("ball", {}),
+            light: { direction: [0.3, 0.2, 1], ambient: 0.4, shadow: false },
+            things: [
+              { mesh: "wall", position: [0, 0, -2], color: "#FFFFFF", material: { unlit: true } },
+              { mesh: "blocker", position: [-0.5, 0, -1.9], color: "#20C040", material: { unlit: true } },
+              { mesh, rotation: [0, 50, 0], ...given },
+            ],
+          },
+          source,
+        ),
+        ({ rgba }) => rgba,
+      )
+    const base = { ior: 1.5, roughness: 0 }
+    const alike = [
+      [{ absorption: false }, { scattering }],
+      [{ scattering: false }, { absorption }],
+      [{ absorption: false, scattering: false }, {}],
+      // On again over a `false`, it takes nothing from the model's.
+      [{ scattering: { distance: 0.6 } }, { absorption, scattering: { distance: 0.6 } }],
+    ] as const
+    const images: Array<Uint8Array> = []
+    for (const [i, [off, never]] of alike.entries()) {
+      const wanted = yield* seen("sheet", { material: { ...base, volume: never } })
+      const under = i === 3 ? { volume: { scattering: false } as const } : {}
+      const named = { ...base, volume: off }
+      expect(yield* seen("slab", { material: { ...base, ...under }, materials: { Glass: named } })).toEqual(wanted)
+      if (i < 3) expect(yield* seen("slab", { material: named })).toEqual(wanted)
+      images.push(wanted)
+    }
+    // What's off made a difference, and the clear one isn't the view without it.
+    const straight = yield* seen("sheet", { material: { ...base, transmission: 1 } })
+    const own = yield* seen("slab", { material: base })
+    for (const image of images) expect(image).not.toEqual(own)
+    expect(images[2]).not.toEqual(straight)
   }).pipe(Effect.provide(services)),
 )
 
@@ -893,7 +1030,7 @@ it.effect.skipIf(!spaceReady)("preserves uniform light through a nonabsorbing vo
           yield* check(room([pane({ scattering: { distance, forward } })]))
         }
       }
-      yield* check(room([pane({ scattering: { distance: 0.1, color: "#FF4000" } })]))
+      yield* check(room([pane({ scattering: { distance: 0.1, tint: "#FF4000" } })]))
     }
   }).pipe(Effect.provide(services)),
 )
@@ -940,11 +1077,11 @@ it.effect.skipIf(!spaceReady)("scatters what's behind it away by its own distanc
         hex(color).map((c) => c * left),
       )
     }
-    // The strongest channel goes `distance`, and the rest farther, whatever the color's brightness.
+    // The strongest channel goes `distance`, and the rest farther, whatever the tint's brightness.
     const orange = [1, 0.25, 0]
     for (const share of [1, 0.1]) {
       const volume = {
-        scattering: { distance: 0.5, color: `color(srgb-linear ${orange.map((c) => c * share).join(" ")})` },
+        scattering: { distance: 0.5, tint: `color(srgb-linear ${orange.map((c) => c * share).join(" ")})` },
       }
       close(
         yield* middle(through("slab", { volume })),
@@ -976,10 +1113,10 @@ it.effect.skipIf(!spaceReady)(
   "draws milk white, in the deep whatever color it scatters, and tinted where it's thin",
   () =>
     Effect.gen(function* () {
-      const color = "#FF9090"
-      const deep = yield* middle(lit("slab", { scattering: { distance: 0.001, color } }))
+      const tint = "#FF9090"
+      const deep = yield* middle(lit("slab", { scattering: { distance: 0.001, tint } }))
       expect(Math.max(...deep) - Math.min(...deep)).toBeLessThan(0.01)
-      const thin = yield* middle(lit("slab", { scattering: { distance: 2, color } }))
+      const thin = yield* middle(lit("slab", { scattering: { distance: 2, tint } }))
       expect(thin[0]).toBeGreaterThan(1.5 * thin[1]!)
       // What it absorbs is what colors it there.
       const absorption = { color: "color(srgb-linear 1 0.5 0.5)", distance: 0.001 }
@@ -1005,7 +1142,7 @@ it.effect.skipIf(!spaceReady)("stays in range at any distance, whole or open, li
       close(yield* middle(lit(mesh, { scattering: { distance: shortest } })), [cloud, cloud, cloud])
       close(yield* middle(lit(mesh, { scattering: { distance: longest } })), black)
       // Two channels it neither absorbs nor scatters.
-      const red = { color: "#FF0000", distance: 0.001 }
+      const red = { tint: "#FF0000", distance: 0.001 }
       close(yield* middle(lit(mesh, { scattering: red })), [cloud, 0, 0])
       close(yield* middle(lit(mesh, { scattering: red }, "white")), [cloud, 1, 1])
     }
@@ -1016,36 +1153,52 @@ it("gives the renderer what dims, how far ahead it scatters and what it scatters
   const rest = Array.from({ length: 9 }, () => 0)
   const linear = "color(srgb-linear 0.5 1 0)"
   const absorption = { color: linear, distance: 2 }
-  const scattering = { color: "color(srgb-linear 0.25 0.5 0)", distance: 4, forward: 0.6 }
+  const scattering = { tint: "color(srgb-linear 0.25 0.5 0)", distance: 4, forward: 0.6 }
   // A channel of 0 is taken as a ten thousandth, which keeps it finite.
   const [half, black] = [Math.LN2 / 2, -Math.log(1e-4) / 2]
   expect(volumeRow({})).toEqual([0, 0, 0, 0, 0, 0, 0, ...rest])
   expect(volumeRow({ absorption })).toEqual([half, 0, black, 0, 0, 0, 0, ...rest])
   expect(volumeRow({ scattering })).toEqual([0.125, 0.25, 0, 0.6, 0.125, 0.25, 0, ...rest])
+  expect(volumeRow({ absorption: false, scattering })).toEqual(volumeRow({ scattering }))
+  expect(volumeRow({ absorption, scattering: false })).toEqual(volumeRow({ absorption }))
+  expect(volumeRow({ absorption: false, scattering: false })).toEqual(volumeRow({}))
+  // A tint's brightness changes nothing: only its distance says how much.
+  const dim = { ...scattering, tint: "color(srgb-linear 0.0025 0.005 0)" }
+  for (const [i, value] of volumeRow({ scattering: dim }).entries()) {
+    expect(value).toBeCloseTo(volumeRow({ scattering })[i] ?? Number.NaN, 12)
+  }
   expect(volumeRow({ absorption, scattering })).toEqual([half + 0.125, 0.25, black, 0.6, 0.125, 0.25, 0, ...rest])
 })
 
-it("refuses a scattering that scatters no color, and distances that aren't", () => {
+it("refuses a tint that's black or see-through, distances that aren't, and anything but off or a part", () => {
   const read = Schema.decodeUnknownResult(Space.Material)
   const wrong = (volume: unknown) => {
     const result = read({ volume })
     return Result.isFailure(result) ? result.failure.message : ""
   }
-  for (const color of ["black", "#000000", "color(srgb-linear 0 0 0)"]) {
-    expect(wrong({ scattering: { color, distance: 1 } })).toContain("To scatter less, make its distance longer")
+  for (const tint of ["black", "#000000", "color(srgb-linear 0 0 0)"]) {
+    expect(wrong({ scattering: { tint, distance: 1 } })).toContain("To scatter less, make its distance longer")
+  }
+  for (const tint of ["#FF000080", "transparent", "color(srgb-linear 1 0 0 / 0.5)"]) {
+    expect(wrong({ scattering: { tint, distance: 1 } })).toContain("opaque")
+  }
+  for (const part of [true, null, 0]) {
+    expect(wrong({ scattering: part })).toContain("object | false")
+    expect(wrong({ absorption: part })).toContain("object | false")
   }
   for (const distance of [0, -1, Infinity, Number.NaN]) {
     expect(wrong({ scattering: { distance } })).toContain("distance")
     expect(wrong({ absorption: { color: "white", distance } })).toContain("distance")
   }
   expect(wrong({ absorption: { color: "white" } })).toContain("distance")
-  expect(wrong({ scattering: { distance: 1, forward: 1 } })).toContain("forward")
+  for (const forward of [-0.1, 1]) expect(wrong({ scattering: { distance: 1, forward } })).toContain("forward")
   // A clear one, and one that clears as its color or its distance is animated, are volumes too.
   for (const volume of [
     {},
+    { absorption: false, scattering: false },
     { absorption: { color: "white", distance: 1 } },
     { absorption: { color: "black", distance: 1 } },
-    { scattering: { color: "#000001", distance: 1e9 } },
+    { scattering: { tint: "#000001", distance: 1e9 } },
   ]) {
     expect(wrong(volume)).toBe("")
   }
@@ -1061,6 +1214,10 @@ it("refuses keys a volume doesn't have", () => {
   h.sphere.material({ volume: { absorption: { color: "#336699" } } })
   // @ts-expect-error nor does an absorption scatter
   h.sphere.material({ volume: { absorption: { color: "#336699", distance: 1, forward: 0.5 } } })
+  // @ts-expect-error a scattering's color is its `tint`
+  h.sphere.material({ volume: { scattering: { distance: 1, color: "#336699" } } })
+  // @ts-expect-error a part is off or said
+  h.sphere.material({ volume: { scattering: true } })
   // @ts-expect-error its forwardness is `forward`
   h.sphere.material({ volume: { scattering: { distance: 1, anisotropy: 0.5 } } })
 
@@ -1068,6 +1225,8 @@ it("refuses keys a volume doesn't have", () => {
   const misspelled = { volume: { absorption: { color: "#336699", distance: 1, colour: "#336699" } } }
   const perhaps: Perhaps = {}
   const flat = { volume: { distance: 1 } }
+  const colored = { volume: { absorption: false, scattering: { distance: 1, color: "#336699" } } } as const
+  const off = { volume: { absorption: false, scattering: false } } as const
   const right = { volume: { absorption: { color: "#336699", distance: 1 }, scattering: { distance: 1 } } }
   const cup = h.mesh(slab)
   // @ts-expect-error `colour` in an absorption
@@ -1076,11 +1235,16 @@ it("refuses keys a volume doesn't have", () => {
   cup.material(perhaps)
   // @ts-expect-error a distance of the volume's
   cup.material(flat)
+  // @ts-expect-error a scattering's `color`, beside an absorption that's off
+  cup.material(colored)
   // @ts-expect-error `colour` in an absorption
   cup.materials({ Glass: misspelled })
   // @ts-expect-error `fwd` in a scattering that may be there
   cup.materials({ Glass: perhaps })
   // @ts-expect-error a distance of the volume's
   cup.materials({ Glass: flat })
+  // @ts-expect-error a scattering's `color`, beside an absorption that's off
+  cup.materials({ Glass: colored })
   cup.material(right).materials({ Glass: right })
+  cup.material(off).materials({ Glass: off })
 })
