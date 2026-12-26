@@ -15,15 +15,17 @@ const tiles = (parts: ReadonlyArray<Box>, { cells, origin, cellSize }: Lattice) 
     const dims = axes((i) => Math.ceil(cells[i] / width))
     const [nx, ny, nz] = dims
     let entries = 0
-    const spans: Array<{ start: Box["low"]; end: Box["high"] }> = []
-    for (const part of parts) {
+    const spans: Array<{ index: number; start: Box["low"]; end: Box["high"] }> = []
+    for (const [index, part] of parts.entries()) {
       // Round outwards by a sample to include endpoints after f32 conversion.
       const start = axes((i) => Math.max(0, Math.floor(((part.low[i] - origin[i]) / cellSize - 1) / width)))
       const end = axes((i) => Math.min(dims[i] - 1, Math.floor(((part.high[i] - origin[i]) / cellSize + 1) / width)))
       const extent = axes((i) => Math.max(0, end[i] - start[i] + 1))
-      entries += extent[0] * extent[1] * extent[2]
+      const overlap = extent[0] * extent[1] * extent[2]
+      if (overlap === 0) continue
+      entries += overlap
       if (entries > maxPoints) break
-      spans.push({ start, end })
+      spans.push({ index, start, end })
     }
     if (entries > maxPoints) {
       width *= 2
@@ -34,7 +36,7 @@ const tiles = (parts: ReadonlyArray<Box>, { cells, origin, cellSize }: Lattice) 
     if (entries === parts.length * nx * ny * nz) return undefined
     const offsets = new Float32Array(nx * ny * nz + 1)
     const visit = (f: (tile: number, index: number) => void) => {
-      for (const [index, { start, end }] of spans.entries()) {
+      for (const { index, start, end } of spans) {
         for (let z = start[2]; z <= end[2]; z++) {
           for (let y = start[1]; y <= end[1]; y++) {
             for (let x = start[0]; x <= end[0]; x++) f(x + nx * (y + ny * z), index)
@@ -101,9 +103,14 @@ const accumulate = wgsl`
           total += ${fields.sample}(grid, p);
         }
       } else {
-        let c = ${records.load}(base + 3u);
         let d = p - center.xyz;
-        let v = vec3f(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));
+        var v: vec3f;
+        if (a.w < 0.0) {
+          v = vec3f((dot(a.xyz, d) - b.w) / -a.w, 0.0, 0.0);
+        } else {
+          let c = ${records.load}(base + 3u);
+          v = vec3f(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));
+        }
         let q = max(0.0, 1.0 - dot(v, v));
         total += center.w * q * q * q * q;
       }
@@ -165,7 +172,13 @@ export const sampleSources = (parts: ReadonlyArray<Contribution>, box: Lattice, 
     } else {
       packed.set(part.center, base)
       packed[base + 3] = part.strength
-      for (const [j, row] of part.rows.entries()) packed.set(row, base + 4 * (j + 1))
+      if (part.kind === "plane") {
+        packed.set(part.normal, base + 4)
+        packed[base + 7] = -part.width
+        packed[base + 11] = part.offset
+      } else {
+        for (const [j, row] of part.rows.entries()) packed.set(row, base + 4 * (j + 1))
+      }
     }
   }
   const bindings = {

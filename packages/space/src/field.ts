@@ -113,6 +113,14 @@ export type Contribution = Box &
   (
     | { readonly kind: "grid"; readonly grid: Scalar }
     | {
+        readonly kind: "plane"
+        readonly center: Vec3
+        readonly normal: Vec3
+        readonly offset: number
+        readonly width: number
+        readonly strength: number
+      }
+    | {
         readonly kind: "shape"
         readonly center: Vec3
         readonly rows: readonly [Vec3, Vec3, Vec3]
@@ -135,8 +143,18 @@ const contribution = (source: Source, crop: Crop | undefined): Contribution | st
     const length = Math.hypot(...source.normal)
     if (!source.normal.every(finite) || !(length > 0)) return "give the plane a finite, nonzero normal"
     if (!validRadius(source.radius)) return "give the plane a positive finite radius"
-    const normal = axes((i) => source.normal[i] / length / source.radius)
-    return { kind: "shape", center, strength, low: crop.low, high: crop.high, rows: [normal, zero, zero] }
+    // A power of two preserves the ratios in the normal. Scale the signed
+    // distance only after projection so a thin band keeps its zero set.
+    const scale = 2 ** Math.floor(Math.log2(length))
+    const normal = axes((i) => source.normal[i] / scale)
+    const width = source.radius * (length / scale)
+    // A plane can be specified arbitrarily far along its face. Translate
+    // the equation to the box before converting the displacement to f32.
+    const anchor = axes((i) => Math.fround(Math.max(crop.low[i], Math.min(crop.high[i], center[i]))))
+    const project = (p: Vec3) => p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2]
+    const offset = center.every((x, i) => x === anchor[i]) ? 0 : project(source.position) - project(anchor)
+    if (!finite(offset)) return "move the plane closer to the sampling box to fit GPU precision"
+    return { kind: "plane", center: anchor, strength, low: crop.low, high: crop.high, normal, offset, width }
   }
   const radii = source._tag === "Ball" ? axes(() => source.radius) : source.radii
   if (!radii.every(validRadius)) return "give each radius a positive finite GPU number"

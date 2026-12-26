@@ -288,3 +288,25 @@ it.effect.skipIf(!spaceReady)("binds an ordered index only when a block can skip
     }
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps oblique planes independent of radius and tangential translation", () =>
+  Effect.gen(function* () {
+    const thin = F.plane({ position: origin, normal: [1, 5, 0], radius: 1e-8 })
+    yield* verify(F.toGrid(thin, { cellSize: 1, low: [0, -1, 0], high: [5, 0, 1] }), (x, y) =>
+      x + 5 * y === 0 ? 1 : 0,
+    )
+    for (const shift of [0, 1]) {
+      const far = F.plane({ position: [1e9 + shift, -1e9, 0], normal: [1, 1, 0], radius: 1 })
+      yield* verify(F.toGrid(far, { cellSize: 1, low: origin, high: [1, 1, 1] }), (x, y) =>
+        profile((x + y - shift) ** 2 / 2),
+      )
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("skips empty spans without renumbering later sources", () =>
+  Effect.gen(function* () {
+    const away = F.ball({ position: [100, 0, 0], radius: 10 })
+    yield* verify(F.toGrid(F.sum(away, ball), box), (x, y, z) => profile(x * x + y * y + z * z))
+  }).pipe(Effect.provide(services)),
+)
