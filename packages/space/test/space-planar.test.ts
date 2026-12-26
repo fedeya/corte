@@ -20,7 +20,13 @@ const water = Space.shader("Waves", {
   params: Schema.Struct({ rise: Schema.Finite }),
   vertex: { maxDisplacement: ({ rise }) => Math.abs(rise), wgsl: Space.wgsl`vertex.position.z += params.rise;` },
 })
-const prepare = (panel: Space.Content, target: Space.Content, position: Space.Vec3 = [0, 3, 8], sky = gray) =>
+const prepare = (
+  panel: Space.Content,
+  target: Space.Content,
+  position: Space.Vec3 = [0, 3, 8],
+  sky = gray,
+  fog = false,
+) =>
   Film.prepare(
     Film.make({
       video: { width: 192, height: 108, fps: 24 },
@@ -34,6 +40,7 @@ const prepare = (panel: Space.Content, target: Space.Content, position: Space.Ve
                 h.world
                   .camera({ position, target: [0, -1, 0], projection: { kind: "perspective", fov: 30 } })
                   .environment({
+                    ...(fog ? { fog: { color: "#000000", near: 0, far: 18 } } : {}),
                     light: { direction: [0, 1, 0], color: "#000000", ambient: 0, sky, ground: sky, shadow: false },
                   })
                   .children(panel, target),
@@ -137,6 +144,50 @@ it.effect.skipIf(!spaceReady)("keeps a high card in view when a deformation fiel
       const rows = yield* reflected(plane)
       expect(Math.abs((rows[0] ?? -10) - (control[0] ?? -100))).toBeLessThanOrEqual(1)
       expect(Math.abs((rows.at(-1) ?? -10) - (control.at(-1) ?? -100))).toBeLessThanOrEqual(1)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("orders a separate monitor before the reflection that sees it", () =>
+  Effect.gen(function* () {
+    const feed = Space.input.pass("feed", "color")
+    const camera = Space.pass("Monitor", {
+      camera: { position: [0, 4, 2], target: [0, 4, 0], projection: { kind: "orthographic", height: 2 } },
+    })
+    const copy = Space.shader("Display", { surface: Space.wgsl`surface.color = ${feed.sample}(vec2f(0.5)).rgb;` })
+    const monitor = h.group(
+      card.material(copy.with({ feed: camera.color })),
+      card.position([0, 4, 0]).material({ color: "#FF0000" }),
+    )
+    for (const reversed of [true, false]) {
+      const shot = reversed ? yield* look(monitor, floor) : yield* look(floor, monitor)
+      expect(shot.passes.map((p) => p.outputs)).toEqual([["color"], ["color", "depth"]])
+      const [red, , blue = 0] = shot.image.at(96, 54)
+      expect(red).toBeGreaterThan(blue + 10)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("fogs the path to the floor only once", () =>
+  Effect.gen(function* () {
+    const metal = floor.material({ color: "#FFFFFF", metalness: 1 })
+    const position: Space.Vec3 = [0, 3, 8]
+    const direct = card.position([0, -1, 0])
+    const hidden = card.position([100, 1, 0])
+    for (const fog of [false, true]) {
+      const reflected = (yield* look(metal, card, position, "#000000", fog)).image.at(96, 54)[0]
+      const reference = (yield* look(hidden, direct, position, "#000000", fog)).image.at(96, 54)[0]
+      expect(Math.abs((reflected ?? -1) - (reference ?? -100))).toBeLessThanOrEqual(3)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("can cross the rest plane away from the displaced sheet", () =>
+  Effect.gen(function* () {
+    const far = floor.position([90, 3, 0])
+    for (const surface of [far, far.material(water.with({ rise: 0.1 }))]) {
+      const shot = yield* look(surface, card)
+      expect(shot.image.inkRows().length).toBeGreaterThan(0)
     }
   }).pipe(Effect.provide(services)),
 )

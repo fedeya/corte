@@ -16,7 +16,7 @@ use wgpu::util::DeviceExt;
 // Round the *margin*, keeping odd sides odd. At the 8192 pixel limit the
 // f32 scale error is far below half a pixel. Other cameras have their own lens.
 fn padded(camera: &CameraPass, projection: [f32; 3]) -> bool {
-    camera.mirrored && camera.projection != projection
+    camera.planar && camera.projection != projection
 }
 
 fn extent(camera: &CameraPass, main: Size, projection: [f32; 3]) -> Result<(u32, u32)> {
@@ -34,6 +34,12 @@ fn extent(camera: &CameraPass, main: Size, projection: [f32; 3]) -> Result<(u32,
     Ok((side(main.width, 0)?, side(main.height, 1)?))
 }
 
+// Small changes in wave height should reuse the previous frame's textures.
+// Grow both margins together, preserving the original pixel centers at the limit.
+fn capacity(side: u32, requested: u32, limit: u32) -> u32 {
+    side + (requested - side).next_multiple_of(64).min((limit - side) & !1)
+}
+
 // Allocate at most one extra set, even if the slab moves during the
 // shutter. Render each padded view into its own color/depth outputs at the
 // largest required extent, with the same focal length. Ordinary passes keep
@@ -47,6 +53,8 @@ pub(super) fn plan(world: &World, main: &mut Size, extra: &mut Option<Size>, lim
             if w.max(h) > limit {
                 return Err(failure(format!("{} needs a {w}×{h} reflection, limit {limit} per side. Move the camera farther from the plane or reduce displacement.", pass.name)));
             }
+            let w = capacity(main.width, w, limit);
+            let h = capacity(main.height, h, limit);
             let size = extra.get_or_insert(Size {
                 width: w, height: h, views: 0, depths: 0, shadow: 1, lamp_maps: 0, lamp_size: 1,
                 captures: 0, capture_size: 0, ..*main
@@ -144,7 +152,9 @@ impl Outputs {
             outline_width: 0.0,
             // Secondary cameras read neither planar nor cube captures. The main
             // view uses zero for planar only and one when it also has cubes.
-            capture_read: -1.0,
+            // A material capture also leaves the air in front of the
+            // reflecting plane to the main camera.
+            capture_read: if camera.planar { -2.0 } else { -1.0 },
             ..*base
         };
         let targets = if padded(camera, base.projection) {
@@ -210,6 +220,23 @@ impl Outputs {
 
 #[cfg(test)]
 #[test]
+fn moving_waves_reuse_centered_targets_up_to_the_device_limit() {
+    for side in [480, 481] {
+        let mut changes = 0;
+        let mut last = side;
+        for request in (side..=8192).step_by(2) {
+            let actual = capacity(side, request, 8192);
+            assert!((request..=8192).contains(&actual));
+            assert_eq!((actual - side) % 2, 0);
+            if last != actual { changes += 1; }
+            last = actual;
+        }
+        assert_eq!(changes, (8192 - side).div_ceil(64));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn reflected_extents_keep_odd_pixel_centers_and_unrelated_cameras() {
     let main = Size { width: 481, height: 271, samples: 4, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0,
         depths: 0, occlusion: None, scatter: false, fills: false, captures: 0, capture_size: 0 };
@@ -217,7 +244,7 @@ fn reflected_extents_keep_odd_pixel_centers_and_unrelated_cameras() {
     let projection = scale(481, 271);
     let mut pass = CameraPass {
         name: String::new(), view_proj: [0.; 16], view: [0.; 16], eye: [0.; 3], right: [0.; 3], up: [0.; 3],
-        forward: [0.; 3], projection, clip: [0.; 4], mirrored: true, views: 2, exclude: vec![], readers: vec![], outputs: vec![],
+        forward: [0.; 3], projection, clip: [0.; 4], mirrored: true, planar: true, views: 2, exclude: vec![], readers: vec![], outputs: vec![],
     };
     assert_eq!(extent(&pass, main, projection).unwrap(), (481, 271));
     for width in (481..8192).step_by(2) {
@@ -226,6 +253,6 @@ fn reflected_extents_keep_odd_pixel_centers_and_unrelated_cameras() {
     }
     pass.projection = scale(538, 505);
     assert!(extent(&pass, main, projection).is_err());
-    pass.mirrored = false;
+    pass.planar = false;
     assert_eq!(extent(&pass, main, projection).unwrap(), (481, 271));
 }

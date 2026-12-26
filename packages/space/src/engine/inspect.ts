@@ -657,6 +657,7 @@ export const inspectWorld =
                       return id
                     },
                     moved,
+                    main?.position,
                   )
                 }
               }

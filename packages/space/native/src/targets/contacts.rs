@@ -80,7 +80,7 @@ fn cameras_share_screen_paths_and_all_capture_faces_share_one_square_set() {
     ] {
         shot.world.passes.push(crate::world::CameraPass {
             name: String::new(), view_proj: [0.; 16], view: [0.; 16], eye: [0.; 3], right: [0.; 3], up: [0.; 3],
-            forward: [0.; 3], projection: [0.; 3], clip: [0.; 4], mirrored: false, views: 2, exclude, readers,
+            forward: [0.; 3], projection: [0.; 3], clip: [0.; 4], mirrored: false, planar: false, views: 2, exclude, readers,
             outputs: vec![crate::world::PassOutput { slot: 0, channel: channel.into(), layer: 0 }],
         });
         assert_eq!(plan(&shot).bytes(frame), expected);

@@ -227,6 +227,7 @@ interface CameraPass {
   projection: [number, number, number]
   clip: [number, number, number, number]
   mirrored: boolean
+  planar: boolean
   /**
    * Its bit in an instance's `views`: the rows of a level of detail it didn't choose carry
    * others, and it leaves them out.

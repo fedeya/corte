@@ -966,7 +966,7 @@ fn clear_color(in: Lit, front: bool) -> vec4f {
   if (alpha <= 0.0) { discard; }
   // Occlusion is found among the solid things, behind what's clear: a clear thing gets all its light.
   let layer = composite(in, illuminate(in, front, 1.0), alpha);
-  let color = mix(layer.rgb, frame.fog, mist(in.color_depth.w, in.world.y));
+  let color = mix(layer.rgb, frame.fog, mist(in.color_depth.w, in.world));
   // The destination already includes all the scattered light. Replace the
   // covered share of its foreground light so only the air behind us fades.
   let foreground = volume_light(ambient_map, in.clip.xy, in.color_depth.w);

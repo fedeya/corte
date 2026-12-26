@@ -147,5 +147,5 @@ fn fs_contact(@builtin(position) pixel: vec4f) -> Contact {
   let shaded = lighting(at, hit.front, 1.0, -way);
   let color = painted_layer(at, shaded, 1.0, -way);
   let distance = offset + hit.distance;
-  return Contact(vec4f(mix(color.rgb, frame.fog, mist(at.color_depth.w, at.world.y)), distance), distance / NO_HIT);
+  return Contact(vec4f(mix(color.rgb, frame.fog, mist(at.color_depth.w, at.world)), distance), distance / NO_HIT);
 }

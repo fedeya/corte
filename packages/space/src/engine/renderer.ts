@@ -216,6 +216,7 @@ interface Frame extends Computes.Work {
   /** The arrays the shot holds: clouds' buffers and the arrays its runs and packed clouds read. */
   readonly buffers: Clouds.Buffers | undefined
   readonly graph: Pass.Graph
+  readonly eye?: M.View["eye"]
   readonly shaders: Calls
   readonly palette: Array<number>
   /** Which views draw what's placed now, for the parts with levels of detail. */
@@ -957,6 +958,7 @@ const prepare = (
                 finish: reads,
               }),
             warped?.positions,
+            frame.eye,
           )
         : 0
       if (typeof binding === "function" && frame.detail.depth > 0) {
@@ -1548,7 +1550,17 @@ const frameOf = (
       transparent.push({ index, center: [cx, cy, cz], depth: V.dot(V.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const frame: Frame = { ...Computes.work(), buffers: meshes.clouds, palette, place, shaders, graph, reflect, detail }
+  const frame: Frame = {
+    ...Computes.work(),
+    buffers: meshes.clouds,
+    palette,
+    place,
+    shaders,
+    graph,
+    eye,
+    reflect,
+    detail,
+  }
   const plan = retained === undefined ? prepare(world.things, meshes, pictures, frame, `${prefix}things`) : undefined
   world.post?.forEach((call, index) => {
     bindShader(call, undefined, pictures, frame, -1, `${prefix}post[${index}]`, "post")
@@ -1803,6 +1815,7 @@ const frameOf = (
         name: pass.name,
         views: 2 ** (index + 1),
         mirrored: view.mirrored,
+        planar: node.displacement !== undefined,
         clip: view.clip,
         exclude: pass.exclude.map((name) => graph.layer(name)),
         readers: graph.omitted(node),

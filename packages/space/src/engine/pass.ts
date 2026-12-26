@@ -90,6 +90,34 @@ const height = (positions?: Float32Array) => {
   return bound
 }
 
+// Crossing the extension of a finite sheet is harmless. Near the sheet,
+// test the eye in the same local space as its deformed vertices.
+const overSheet = (eye: Vec3, matrix: M.Affine, thing: Thing, vertices: Float32Array | undefined, margin: number) => {
+  const [x, y] = M.point(M.inverse(matrix), eye)
+  if (!vertices) {
+    const shape = thing.mesh
+    return (
+      typeof shape !== "string" &&
+      shape.kind === "plane" &&
+      Math.abs(x) <= (shape.width ?? 1) / 2 + margin &&
+      Math.abs(y) <= (shape.height ?? 1) / 2 + margin
+    )
+  }
+  let left = Infinity,
+    right = -Infinity,
+    top = -Infinity,
+    bottom = Infinity
+  for (let i = 0; i < vertices.length; i += 3) {
+    const u = vertices[i] ?? 0,
+      v = vertices[i + 1] ?? 0
+    left = Math.min(left, u)
+    right = Math.max(right, u)
+    bottom = Math.min(bottom, v)
+    top = Math.max(top, v)
+  }
+  return x >= left - margin && x <= right + margin && y >= bottom - margin && y <= top + margin
+}
+
 type Receiver = Plane & { displacement?: number }
 
 export const forReader = (
@@ -100,6 +128,7 @@ export const forReader = (
   at: string,
   bind: (plane?: Receiver) => number,
   moved?: Float32Array,
+  eye?: Vec3,
 ): number | (() => number) => {
   if (!call.passes || !Object.values(call.passes).some((output) => output.pass.mirror === "surface")) return bind()
   if (planar(call) && typeof thing.mesh === "string" && (!mesh || !isPlane(mesh))) {
@@ -139,7 +168,10 @@ export const forReader = (
       // Tangent motion stays in the plane, even under shear. Only the
       // component of local z along the transformed normal changes its height.
       const z: Vec3 = [matrix[2] ?? 0, matrix[6] ?? 0, matrix[10] ?? 0]
-      plane.displacement = Math.max(plane.displacement ?? 0, bound * Math.abs(V.dot(surface.normal, z)))
+      const reach = bound * Math.abs(V.dot(surface.normal, z))
+      const crossing = eye && reach > 0 && Math.abs(V.dot(surface.normal, V.subtract(eye, surface.point))) <= reach
+      const outside = crossing && !overSheet(eye, matrix, thing, moved ?? mesh?.positions, call.maxDisplacement)
+      plane.displacement = Math.max(plane.displacement ?? 0, outside ? 0 : reach)
     }
     planes.set(key, plane)
     order.push(plane)
@@ -245,7 +277,9 @@ export class Graph {
         if (reader.names.has(name) || (reader.layer !== undefined && exclude.includes(reader.layer))) continue
         for (const next of reader.names) {
           const dependency = this.nodes.get(next)
-          if (dependency) {
+          // Only the main view reads planar radiance. Secondary views still
+          // need every camera input the surface shader itself requested.
+          if (dependency && dependency.displacement === undefined) {
             const issue = visit(dependency)
             if (issue) return issue
           }
@@ -270,7 +304,7 @@ const scaled = (normal: Vec3, k: number): Vec3 => [normal[0] * k, normal[1] * k,
 // the ray becomes parallel (zero shift). Coordinates in picture heights.
 const padding = (name: string, view: M.View, aspect: number, n: Vec3, distance: number, bound: number) => {
   if (!view.perspective) throw problem(name, "Planar material reflections need a perspective camera")
-  if (!(distance > bound)) {
+  if (bound > 0 && !(distance > bound)) {
     throw problem(name, "Place the camera outside the plane's displacement envelope or reduce maxDisplacement")
   }
   let horizontal = 0,
