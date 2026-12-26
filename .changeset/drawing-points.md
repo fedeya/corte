@@ -1,7 +1,0 @@
----
-"corte-video": patch
----
-
-An image declares the points other drawings meet, once, in its own pixels: `Assets.image(name, file, { points: { crown: { x, y, angle } } })`, where `angle` is the way the point faces, in degrees clockwise from the picture's right. `Video.ref(id, image).point("crown")` reads one wherever the image is drawn, through its fit, transforms and cameras, and a name the image doesn't declare is a type error. `anchor` takes pixels and shares of the drawing's own box, `{ x: 12, y: 40 }`, and a `Video.ref` point of the drawing itself or of a part inside it, so a glove is pinned by its wrist and a puppet by its hand. `geometry({ inherit: { rotation, scale } })` hangs a drawing on the point it's pinned at: it turns so its anchor faces the way that point faces, and with `scale` its size is in that point's pixels, each from 0 to 1 so a weight can take it on and let it go. `corte frame` and `Movie.inspect` list each declared point where it lands and the way it faces (`namedPoints`, `node.named`), and each pinned drawing's joint: the point, where its anchor landed, the gap between them and how much it turned and scaled (`joints`, `node.joint`).
-
-A drawing now turns and scales about its `anchor` when it has one, so the anchor stays where it's pinned; before, it turned about its middle. Give its transform `origin: "center"` to keep the old pivot. Handle the `MissingPoint` and `AnchorOutside` problems in exhaustive matches on `FrameLayoutError.problem`.
