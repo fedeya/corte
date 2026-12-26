@@ -35,7 +35,7 @@ for (const bits of [16, 32] as const) {
 }
 
 // A TIFF of floats keeps a texel's channels together, in the byte order of what wrote it. FFmpeg
-// converts from the one with an alpha to nothing, so it's read as it's decoded.
+// can't convert from the one with an alpha, so it's read as it's decoded.
 for (const channels of [3, 4] as const) {
   for (const littleEndian of [true, false]) {
     const order = littleEndian ? "little" : "big"

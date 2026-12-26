@@ -306,9 +306,9 @@ const floatPixels = (format: string) => {
 }
 
 /**
- * The first picture at its native resolution as floats, red, green and blue a texel. A picture of
- * floats keeps every value its file holds, below 0 and past 1 too. Its pixels are read as they're
- * decoded, since FFmpeg converts between formats of floats through integers, which clip to 0 to 1,
+ * The first picture at its native resolution as floats, red, green and blue a texel. A picture
+ * FFmpeg decodes to floats keeps the values it decodes, below 0 and past 1 too: they're read as
+ * they're decoded, since FFmpeg converts between formats of floats through integers, which clip to 0 to 1,
  * and can't convert from some at all. The array is the caller's own.
  */
 export const readFloatTexture = Effect.fnUntraced(function* (source: string | URL) {

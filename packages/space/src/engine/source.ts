@@ -254,18 +254,19 @@ const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
 const brightestHalf = 65_504
 
 /**
- * Reads an image file into a panorama of linear light: an HDR or EXR as it holds it, any other
- * picture's sRGB colors decoded. An infinity in an EXR is a sun past what its 16 bits hold, which
- * lights as the most they do: it adds up with the light round it, where an infinity wouldn't.
+ * Reads an image file into a panorama of linear light: an HDR or EXR as FFmpeg decodes it, any other
+ * picture's sRGB colors decoded. A value too large for a 16-bit EXR is stored as an infinity, so one
+ * in an EXR lights as the most a half holds, which adds up with the light round it.
  */
 const decodePanorama = Effect.fnUntraced(function* (reference: ImageRef) {
   const { highRange, readFloatTexture } = yield* media
   const { width, height, codec, rgb } = yield* readFloatTexture(reference.path).pipe(Effect.mapError(spaceError))
-  // In place: the floats were just read for this panorama, and a copy of a large one takes as much again.
-  const light = highRange.has(codec)
-    ? (value: number) => (value === Infinity ? brightestHalf : value)
-    : (value: number) => toLinear(Math.min(Math.max(value, 0), 1))
-  for (let at = 0; at < rgb.length; at++) rgb[at] = light(rgb[at] ?? 0)
+  // Both in place: the floats were just read for this panorama, and a large one's copy takes as much again.
+  if (codec === "exr") {
+    for (let at = 0; at < rgb.length; at++) if (rgb[at] === Infinity) rgb[at] = brightestHalf
+  } else if (!highRange.has(codec)) {
+    for (let at = 0; at < rgb.length; at++) rgb[at] = toLinear(Math.min(Math.max(rgb[at] ?? 0, 0), 1))
+  }
   const panorama: Panorama = { width, height, rgb }
   return panorama
 })
