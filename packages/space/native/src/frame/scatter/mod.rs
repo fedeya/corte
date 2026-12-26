@@ -19,6 +19,7 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
 
 pub(super) struct Scatter {
     march: wgpu::RenderPipeline,
+    pub(super) refracted: wgpu::RenderPipeline,
     volume: wgpu::RenderPipeline,
     /// Added a pixel at a time, then to each sample of a pixel.
     add: [wgpu::RenderPipeline; 2],
@@ -34,7 +35,7 @@ impl Scatter {
             bind_group_layouts: &[Some(&kit.layouts.transmission)],
             immediate_size: 0,
         });
-        let pipeline = |entry| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |entry, format| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("scatter"),
             layout: Some(&layout),
             vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
@@ -45,7 +46,7 @@ impl Scatter {
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
             multiview_mask: None,
             cache: None,
@@ -53,8 +54,9 @@ impl Scatter {
         let add = include_str!("add.wgsl");
         let textures = &kit.layouts.post[3];
         Scatter {
-            march: pipeline("fs_scatter"),
-            volume: pipeline("fs_volume"),
+            march: pipeline("fs_scatter", COLOR),
+            refracted: pipeline("fs_refracted", wgpu::TextureFormat::Rgba32Float),
+            volume: pipeline("fs_volume", COLOR),
             add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, [COLOR], Some(ADD), samples, false)),
         }
     }

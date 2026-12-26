@@ -155,7 +155,24 @@ fn scatter_to(pixel: vec2f, depth: f32) -> vec3f {
   ray.origin = world_of(view_at(pixel, 0.0));
   ray.along = world_of(view_at(pixel, 1.0)) - ray.origin;
   ray.back = select(-frame.forward, -normalize(ray.along), frame.projection.z > 0.5);
-  var near = max(frame.fog_near, 0.0);
+  return scatter_along(ray, pixel, 0.0, depth);
+}
+
+// The contact path uses world lengths, but world fog is defined per
+// unit of view depth. Parameterize the actual air segment by that depth.
+fn scatter_air(pixel: vec2f, point: vec3f, way: vec3f, span: f32) -> vec3f {
+  let rate = dot(frame.forward, way);
+  let z = dot(frame.forward, point - frame.eye);
+  if (rate <= 0.0 || z >= frame.fog_far) { return vec3f(0.0); }
+  let along_view = way / rate;
+  let ray = Ray(point - z * along_view, along_view, -way);
+  return scatter_along(ray, pixel, max(z, 0.0), z + rate * span);
+}
+
+// Integrate only the air in this interval of view depths. A ray through a
+// shell starts at its exit, even when that point is outside the picture.
+fn scatter_along(ray: Ray, pixel: vec2f, start: f32, depth: f32) -> vec3f {
+  var near = max(frame.fog_near, start);
   var far = min(depth, frame.fog_far);
   // A mirror's view keeps the side of its plane its things are kept on, and so does the air.
   let side = dot(frame.clip, vec4f(ray.origin, 1.0));

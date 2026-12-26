@@ -1,7 +1,7 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
+import { bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
@@ -81,7 +81,8 @@ const optical = (m: Space.Material | undefined) =>
   m?.ior !== undefined ||
   m?.thickness !== undefined ||
   m?.opacity !== undefined ||
-  m?.dispersion !== undefined
+  m?.dispersion !== undefined ||
+  m?.volume !== undefined
 const mapNames = [
   [LayerMaps.anisotropy | LayerMaps.anisotropyStrength, "anisotropyMap"],
   [LayerMaps.iridescence, "iridescenceMap"],
@@ -104,6 +105,20 @@ const hex = (linear: Space.Vec3) =>
     })
     .join("")
     .toUpperCase()
+
+/** A volume with its defaults, and what the renderer makes of each of its parts that isn't off. */
+const volumeOf = (volume: NonNullable<Space.Material["volume"]>): NonNullable<Optics["volume"]> => {
+  const { absorption, scattering } = volume
+  const coefficients = Layers.coefficientsOf(volume)
+  return {
+    ...(absorption === undefined
+      ? {}
+      : { absorption: absorption && { ...absorption, coefficients: coefficients.absorption } }),
+    ...(scattering === undefined
+      ? {}
+      : { scattering: scattering && { ...plainScattering, ...scattering, coefficients: coefficients.scattering } }),
+  }
+}
 
 // Keep the same run and posed-owner boundaries as the renderer. A named
 // shader binds once, but different runs can inherit different materials.
@@ -220,19 +235,28 @@ const inspectSurfaces = (
       })
     }
     if (!m || !optical(m)) continue
-    const { transmission: amount, variable, metalness, ior, thickness, roughness } = finish
+    const { transmission: amount, metallicMap, metalness, ior, thickness, roughness } = finish
+    const varies: ReadonlyArray<"transmissionMap" | "metalnessMap" | "shader"> =
+      amount > 0
+        ? [
+            ...((reads & LayerMaps.transmission) !== 0 ? (["transmissionMap"] as const) : []),
+            ...(metallicMap ? (["metalnessMap"] as const) : []),
+            ...(call ? (["shader"] as const) : []),
+          ]
+        : []
     optics.push({
       at,
       copies,
       ...(run?.name === undefined ? {} : { surface: run.name }),
       opacity: m.opacity ?? 1,
-      transmission: m.transmission ?? 0,
-      effectiveTransmission:
-        (variable || (reads & LayerMaps.transmission) !== 0) && amount > 0 ? "per pixel" : amount * (1 - metalness),
+      transmission: m.transmission ?? (m.volume === undefined ? 0 : 1),
+      effectiveTransmission: varies.length > 0 ? "per pixel" : amount * (1 - metalness),
+      ...(varies.length === 0 ? {} : { transmissionVariesBy: varies }),
       ior,
       thickness,
       dispersion: resolved.dispersion,
-      effectiveDispersion: amount > 0 && thickness > 0 ? resolved.dispersion : 0,
+      effectiveDispersion: amount > 0 && (thickness > 0 || m.volume !== undefined) ? resolved.dispersion : 0,
+      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume), effectiveVolume: amount > 0 }),
       roughness,
       metalness,
       matte: m.matte ?? false,

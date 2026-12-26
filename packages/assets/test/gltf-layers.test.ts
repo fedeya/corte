@@ -142,7 +142,12 @@ it.effect("says what it doesn't draw of a glTF material, rather than leaving it 
         )
         .setExtension(
           "KHR_materials_volume",
-          document.createExtension(KHRMaterialsVolume).createVolume().setThicknessFactor(1).setAttenuationDistance(2),
+          document
+            .createExtension(KHRMaterialsVolume)
+            .createVolume()
+            .setThicknessFactor(1)
+            .setAttenuationDistance(2)
+            .setAttenuationColor([0.5, 0.25, 1]),
         )
       return [brushed, velvet, film, glass]
     })
@@ -159,10 +164,14 @@ it.effect("says what it doesn't draw of a glTF material, rather than leaving it 
     ])
     expect(film?.material?.iridescence).toBeUndefined()
     expect(film?.unread).toHaveLength(1)
-    // Its transmission's picture is its transmission map; its attenuation isn't drawn.
-    expect(glass?.material).toMatchObject({ transmission: 1, thickness: 1 })
+    // Its transmission's picture is its transmission map; its attenuation keeps its linear precision.
+    expect(glass?.material).toMatchObject({
+      transmission: 1,
+      thickness: 1,
+      volume: { absorption: { color: "color(srgb-linear 0.5 0.25 1)", distance: 2 } },
+    })
     expect(glass?.transmissionMap).toBeInstanceOf(Uint8Array)
-    expect(glass?.unread).toEqual(["Its volume's attenuation isn't drawn"])
+    expect(glass?.unread).toBeUndefined()
   }),
 )
 

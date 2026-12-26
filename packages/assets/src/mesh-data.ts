@@ -26,6 +26,7 @@ interface Material {
   readonly transmission?: number
   readonly ior?: number
   readonly thickness?: number
+  readonly volume?: { readonly absorption: { readonly color: string; readonly distance: number } }
 }
 
 export interface Surface {
