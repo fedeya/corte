@@ -395,14 +395,14 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           reads: { time: Video.Time },
           view: (h) => h.video.clip(h.props.clip, h.reads.time),
         })
-        const copy = Schema.decodeUnknownSync(Schema.TemplateLiteral([Schema.Finite, " seconds"]))
-        const spans = (description: string) => {
+        const copy = Schema.decodeUnknownEffect(Schema.TemplateLiteral([Schema.Finite, " seconds"]))
+        const spans = Effect.fnUntraced(function* (description: string) {
           const words = description.match(/[\d.]+ seconds/g)
-          const from = copy(words?.[0])
-          const to = copy(words?.[1])
+          const from = yield* copy(words?.[0])
+          const to = yield* copy(words?.[1])
           expect(Option.isSome(Span.parse(from)) && Option.isSome(Span.parse(to))).toBe(true)
           return { from, to }
-        }
+        })
         expect(Find.seconds(1e-9)).toBe("0.000000001 seconds")
         expect(Find.seconds(1.23)).toBe("1.230 seconds")
         for (const variable of [false, true]) {
@@ -431,9 +431,9 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           const reads = [{ first: 131, last: 132, lines: [{ text: "Replay", box: region, confidence: 1 }] }]
           const [found] = Find.occurrencesOf(reads, "Replay", times, end)
           if (!found) return expect.fail("missing text")
-          const occurrence = Schema.decodeSync(Schema.fromJsonString(Find.Occurrence))(JSON.stringify(found))
+          const occurrence = yield* Schema.decodeEffect(Schema.fromJsonString(Find.Occurrence))(JSON.stringify(found))
           const answer = yield* corte(folder, ["find", name, "--changes"])
-          const { changes } = Schema.decodeUnknownSync(Schema.Struct({ changes: Schema.Array(Find.Change) }))(
+          const { changes } = yield* Schema.decodeUnknownEffect(Schema.Struct({ changes: Schema.Array(Find.Change) }))(
             answer.answer,
           )
           const [change] = changes
@@ -444,8 +444,8 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           expect(occurrence.frames).toEqual([131, 132])
           expect([change.start, change.end]).toEqual([occurrence.start, occurrence.end])
           if (!variable) expect([change.start, change.end]).toEqual([2.183333333, 2.216666667])
-          const text = spans(Find.describeOccurrence(found))
-          expect(spans(Find.describeChange(change))).toEqual(text)
+          const text = yield* spans(Find.describeOccurrence(found))
+          expect(yield* spans(Find.describeChange(change))).toEqual(text)
           const file = Assets.video("Replay", path)
           for (const trim of [
             text,
