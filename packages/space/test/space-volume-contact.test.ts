@@ -267,3 +267,76 @@ it.effect.skipIf(!spaceReady)("keeps a textured bed flush with a shell across sa
     }
   }).pipe(Effect.provide(services)),
 )
+
+// The panes meet at a tile edge. A rough tap just across it must never
+// pick up the previous pane's contact, even when one splits the ray.
+it.effect.skipIf(!spaceReady)("isolates neighboring rough volumes through partial tiles and color layers", () =>
+  Effect.gen(function* () {
+    const width = 65
+    const height = 97
+    const prepared = yield* World[PrepareId]
+    const left: Space.Thing = {
+      mesh: "unit",
+      position: [-16.5, 0, -0.5],
+      scale: [32, height, 1],
+      material: { ...glass, roughness: 0.8, dispersion: 0.6 },
+    }
+    const right: Space.Thing = {
+      mesh: "unit",
+      position: [16, 0, 0],
+      scale: [33, height, 1],
+      material: { ...glass, roughness: 0.8 },
+    }
+    for (const antialias of [false, true]) {
+      const draw = Effect.fnUntraced(function* (...panes: ReadonlyArray<Space.Thing>) {
+        const rgba = new Uint8Array(width * height * 4)
+        yield* prepared.fill(
+          { width, height, rgba },
+          {
+            camera: { position: [0, 0, 5], projection: { kind: "orthographic", height } },
+            light: false,
+            sky,
+            antialias,
+            things: [{ ...red, scale: 2 }, { ...green, position: [-16.5, 0, -1], scale: [32, height, 1] }, ...panes],
+          },
+        )
+        return rgba
+      })
+      const a = yield* draw(left)
+      const b = yield* draw(right)
+      const both = yield* draw(left, right)
+      const expected = Uint8Array.from(both, (_, i) => (Math.floor(i / 4) % width < 32 ? a[i] : b[i]) ?? 0)
+      expect(both).toEqual(expected)
+      expect(both[1]).toBeGreaterThan(200)
+      expect(both.at(-4)).toBeGreaterThan(200)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+// Only the right-hand samples of the very last pixel see the glass.
+// Its center ray hits the green card several pixels to the left.
+it.effect.skipIf(!spaceReady)("keeps a contact covered only by edge samples in the final pixel", () =>
+  Effect.gen(function* () {
+    const prepared = yield* World[PrepareId]
+    for (const antialias of [false, true]) {
+      const rgba = new Uint8Array(side * side * 4)
+      yield* prepared.fill(
+        { width: side, height: side, rgba },
+        {
+          camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: side } },
+          light: false,
+          sky,
+          antialias,
+          things: [
+            red,
+            { ...green, position: [26, -32, -8], scale: [10, 4, 1] },
+            { ...water, mesh: "unit", position: [32.3, -32, 0] },
+          ],
+        },
+      )
+      expect(rgba.at(-4)).toBeGreaterThan(100)
+      if (antialias) expect(rgba.at(-3)).toBeGreaterThan(100)
+      else expect(rgba.at(-3)).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)
