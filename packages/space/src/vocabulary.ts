@@ -276,8 +276,8 @@ interface Shadowed extends Placement {
   /**
    * Whether it casts and receives shadows: a boolean says casting alone, `{ cast, receive }` each
    * on its own, as a shadow catcher's `{ cast: false, receive: true }`. It receives by default and
-   * casts where it's solid enough: glass and blended surfaces don't. The lights that cast them say
-   * so in their own `shadow`. `corte frame --json` lists these choices under `shadowSurfaces`.
+   * casts where it's solid enough: glass and blended surfaces don't. See each surface's effective
+   * choices in `corte frame --json` under `shadowSurfaces`.
    */
   shadow(value: Scene3D.Participation): this
 }
@@ -848,18 +848,18 @@ interface Aimed {
 interface PointFields extends Bulb {
   /**
    * Its `color`, how far it reaches, `range`, fading to nothing there, and how bright it is,
-   * `intensity`, 1 by default, as bright as its color. `shadow: true`, or a `Space.Shadow` such as
-   * `{ resolution: 1024, softness: 0.08 }`, makes things cast shadows from it, every way; `scatter`
-   * is its share of the light a scattering fog shows. Later calls change only what they say. See
-   * `Space.PointLight`.
+   * `intensity`, 1 by default, as bright as its color. Things cast shadows in every direction
+   * by default. Use `shadow: false` to disable them or a preset such as
+   * `shadow: { resolution: 1024, softness: 0.08 }` to adjust them. `scatter` is its share of the light
+   * a scattering fog shows. Later calls change only what they say. See `Space.PointLight`.
    */
   readonly style: Point
 }
 interface SpotFields extends Bulb, Aimed {
   /**
    * Its `color`, `range` and `intensity`, as a point light's, the cone's width, `angle` degrees
-   * across, and `softness`, the share of the cone its edge fades over, 0.2 by default. `shadow`
-   * makes things in the cone cast shadows, on what's behind them and in a scattering fog; `scatter`
+   * across, and `softness`, the share of the cone its edge fades over, 0.2 by default. Things in the
+   * cone cast shadows on surfaces and in scattering fog unless `shadow` is false. `scatter`
    * is its share of the fog's light. Later calls change only what they say. See `Space.SpotLight`.
    */
   readonly style: Spot
@@ -1212,7 +1212,7 @@ export interface Tags {
    *
    * export const Bulb = Space.view({
    *   name: "Bulb",
-   *   view: (h) => h.pointLight.position([0, 2, 0]).style({ color: "#FFD9A0", range: 6, intensity: 2, shadow: true }),
+   *   view: (h) => h.pointLight.position([0, 2, 0]).style({ color: "#FFD9A0", range: 6, intensity: 2 }),
    * })
    * ```
    *
@@ -1223,8 +1223,8 @@ export interface Tags {
    * A lamp that shines from a point toward its target in a cone, as a stage light does: give it
    * `.position`, `.target({ local })` or `.target({ world })` and `.style({ color, range, angle })`,
    * in any order, and it's a light. It isn't drawn. For a beam in the air, give the world's fog a
-   * `scatter` instead of drawing a cone (see `Space.Fog`), and the spot `shadow: true` so what's in
-   * its way shadows the air behind it.
+   * `scatter` instead of drawing a cone (see `Space.Fog`). Things in the way shadow
+   * the air behind them by default.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -1235,7 +1235,7 @@ export interface Tags {
    *     h.spotLight
    *       .position([0, 4, 2])
    *       .target({ world: [0, 0, 0] })
-   *       .style({ color: "#FFFFFF", range: 10, angle: 30, softness: 0.4, shadow: true }),
+   *       .style({ color: "#FFFFFF", range: 10, angle: 30, softness: 0.4 }),
    * })
    * ```
    */

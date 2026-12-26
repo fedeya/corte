@@ -43,7 +43,7 @@ struct Definition {
 /// A program that writes columns, run once an exposure over the elements its call counts.
 #[derive(Deserialize)]
 struct ComputeStage {
-    // Optional helper functions for indexing the program's input list.
+    // Optional helper functions for indexing the program's first input list.
     index: Option<String>,
     wgsl: String,
     outputs: Vec<Output>,
@@ -374,13 +374,13 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
             writeln!(source, "{}", link::linked_source(&self.declarations, i)).unwrap();
         }
         if let Some(index) = &stage.index {
-            if !matches!(self.inputs.as_slice(), [data::Input::List { .. }]) {
+            if !matches!(self.inputs.as_slice(), [data::Input::List { .. }, ..]) {
                 return Err(failure(format!(
-                    "{}: an indexed compute requires a single list",
+                    "{}: an indexed compute requires a list as its first input",
                     self.name
                 )));
             }
-            // One head per output and one link per input. Clear and build are separate
+            // One head per output and one link per row of the first list. Clear and build are separate
             // dispatches so every reader sees the completed chains in stable order.
             writeln!(
                 source,
@@ -1051,6 +1051,10 @@ mod tests {
         def.inputs.push(data::Input::List {
             name: "positions".into(),
             size: 3,
+        });
+        def.inputs.push(data::Input::List {
+            name: "coordinates".into(),
+            size: 1,
         });
         let source = def.compute_source().unwrap();
         assert!(source.contains("fn filmClear("));

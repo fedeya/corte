@@ -1,8 +1,9 @@
+import * as Shadows from "../src/engine/shadows.ts"
 import { source as spaceSource } from "../src/engine/source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Space, Video, VideoUI } from "corte-video"
-import { services } from "../../../tests/support.ts"
+import { Film, Movie, Space, Video, VideoUI } from "corte-video"
+import { Inter, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/pixels/sources.ts"
 import * as Inspect from "../../core/src/layout/inspect.ts"
@@ -14,13 +15,13 @@ const camera: Space.Camera = {
   target: [0, 0, 0],
   projection: { kind: "orthographic", height: 4 },
 }
-const lamp = (position: Space.Vec3, shadow: Space.Shadow): Space.PointLight => ({
+const lamp = (position: Space.Vec3, shadow?: Space.Shadow): Space.PointLight => ({
   kind: "point",
   position,
   color: "white",
   intensity: 3,
   range: 8,
-  shadow,
+  ...(shadow === undefined ? {} : { shadow }),
 })
 const drawn = (shot: Space.World | Space.Exposures) =>
   Effect.gen(function* () {
@@ -162,18 +163,18 @@ it.effect("edits a configured lamp immutably and reports shadows in clear air", 
     expect(view?.shadowSurfaces).toEqual([{ at: "things[1]", cast: false, receive: false }])
     expect(view?.lights?.map(({ kind, shadowed }) => [kind, shadowed])).toEqual([
       ["point", true],
-      ["point", false],
+      ["point", true],
       ["point", false],
       ["spot", true],
     ])
   }).pipe(Effect.provide(services)),
 )
 
-const key = (kind: "sun" | "point" | "spot", shadow: Space.Shadow, receive = true, cast = true): Space.World => {
+const key = (kind: "sun" | "point" | "spot", shadow?: Space.Shadow, receive = true, cast = true): Space.World => {
   const source = { ...lamp([3, 0, 3.5], shadow), intensity: 1.5 }
   return {
     camera,
-    light: kind === "sun" ? { direction: [1, 0, 1], ambient: 0, shadow } : false,
+    light: kind === "sun" ? { direction: [1, 0, 1], ambient: 0, ...(shadow === undefined ? {} : { shadow }) } : false,
     lights:
       kind === "sun" ? [] : kind === "spot" ? [{ ...source, kind: "spot", target: [0, 0, 0.5], angle: 70 }] : [source],
     things: [
@@ -189,6 +190,9 @@ it.effect.skipIf(!spaceReady)("controls what casts and receives and dims only th
       const preset = { resolution: 256, softness: 0, intensity: 1, bias: 0, normalBias: 0.01 }
       const dark = yield* drawn(key(kind, preset))
       const lit = yield* drawn(key(kind, false))
+      const automatic = yield* drawn(key(kind))
+      expect(automatic.red()).toBeLessThan(10)
+      expect(automatic.rgba).toEqual((yield* drawn(key(kind, true))).rgba)
       expect(dark.red()).toBeLessThan(10)
       expect(lit.red()).toBeGreaterThan(95)
       expect((yield* drawn(key(kind, preset, false))).red()).toBe(lit.red())
@@ -227,6 +231,103 @@ it.effect.skipIf(!spaceReady)("preserves each map's resolution alongside larger 
     }
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("fits the implicit sun to the same casters as an explicit sun in perspective", () =>
+  Effect.gen(function* () {
+    const room: Space.World = {
+      camera: { position: [0, 0, 6], projection: { kind: "perspective", fov: 30 } },
+      things: [
+        { mesh: "cube", color: "white" },
+        { mesh: "cube", position: [-0.5, 1, 1.25], scale: 0.5 },
+      ],
+    }
+    const direction: Space.Vec3 = [-1, 2, 1.5]
+    const automatic = yield* drawn(room)
+    const explicit = yield* drawn({ ...room, light: { direction, shadow: true } })
+    const open = yield* drawn({ ...room, light: { direction, shadow: false } })
+    expect(automatic.rgba).toEqual(explicit.rgba)
+    expect(automatic.red()).toBeLessThan(open.red() - 60)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("needs no array layers for lamps without casters or receivers", () =>
+  Effect.gen(function* () {
+    const lights = Array.from({ length: 300 }, () => lamp([2, 0, 4]))
+    for (const shadow of [false, { receive: false }]) {
+      const result = yield* drawn({ camera, light: false, lights, things: [{ mesh: "cube", color: "white", shadow }] })
+      expect(result.red()).toBeGreaterThan(100)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("reports resolved participation per material run, shader and visible batch", () =>
+  Effect.gen(function* () {
+    const h = Space.tags
+    const model = Space.combine([
+      { name: "Glass", mesh: Space.box(), material: { transmission: 1 } },
+      { name: "Metal", mesh: Space.box(), material: { transmission: 1 } },
+      { name: "Trim", mesh: Space.box() },
+    ])
+    const blend = Space.shader("Veil", { composite: { alpha: "blend", wgsl: Space.wgsl`pixel.a *= 0.8;` } })
+    const Shot = Video.view({
+      name: "Finishes",
+      view: (v) =>
+        v.space(
+          h.world.camera(camera).children(
+            h
+              .mesh(model)
+              .materials({ Metal: { metalness: 1 }, Trim: { opacity: 0.49 } })
+              .shadow({ receive: false }),
+            h.box.material({ opacity: 0.5 }),
+            h.box.material({ unlit: true }),
+            h.box.material(blend.with()),
+            h.box.material(blend.with()).shadow(true),
+            h.sprite,
+            h.instances.placements([{ opacity: 0 }, { opacity: 0.4 }]).children(h.box),
+            h.instances.placements([{ opacity: 0.4 }, {}]).children(h.box),
+          ),
+        ),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 96, height: 96, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { layout } = yield* Movie.inspect(film, Film.FrameIndex.make(0))
+    expect(layout.flatMap((n) => n.lights ?? [])).toMatchObject([{ kind: "sun", shadowed: true }])
+    expect(layout.flatMap((n) => n.shadowSurfaces ?? [])).toEqual([
+      { at: "things[0].materials.Glass", cast: false, receive: false },
+      { at: "things[0].materials.Metal", cast: true, receive: false },
+      { at: "things[0].materials.Trim", cast: false, receive: false },
+      { at: "things[1]", cast: true, receive: true },
+      { at: "things[2]", cast: true, receive: false },
+      { at: "things[3]", cast: false, receive: true },
+      { at: "things[4]", cast: true, receive: true },
+      { at: "things[5]", cast: false, receive: true },
+      { at: "things[6].things[0]", cast: false, receive: true },
+      { at: "things[7].things[0]", cast: "material", receive: true },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it("keeps each reason with the choice that wins for this surface", () => {
+  const material = { blends: false, transmission: 1, unlit: false }
+  const glass = Shadows.participation({ mesh: "glass", shadow: { receive: false } }, material)
+  expect(glass.casting(1)).toEqual({ cast: false, reason: "transmission" })
+  expect(glass.receiveReason).toBe("mesh")
+  const painted = Shadows.participation({ mesh: "glass", shadow: true }, material)
+  expect(painted.casting(0.2)).toEqual({ cast: true, reason: "mesh" })
+  expect(painted.receiveReason).toBe("default")
+  const unlit = Shadows.participation(
+    { mesh: "card", shadow: { receive: true } },
+    { ...material, unlit: true, transmission: 0 },
+  )
+  expect(unlit.receiveReason).toBe("unlit")
+  expect(unlit.casting(0.49).reason).toBe("opacity < 0.5")
+  expect(unlit.casting(0.5).reason).toBe("opacity >= 0.5")
+})
 
 it("validates the shared light preset and keeps mesh participation separate", () => {
   const accepts = Schema.is(Space.Shadow)

@@ -90,7 +90,7 @@ it.effect.skipIf(!spaceReady)("casts shadows where things block the light, softe
       things: [floor, { mesh: "cube", position: [0, 2, 0], color: "#FFFFFF" }],
     })
     // Seen from above, the floor around the cube; the cube floats over its own shadow.
-    const lit = yield* drawn(world(undefined))
+    const lit = yield* drawn(world(false))
     const hard = yield* drawn(world({ softness: 0 }))
     expect(hard.brightness(50, 50)).toBe(lit.brightness(50, 50))
     expect(hard.brightness(10, 10)).toBe(lit.brightness(10, 10))
@@ -100,7 +100,7 @@ it.effect.skipIf(!spaceReady)("casts shadows where things block the light, softe
       light: { direction: [1, 1, 0], ambient: 0.2, shadow: { softness } },
     })
     const sharp = yield* drawn(slanted(0))
-    const open = yield* drawn({ ...slanted(0), light: { direction: [1, 1, 0], ambient: 0.2 } })
+    const open = yield* drawn({ ...slanted(0), light: { direction: [1, 1, 0], ambient: 0.2, shadow: false } })
     // The shadow lands 2 units to -x: 25 pixels left of the middle, lit by less than half the light,
     // the sum of three channels encoded as sRGB, decoded.
     const light = (sum: number) => {

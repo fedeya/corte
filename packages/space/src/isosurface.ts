@@ -7,7 +7,13 @@ interface Options {
   readonly inside: "below" | "above"
 }
 
-export class LevelSet {
+/**
+ * A surface the renderer extracts from a scalar grid. Give it to `h.mesh`. Its triangles
+ * live on the GPU, so CPU mesh operations and ray queries cannot read them.
+ *
+ * @category models
+ */
+export class Isosurface {
   declare private readonly brand: void
   readonly field: Grid<3, 1>
   readonly level: number
@@ -21,20 +27,13 @@ export class LevelSet {
   }
 }
 
-export const isLevelSet = Schema.is(Schema.instanceOf(LevelSet))
-
-/**
- * A surface the renderer extracts from a scalar grid. Give it to `h.mesh`. Its triangles
- * live on the GPU, so CPU mesh operations and ray queries cannot read them.
- *
- * @category models
- */
-export type Isosurface = LevelSet
+export const isLevelSet = Schema.is(Schema.instanceOf(Isosurface))
 
 /**
  * Draw where a scalar field crosses a level. A signed `Space.distanceField` defaults to zero
  * with negative values inside. For other grids, say which side is inside. Equality is outside.
- * Normals point out. A field without crossings draws nothing.
+ * Normals point out. A field without crossings draws nothing. Pass just the options
+ * in a pipe to apply them to the incoming grid.
  *
  * Samples sit at the grid's centers or corners. Each axis needs at least two samples. The
  * surface ends at the outermost samples, leaving cuts open. Extraction interpolates linearly
@@ -56,8 +55,10 @@ export type Isosurface = LevelSet
  * @also metaballs, liquid mesh, volume to mesh, marching tetrahedra
  * @category constructors
  */
-export function isosurface(field: DistanceField): Isosurface
+export function isosurface(options: Options): (field: Grid<3, 1>) => Isosurface
 export function isosurface(field: Grid<3, 1>, options: Options): Isosurface
-export function isosurface(field: Grid<3, 1>, options: Options = { level: 0, inside: "below" }): Isosurface {
-  return new LevelSet(field, options)
+export function isosurface(field: DistanceField): Isosurface
+export function isosurface(field: Grid<3, 1> | Options, options: Options = { level: 0, inside: "below" }) {
+  if ("level" in field) return (grid: Grid<3, 1>) => new Isosurface(grid, field)
+  return new Isosurface(field, options)
 }

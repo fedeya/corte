@@ -263,7 +263,9 @@ const Posts = Space.shader("Posts", {
     for (var i = 0u; i < ${postsInput.count}(); i++) {
       total += ${postsInput.sample}(i, input.worldPosition.x);
     }
-    surface.color = vec3f(total, f32(${postsInput.count}()) / 2.0, 0.0);`,
+    var first = 0.0;
+    if (${postsInput.count}() > 0u) { first = ${postsInput.load}(0u, 0u) + ${postsInput.load}(0u, 1u); }
+    surface.color = vec3f(total, f32(${postsInput.count}()) / 2.0, first * 0.5);`,
 })
 const post = (value: number, low: number) => Space.grid([value], { cells: [1], low: [low], high: [low + 2] })
 
@@ -281,7 +283,10 @@ it.effect.skipIf(!spaceReady)("reads each of many grids over a box of its own, a
     // x = -1 is the left box's middle and a cell past the right one: 1 and 0.
     // The boxes' zeros start a cell past them, so a pixel off the middle reads a little less.
     expect(at(24, 48)[0]).toBeGreaterThan(245)
-    expect(at(24, 48).slice(1)).toEqual([255, 0])
+    expect(at(24, 48)[1]).toBe(255)
+    // Cell 0 stores 1. Cell 1 is outside the box, so edge "zero" gives 0.
+    expect(at(24, 48)[2]).toBeGreaterThan(170)
+    expect(at(24, 48)[2]).toBeLessThan(200)
     expect(at(72, 48)[0]).toBeGreaterThan(170)
     expect(at(72, 48)[0]).toBeLessThan(200)
     expect(at(72, 48)[1]).toBe(255)
@@ -310,17 +315,20 @@ it.effect.skipIf(!spaceReady)("reads each of many grids over a box of its own, a
 
 it.effect.skipIf(!spaceReady)("fails a frame whose material reads a grid past the last, naming the grids", () =>
   Effect.gen(function* () {
-    const Past = Space.shader("PastGrid", {
-      surface: Space.wgsl`surface.color = vec3f(${postsInput.sample}(${postsInput.count}(), 0.0));`,
-    })
-    const said = yield* failure(
-      film(
-        Effect.succeed(() =>
-          world.children(h.plane.material({ unlit: true }).material(Past.with({ posts: Space.grids([post(1, 0)]) }))),
+    for (const surface of [
+      Space.wgsl`surface.color = vec3f(${postsInput.sample}(${postsInput.count}(), 0.0));`,
+      Space.wgsl`surface.color = vec3f(${postsInput.load}(${postsInput.count}(), 0u));`,
+    ]) {
+      const Past = Space.shader("PastGrid", { surface })
+      const said = yield* failure(
+        film(
+          Effect.succeed(() =>
+            world.children(h.plane.material({ unlit: true }).material(Past.with({ posts: Space.grids([post(1, 0)]) }))),
+          ),
         ),
-      ),
-    )
-    expect(said).toMatch(/PastGrid: \d+ reads of posts went past its end/)
+      )
+      expect(said).toMatch(/PastGrid: \d+ reads of posts went past its end/)
+    }
   }).pipe(Effect.provide(services)),
 )
 
@@ -351,6 +359,13 @@ export const checkData = (heldFor: Space.Grid<1, 1>) => {
       maxDisplacement: () => 1,
       // @ts-expect-error A vertex block can't count a read past a list's end.
       wgsl: Space.wgsl`vertex.position.y += ${startsInput.load}(0u);`,
+    },
+  })
+  Space.shader("LiftFromGrids", {
+    vertex: {
+      maxDisplacement: () => 1,
+      // @ts-expect-error A vertex block cannot count an invalid grid index.
+      wgsl: Space.wgsl`vertex.position.y += ${postsInput.load}(0u, 0u);`,
     },
   })
   // @ts-expect-error A cutout runs in shadows too, before any camera draws.
