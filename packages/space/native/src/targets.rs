@@ -5,6 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
+use crate::frame::{PathPlan, Paths};
 use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, FOCUS_REACH, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
 
 /// Frames drawing on the GPU at once.
@@ -36,32 +37,56 @@ impl Pool {
         }
     }
 
+    pub(crate) fn draw<A>(&self, device: &wgpu::Device, size: Size, paths: PathPlan, draw: impl FnOnce(&mut Targets) -> Result<A>) -> Result<A> {
+        let temporary = paths.bytes(size);
+        let mut targets = self.take(device, size, temporary)?;
+        paths.allocate(device, &mut targets);
+        let drawn = draw(&mut targets);
+        // CPU readback already waited, but Metal output can return after submission,
+        // and a later exposure can fail after an earlier one submitted. Wait only
+        // for this frame's last world, never for other work queued behind it.
+        let submitted = targets.submitted.take();
+        let finished = if let Some(index) = submitted.filter(|_| temporary != 0) {
+            device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None }).map_err(failure).map(|_| ())
+        } else {
+            Ok(())
+        };
+        targets.paths = None;
+        if let Some(captures) = &mut targets.captures {
+            captures.faces.paths = None;
+        }
+        self.give(targets, temporary, drawn.is_ok() && finished.is_ok());
+        drawn.and_then(|value| finished.map(|_| value))
+    }
+
     /// Always admit one frame, even if its targets alone exceed the budget.
-    pub(crate) fn take(&self, device: &wgpu::Device, size: Size) -> Result<Targets> {
+    fn take(&self, device: &wgpu::Device, size: Size, temporary: u64) -> Result<Targets> {
         let unusable = || failure("the GPU's targets are unusable after a panic");
         let mut state = self.state.lock().map_err(|_| unusable())?;
         let waiting = std::time::Instant::now();
-        while !state.reserve(size) {
+        while !state.reserve(size, temporary) {
             state = self.freed.wait(state).map_err(|_| unusable())?;
         }
         crate::frame::timing::record(|work| work.target_wait_ms += waiting.elapsed().as_secs_f64() * 1e3);
-        if let Some(index) = state.free.iter().position(|targets| targets.size == size) {
-            crate::frame::timing::record(|work| work.target_hits += 1);
-            return Ok(state.free.remove(index));
-        }
+        // Even a hit can now need more space than the previous draw of this size.
+        let hit = state.free.iter().position(|t| t.size == size).map(|i| state.free.remove(i));
         let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
         while !state.free.is_empty() && cached + state.active_bytes > TARGET_BYTES {
             cached -= state.free.remove(0).size.estimated_bytes();
         }
         drop(state);
+        if let Some(targets) = hit {
+            crate::frame::timing::record(|work| work.target_hits += 1);
+            return Ok(targets);
+        }
         crate::frame::timing::record(|work| work.target_misses += 1);
         Ok(Targets::new(device, size))
     }
 
     /// A failed draw gives back its reservation too, but drops its targets.
-    pub(crate) fn give(&self, mut targets: Targets, succeeded: bool) {
+    fn give(&self, mut targets: Targets, temporary: u64, succeeded: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.release(targets.size);
+            state.release(targets.size, temporary);
             if succeeded {
                 // Keep the total idle column cache bounded, even across many render sizes.
                 if targets.attributes.bytes() > TARGET_BYTES / MAX_CACHED_SETS as u64 {
@@ -71,6 +96,8 @@ impl Pool {
                 if state.free.len() > MAX_CACHED_SETS {
                     state.free.remove(0);
                 }
+            } else {
+                drop(targets);
             }
         }
         // Waiters can have different sizes. A smaller one may fit before a larger one.
@@ -79,8 +106,8 @@ impl Pool {
 }
 
 impl PoolState {
-    fn reserve(&mut self, size: Size) -> bool {
-        let bytes = size.estimated_bytes();
+    fn reserve(&mut self, size: Size, temporary: u64) -> bool {
+        let bytes = size.estimated_bytes() + temporary;
         if self.in_flight >= FRAMES_IN_FLIGHT || (self.in_flight > 0 && self.active_bytes + bytes > TARGET_BYTES) {
             return false;
         }
@@ -89,9 +116,9 @@ impl PoolState {
         true
     }
 
-    fn release(&mut self, size: Size) {
+    fn release(&mut self, size: Size, temporary: u64) {
         self.in_flight -= 1;
-        self.active_bytes -= size.estimated_bytes();
+        self.active_bytes -= size.estimated_bytes() + temporary;
     }
 }
 
@@ -115,15 +142,35 @@ pub(crate) struct Size {
     pub(crate) capture_size: u32,
 }
 
+/// Payload of a single-level texture, excluding driver alignment.
+pub(crate) fn texture_bytes(desc: &wgpu::TextureDescriptor<'_>) -> u64 {
+    desc.format.theoretical_memory_footprint(desc.size) * u64::from(desc.sample_count)
+}
+
 impl Size {
-    /// Approximate GPU memory footprint of this target set in bytes for cache budgeting.
-    fn estimated_bytes(&self) -> u64 {
+    pub(crate) fn texture(self, label: &'static str, format: wgpu::TextureFormat, layers: u32, sample_count: u32, usage: wgpu::TextureUsages) -> wgpu::TextureDescriptor<'static> {
+        wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: layers },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        }
+    }
+
+    fn first(self) -> Option<wgpu::TextureDescriptor<'static>> {
+        self.fills.then(|| self.texture("volume's first surface", DEPTH, 1, self.samples, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST))
+    }
+
+    /// Resident targets of one view. Capture faces share the frame's shadow maps.
+    fn view_bytes(&self) -> u64 {
         let pixels = u64::from(self.width) * u64::from(self.height);
         let samples = u64::from(self.samples);
         // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
         let main = pixels * (20 * samples + 48 + 8 * (u64::from(self.views) + u64::from(self.depths)));
-        let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
-        let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(self.lamp_size).pow(2) * 4 };
         let blocks = u64::from(self.width.div_ceil(2)) * u64::from(self.height.div_ceil(2));
         let scattered = if self.scatter { blocks * 8 + u64::from(self.width.next_multiple_of(8)) * u64::from(self.height.next_multiple_of(8)) * 8 } else { 0 };
         // Occlusion's normals, depths and depth buffer round the picture, and what it finds a quarter
@@ -133,16 +180,23 @@ impl Size {
         } else {
             0
         };
+        let first = self.first().as_ref().map_or(0, texture_bytes);
+        main + layers + scattered + first
+    }
+
+    /// Approximate GPU footprint kept between frames, excluding temporary contact paths.
+    fn estimated_bytes(&self) -> u64 {
+        let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
+        let lamp_maps = if self.lamp_maps == 0 { 0 } else { u64::from(self.lamp_maps.max(2)) * u64::from(self.lamp_size).pow(2) * 4 };
         // Two cubes a capture, what it sees and how far, with their mipmaps; and the targets a face
         // is drawn on, one sample a pixel.
         let face = u64::from(self.capture_size) * u64::from(self.capture_size);
-        let captures = if self.captures == 0 { 0 } else { face * (u64::from(self.captures) * 12 * 8 * 4 / 3 + 68) };
-        let first = if self.fills { pixels * samples * 4 } else { 0 };
-        main + sun + lamp_maps + layers + scattered + captures + first
+        let captures = if self.captures == 0 { 0 } else { face * (u64::from(self.captures) * 12 * 8 * 4 / 3) + self.capture().view_bytes() };
+        self.view_bytes() + sun + lamp_maps + captures
     }
 
     /// The set a capture's faces are drawn on: square, one sample a pixel, its shadow maps the frame's.
-    fn capture(&self) -> Size {
+    pub(crate) fn capture(&self) -> Size {
         let side = self.capture_size;
         Size { width: side, height: side, samples: 1, shadow: 1, lamp_maps: 0, lamp_size: 1, views: 0, depths: 0, occlusion: None, scatter: self.scatter, fills: self.fills, captures: 0, capture_size: 0 }
     }
@@ -150,6 +204,9 @@ impl Size {
 
 pub(crate) struct Targets {
     pub(crate) size: Size,
+    /// Scratch shared by successive views, removed before this set goes idle.
+    pub(crate) paths: Option<Paths>,
+    pub(crate) submitted: Option<wgpu::SubmissionIndex>,
     pub(crate) attributes: crate::attributes::Columns,
     /// What the solid things draw: their color, normals and depths, with `size.samples` samples a
     /// pixel, and the depth they're tested against.
@@ -352,18 +409,7 @@ impl Targets {
 
     fn new(device: &wgpu::Device, size: Size) -> Self {
         let (w, h) = (size.width, size.height);
-        let sampled = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: size.samples,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-        };
+        let sampled = |label, format, usage| device.create_texture(&size.texture(label, format, 1, size.samples, usage));
         let target = |label: &str, width: u32, height: u32, layers: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -405,16 +451,18 @@ impl Targets {
         };
         let sun = view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn));
         let lamp_maps = lamp_maps.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let depth = |label: &str, copied| view(sampled(label, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | if size.fills { copied } else { wgpu::TextureUsages::empty() }));
+        let copy = if size.fills { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() };
         Self {
             size,
+            paths: None,
+            submitted: None,
             captures: (size.captures > 0).then(|| Captures::new(device, size, &sun, &lamp_maps)),
             attributes: Default::default(),
             color: view(sampled("color", COLOR, drawn)),
             drawn_normal,
             drawn_depth,
-            depth: depth("depth", wgpu::TextureUsages::COPY_SRC),
-            first: size.fills.then(|| depth("volume's first surface", wgpu::TextureUsages::COPY_DST)),
+            depth: view(sampled("depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | copy)),
+            first: size.first().map(|desc| view(device.create_texture(&desc))),
             normal,
             depth_view,
             clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
@@ -450,11 +498,11 @@ mod tests {
         for (frame, count) in [(size(640, 360), 3), (size(1280, 720), 2), (size(1920, 1080), 1), (size(3840, 2160), 1)] {
             let mut state = Pool::new().state.into_inner().unwrap();
             for _ in 0..count {
-                assert!(state.reserve(frame));
+                assert!(state.reserve(frame, 0));
             }
-            assert!(!state.reserve(frame));
-            state.release(frame);
-            assert!(state.reserve(frame));
+            assert!(!state.reserve(frame, 0));
+            state.release(frame, 0);
+            assert!(state.reserve(frame, 0));
         }
     }
 
@@ -472,7 +520,9 @@ mod tests {
         let filled = Size { fills: true, ..plain };
         assert!(plain != filled);
         assert_eq!(filled.estimated_bytes() - plain.estimated_bytes(), 1279 * 719 * 4 * 4);
-        assert!(Size { fills: true, captures: 1, capture_size: 64, ..size(8, 8) }.capture().fills);
+        let captured = Size { captures: 1, capture_size: 64, ..size(8, 8) };
+        let filled = Size { fills: true, ..captured };
+        assert_eq!(filled.estimated_bytes() - captured.estimated_bytes(), 8 * 8 * 4 * 4 + 64 * 64 * 4);
     }
 
     #[test]
@@ -522,10 +572,13 @@ mod tests {
         let mut state = Pool::new().state.into_inner().unwrap();
         let frame = size(1280, 720);
         let shadowed = Size { shadow: 4096, ..frame };
-        assert!(state.reserve(frame));
-        assert!(!state.reserve(shadowed));
-        assert!(state.reserve(size(640, 360)));
-        state.release(frame);
-        assert!(state.reserve(shadowed));
+        assert!(state.reserve(frame, 0));
+        assert!(!state.reserve(shadowed, 0));
+        assert!(state.reserve(size(640, 360), 0));
+        state.release(frame, 0);
+        assert!(state.reserve(shadowed, 0));
     }
 }
+
+#[cfg(test)]
+mod contacts;

@@ -493,9 +493,13 @@ pub(super) struct View {
     bit: u32,
 }
 
+fn visible(bit: u32, excluded: &[u32], readers: &[u32], views: u32, layer: u32, shader: u32) -> bool {
+    (views == 0 || views & bit != 0) && !excluded.contains(&layer) && !readers.contains(&shader)
+}
+
 impl View {
     pub(super) fn sees(&self, batch: &Batch) -> bool {
-        (batch.views == 0 || batch.views & self.bit != 0) && !self.excluded.contains(&batch.layer) && !self.readers.contains(&(batch.shader as u32))
+        visible(self.bit, &self.excluded, &self.readers, batch.views, batch.layer, batch.shader as u32)
     }
 }
 

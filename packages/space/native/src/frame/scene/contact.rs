@@ -1,6 +1,7 @@
 //! One hierarchy per visible solid batch. Each draw binds that batch's own
 //! material and shader. A depth test compares the path lengths across draws.
 use super::{Batch, Draw, Pane, Scene, Targets, View, common};
+use crate::targets::Size;
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
@@ -9,12 +10,113 @@ pub(in crate::frame) struct Contacts {
     pub(super) shade: Pane,
 }
 
-pub(in crate::frame) struct Paths {
-    pub(in crate::frame) entries: Vec<wgpu::TextureView>,
-    routes: wgpu::TextureView,
-    distances: wgpu::TextureView,
-    results: wgpu::TextureView,
-    dispersed: bool,
+pub(crate) struct Paths<T = wgpu::TextureView> {
+    pub(in crate::frame) entries: [T; 8],
+    routes: T,
+    distances: T,
+    results: T,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Channels {
+    Single,
+    Dispersed,
+}
+
+fn channels(palette: &[f32], optics: f32) -> Result<Channels> {
+    let row = (-optics - 2.0) as usize;
+    let spread = palette
+        .as_chunks::<16>()
+        .0
+        .get(row)
+        .ok_or_else(|| crate::failure("missing volume optics"))?[3];
+    Ok(if spread > 0.0 {
+        Channels::Dispersed
+    } else {
+        Channels::Single
+    })
+}
+
+/// All cameras and shutter samples write the same attachments in queue order.
+/// A single ray uses the first channel of a dispersed set. Cube faces need a
+/// separate set because they're square and always single-sampled.
+#[derive(Default)]
+pub(crate) struct PathPlan {
+    screen: Option<Channels>,
+    faces: Option<Channels>,
+}
+
+impl PathPlan {
+    pub(crate) fn include(&mut self, exposure: &super::Exposure) -> Result<()> {
+        let world = &exposure.world;
+        let needed_by = |bit, exclude: &[u32], readers: &[u32]| -> Result<Option<Channels>> {
+            let mut solid = false;
+            let mut needed = None;
+            for row in &exposure.instances {
+                if !super::visible(
+                    bit,
+                    exclude,
+                    readers,
+                    row.views as u32,
+                    row.unlit as u32 / 4,
+                    row.shader as u32,
+                ) {
+                    continue;
+                }
+                let flags = row.flags as u32;
+                if flags & super::CLEAR == 0 {
+                    solid |= usize::try_from(row.copies as i32)
+                        .map_or(true, |i| world.copies.get(i).is_some_and(|c| c.count > 0));
+                } else if flags & super::TRANSMITS != 0 && flags & super::VOLUME != 0 {
+                    needed = needed.max(Some(channels(&exposure.palette, row.optics)?));
+                }
+            }
+            Ok(if solid { needed } else { None })
+        };
+        let main = needed_by(super::CAMERA, &[], &[])?;
+        self.screen = self.screen.max(main);
+        if !world.captures.is_empty() {
+            self.faces = self.faces.max(main);
+        }
+        for pass in &world.passes {
+            if pass.outputs.iter().any(|o| o.channel == "color") {
+                self.screen = self
+                    .screen
+                    .max(needed_by(pass.views, &pass.exclude, &pass.readers)?);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bytes(&self, size: Size) -> u64 {
+        let mut bytes = 0;
+        let mut count = |desc: wgpu::TextureDescriptor<'_>| {
+            bytes += crate::targets::texture_bytes(&desc);
+        };
+        if let Some(channels) = self.screen {
+            channels.attachments(size, &mut count);
+        }
+        if let Some(channels) = self.faces {
+            channels.attachments(size.capture(), count);
+        }
+        bytes
+    }
+
+    pub(crate) fn allocate(&self, device: &wgpu::Device, targets: &mut Targets) {
+        let create = |desc: wgpu::TextureDescriptor<'_>| {
+            device
+                .create_texture(&desc)
+                .create_view(&Default::default())
+        };
+        targets.paths = self
+            .screen
+            .map(|channels| channels.attachments(targets.size, create));
+        if let Some(captures) = &mut targets.captures {
+            captures.faces.paths = self
+                .faces
+                .map(|channels| channels.attachments(captures.faces.size, create));
+        }
+    }
 }
 
 pub(in crate::frame) fn pipeline(device: &wgpu::Device, many: bool) -> wgpu::ComputePipeline {
@@ -42,40 +144,35 @@ pub(in crate::frame) fn pipeline(device: &wgpu::Device, many: bool) -> wgpu::Com
     })
 }
 
-impl Paths {
-    pub(in crate::frame) fn dispersed(scene: &Scene, batch: &Batch) -> bool {
-        scene.palette_words[(-batch.optics - 2.0) as usize * 16 + 3] > 0.0
+impl Channels {
+    fn count(self) -> u32 {
+        match self {
+            Self::Single => 1,
+            Self::Dispersed => 3,
+        }
     }
 
-    pub(in crate::frame) fn new(scene: &Scene, targets: &Targets, dispersed: bool) -> Self {
+    // Layer zero is ordinary depth. The shader addresses four samples per channel
+    // even on single-sampled faces. The last channel needs only the samples drawn.
+    fn layer(channel: u32, sample: u32) -> u32 {
+        1 + crate::gpu::MSAA * channel + sample
+    }
+
+    fn attachments<T>(
+        self,
+        size: Size,
+        mut make: impl FnMut(wgpu::TextureDescriptor<'static>) -> T,
+    ) -> Paths<T> {
         use wgpu::{TextureFormat::Rgba32Float, TextureUsages as U};
-        let size = targets.size;
-        let texture = |name, format, layers, sample_count, usage| {
-            scene
-                .gpu
-                .device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(name),
-                    size: wgpu::Extent3d {
-                        width: size.width,
-                        height: size.height,
-                        depth_or_array_layers: layers,
-                    },
-                    mip_level_count: 1,
-                    sample_count,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
+        let mut texture = |name, format, layers, samples, usage| {
+            make(size.texture(name, format, layers, samples, usage))
         };
-        let layers = 1 + size.samples + if dispersed { 8 } else { 0 };
+        let layers = Self::layer(self.count() - 1, size.samples - 1) + 1;
         let drawn = U::TEXTURE_BINDING | U::RENDER_ATTACHMENT;
-        Self {
-            entries: (0..8)
-                .map(|_| texture("entry", crate::gpu::DEPTH_VIEW, 1, size.samples, drawn))
-                .collect(),
+        Paths {
+            entries: std::array::from_fn(|_| {
+                texture("entry", crate::gpu::DEPTH_VIEW, 1, size.samples, drawn)
+            }),
             routes: texture(
                 "paths",
                 Rgba32Float,
@@ -91,10 +188,11 @@ impl Paths {
                 1,
                 drawn | U::STORAGE_BINDING,
             ),
-            dispersed,
         }
     }
+}
 
+impl Paths {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::frame) fn trace(
         &self,
@@ -104,6 +202,7 @@ impl Paths {
         encoder: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::ComputePipeline,
         contacts: &Contacts,
+        volume: &Batch,
         tree: &wgpu::Buffer,
         solids: &[(&Batch, wgpu::Buffer)],
     ) -> Result<&wgpu::TextureView> {
@@ -130,9 +229,10 @@ impl Paths {
             binding,
             resource: wgpu::BindingResource::TextureView(view),
         };
-        for channel in 0..if self.dispersed { 3 } else { 1 } {
+        let rays = channels(scene.palette_words, volume.optics)?;
+        for channel in 0..rays.count() {
             for sample in 0..size.samples {
-                let layer = 1 + sample + 4 * channel;
+                let layer = Channels::layer(channel, sample);
                 let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label,
                     contents: bytemuck::cast_slice(&[layer, sample, channel, 0]),
@@ -237,5 +337,22 @@ impl Paths {
             }
         }
         Ok(&self.results)
+    }
+}
+
+#[cfg(test)]
+impl Paths {
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .chain([&self.routes, &self.distances, &self.results])
+            .map(|view| {
+                let texture = view.texture();
+                texture
+                    .format()
+                    .theoretical_memory_footprint(texture.size())
+                    * u64::from(texture.sample_count())
+            })
+            .sum()
     }
 }

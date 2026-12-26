@@ -185,7 +185,8 @@ pub fn create_metal_input(width: u32, height: u32) -> Result<Option<MetalInput>>
 
 impl Stage {
     /// Submit a standalone premultiplied Metal texture for Skia to sample, if its selected device
-    /// is ours. The target pool can reuse the intermediate textures as soon as this submits.
+    /// is ours. Queue order protects reused targets. When the frame traced contacts, the
+    /// pool also waits for the world that used the temporary textures before releasing them.
     pub fn render_metal(
         &self,
         width: u32,

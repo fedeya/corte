@@ -42,8 +42,6 @@ impl Clear {
                 solids.push((batch, tree));
             }
         }
-        // Reuse the attachments across all volume draws of the view.
-        let mut scratch = [None, None];
         let mut first = 0;
         // Stop before every pane. With MSAA the first pass also resolves the
         // composite if the very first surface is glass. Stop after a volume too: it's drawn against
@@ -65,14 +63,13 @@ impl Clear {
                 let builder = self.bounds.get_or_init(|| Builder::new(&scene.gpu.device));
                 let tree = builder.prepare(scene, view, encoder, instances, batch, &self.volume, None)?;
                 let depths = targets.first.as_ref().expect("volume depths");
-                let paths = (!solids.is_empty()).then(|| {
-                    let dispersed = contact::Paths::dispersed(scene, batch);
-                    &*scratch[usize::from(dispersed)].get_or_insert_with(|| contact::Paths::new(scene, targets, dispersed))
-                });
+                let paths = if solids.is_empty() { None } else {
+                    Some(targets.paths.as_ref().ok_or_else(|| crate::failure("missing contact targets for a visible volume"))?)
+                };
                 self.first_surface(scene, view, targets, encoder, many, instances, batch, depths, paths)?;
-                let hits = if let Some(paths) = &paths {
+                let hits = if let Some(paths) = paths {
                     let pipeline = self.launch[many].get_or_init(|| contact::pipeline(&scene.gpu.device, many != 0));
-                    Some(paths.trace(scene, view, targets, encoder, pipeline, &self.contacts, &tree, &solids)?)
+                    Some(paths.trace(scene, view, targets, encoder, pipeline, &self.contacts, batch, &tree, &solids)?)
                 } else { None };
                 (Some(scene.bind_frame(&view.frame, targets, Some(background), None, Some(&tree), hits)), depths)
             } else {

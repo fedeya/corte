@@ -53,6 +53,7 @@ mod uniform;
 
 use post::Post;
 use scene::{Scene, Things, View};
+pub(crate) use scene::contact::{PathPlan, Paths};
 #[cfg(test)]
 pub(crate) use scene::scene_source;
 
@@ -462,7 +463,11 @@ impl Stage {
         }
         let capture_size = if captures == 0 { 0 } else { exposures.iter().map(|exposure| exposure.world.capture_size).max().unwrap_or(0).clamp(1, 1024).next_power_of_two() };
         let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, fills, captures: captures as u32, capture_size };
+        let mut paths = PathPlan::default();
         for exposure in exposures {
+            if fills {
+                paths.include(exposure)?;
+            }
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
                 if output.channel == "depth" { depths += 1 } else { views += 1 }
@@ -471,10 +476,7 @@ impl Stage {
             size.depths = size.depths.max(depths);
         }
         timing::begin(gpu);
-        let mut targets = gpu.targets.take(device, size)?;
-        let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
-        gpu.targets.give(targets, drawn.is_ok());
-        drawn
+        gpu.targets.draw(device, size, paths, |targets| self.draw(gpu, targets, exposures, frame_textures, output))
     }
 
     fn draw<A>(
@@ -606,7 +608,7 @@ impl Stage {
             // the output pass without copying it, including when an effect flipped the pair.
             std::mem::swap(&mut targets.picture, &mut targets.images[image]);
         }
-        gpu.queue.submit([encoder.finish()]);
+        targets.submitted = Some(gpu.queue.submit([encoder.finish()]));
         Ok(())
     }
 }
