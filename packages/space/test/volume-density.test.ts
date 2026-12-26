@@ -653,3 +653,23 @@ it.effect.skipIf(!spaceReady)("keeps each rigid node of a shared glTF material w
     }
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("attenuates an opaque panel-lit contact through sampled and uniform volumes", () =>
+  Effect.gen(function* () {
+    const panel = h.rectAreaLight
+      .position([0, 1, 3])
+      .target({ world: [0, 0, -2] })
+      .style({ width: 3, height: 2, color: "white", intensity: 3, shadow: true })
+    const wall = h.plane.geometry({ width: 6, height: 6 }).position([0, 0, -2]).material({ color: "white" })
+    const room = studio.environment({ sky, light: false, antialias: true })
+    const pane = h.mesh(cube).material({ ...clear, volume: { absorption } })
+    const plain = yield* render(room.children(wall, panel))
+    const even = yield* render(room.children(wall, panel, pane))
+    const sampled = yield* render(room.children(wall, panel, pane.material({ volume: { density: uniformGrid(1) } })))
+    const empty = yield* render(room.children(wall, panel, pane.material({ volume: { density: uniformGrid(0) } })))
+    expect(plain.at(48, 48)[0]).toBeGreaterThan(40)
+    expect(even.at(48, 48)[0]).toBeLessThan(plain.at(48, 48)[0] ?? 0)
+    expect(sampled.at(48, 48)).toEqual(even.at(48, 48))
+    expect(empty.at(48, 48)).toEqual(plain.at(48, 48))
+  }).pipe(Effect.provide(services)),
+)
