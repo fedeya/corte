@@ -2129,10 +2129,19 @@ export const sea = Space.tags.plane.geometry({ width: 200, height: 200 }).rotati
 
 - An open surface, as a sea's plane, is as deep as the eye goes under it: to the bed, or without end where nothing is under it, where only what it scatters shows.
 - `scatter` makes it glow in that color where it's deep and lit: the sun, points and spots light it through their cones and shadows, and the sky from above. Without it, it only absorbs. A cloudy liquid, as milk, lets little through, a dark `color`, and gives much back, a light `scatter`.
-- The view through it bends by `ior` as deep as corte measures and lands on what it meets, so a stone on the bed looks raised, as under real water. `thickness` isn't read.
-- The volume colors the light through it: the thing's `color` doesn't tint it.
-- Seen from inside, as from under the sea, it doesn't fill the view: give the world a fog there.
-- What the view meets is found in the picture the camera drew, so what nothing in the frame shows, as a stone's far side, isn't there to be seen through it.
+- The view bends once at entry according to `ior`. The ray crosses the actual triangles after placement, skinning and vertex displacement, even where the exit is outside the image. Air gaps between separate shells in the same draw add no absorption. The volume replaces both the base tint and `thickness`.
+- Use a closed mesh wound outward, with the whole boundary in one material draw, or a single open surface facing the camera. A double-sided shell shades at its first entry. For an underwater camera, use world fog to fill the view.
+- A unit sphere at 60° incidence with `ior: 1.35` gives a chord of about 1.534 world units. A half-unit plate at the same angle gives 0.652. Increasing the mesh resolution brings the measured distances closer to smooth curves.
+
+**What the renderer approximates**
+
+The ray keeps its direction after the first bend. There is no second refraction or internal reflection at an exit. Overlapping shells, inconsistent winding and holes in a closed mesh can give incorrect lengths. Fragment cutouts affect the visible surface, while the intersection tests use whole triangles. A missing exit means open water.
+
+Opaque objects and background color come from the camera image. The renderer searches the visible depth in 48 steps per span and refines a contact by bisection. An open surface searches up to 1,000 world units and absorbs as an unbounded medium if it finds no bed. Narrow objects and hidden surfaces can be missed. A color sample outside the picture or in front of the entry uses the original camera pixel. Scattering samples each occupied span at 24 points. Lighting from the surface to those points uses the entry tangent plane. Dispersion traces absorption and displacement separately for each color and uses the central ray for scattered light.
+
+**Cost**
+
+For each volume draw in each view, the GPU records world positions in one point pass and builds a hierarchy of bounding boxes, one compute dispatch per level. Four triangles share a leaf. Neighbors in index order that are also close in space make the search faster. In the worst case a crossing tests every triangle. The temporary position image needs 16 bytes per vertex plus row padding. The tree uses 48 bytes per triangle plus 64 bytes per leaf, with the leaf count rounded up to a power of two. If the tree exceeds the GPU storage binding limit, the render reports the size and limit. Ordinary glass skips both steps. With or without a volume, glass leaves four shader picture inputs on a 16-texture GPU and six on an 18-texture GPU.
 
 Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a metalness map or shader can vary it.
 

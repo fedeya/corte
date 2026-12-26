@@ -700,10 +700,11 @@ export const Material = Schema.Struct({
    * included, and the sky lights it from above.
    *
    * A volume lets light through, `transmission` 1 unless the material says otherwise, and colors
-   * it itself: the thing's `color` no longer tints the view through it. It's as deep at each pixel
-   * as the thing is from there to its far side, or to what's solid behind it, whichever is nearer,
-   * and the view through it bends by that depth, whatever `thickness` says: a sea's surface over
-   * its bed, an open one with nothing under it as deep as the eye goes. Seen from inside, as under
+   * it itself. The view bends once at entry. Instead of reading `thickness`, corte measures
+   * the ray through the placed triangles, stopping at an opaque surface it finds in the camera
+   * image. Use a closed shell wound outward in one material draw, or a single open surface
+   * like a sea over its bed. With no exit, the search for a visible bed covers 1,000 world
+   * units and the medium extends indefinitely if none is found. Seen from inside, as under
    * the sea, it doesn't fill the view: give the world a fog there. Like a layer, it's merged field
    * by field over the volume before it. `corte frame --json` lists it under `optics`, with
    * `effectiveVolume` false where nothing lets light through to it.
