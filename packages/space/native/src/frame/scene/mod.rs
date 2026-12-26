@@ -348,6 +348,12 @@ fn batches(rows: Vec<(&Instance, Option<Copied>)>, ordered: bool) -> (Vec<Batch>
     (batches, data)
 }
 
+/// Whether some view into a volume among `instances` has something solid to look for.
+pub(super) fn searches(instances: &[Instance]) -> bool {
+    let has = |flag| move |row: &Instance| row.flags as u32 & flag != 0;
+    instances.iter().any(has(VOLUME)) && !instances.iter().all(has(CLEAR))
+}
+
 /// Where the captures' rows start in the exposure's palette, a matrix a row: after its own.
 pub(super) fn capture_base(exposure: &Exposure) -> usize {
     exposure.palette.len().div_ceil(16)
@@ -603,7 +609,9 @@ impl<'a> Scene<'a> {
         let captures = shadows.captures.as_ref().map_or(&gpu.no_captures, |captures| &captures.view);
         entries.push(wgpu::BindGroupEntry { binding: CAPTURES_BINDING, resource: wgpu::BindingResource::TextureView(captures) });
         let layout = if let Some((color, auxiliary)) = behind {
-            for (binding, view) in [(11, color), (12, &shadows.depth_view), (13, auxiliary)] {
+            // A volume searches the solid depths by their levels, which only it reads.
+            let depths = shadows.depth_levels.as_ref().filter(|_| boundary.is_some()).map_or(&shadows.depth_view, |levels| &levels.whole);
+            for (binding, view) in [(11, color), (12, depths), (13, auxiliary)] {
                 entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
             }
             if let Some(tree) = boundary {

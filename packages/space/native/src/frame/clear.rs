@@ -3,6 +3,7 @@
 
 use napi::bindgen_prelude::Result;
 
+use super::pyramid::Pyramid;
 use super::scene::{Builder, Lit, Mode, Scene, Things, View, Volume};
 use crate::targets::Targets;
 
@@ -11,11 +12,12 @@ pub(super) struct Clear {
     transmission: Lit,
     volume: Volume,
     bounds: std::sync::OnceLock<Builder>,
+    pyramid: std::sync::OnceLock<Pyramid>,
 }
 
 impl Clear {
     pub(super) fn new(things: &Things) -> Self {
-        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), volume: things.volume(), bounds: Default::default() }
+        Clear { pipelines: things.lit(Mode::Blend), transmission: things.lit(Mode::Transmission), volume: things.volume(), bounds: Default::default(), pyramid: Default::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -31,6 +33,12 @@ impl Clear {
         let clear = fog.map(|atlas| scene.frame_group(&view.frame, targets, None, Some(atlas)));
         let mut coverage = super::timing::counting().then(|| super::coverage::Coverage::new(&scene.gpu.device, targets.size));
         let mut glass = None;
+        // The view into a volume meets only what's solid, whose depths no clear thing changes: their
+        // levels are made once a view, and not at all where it sees nothing solid.
+        let solid = scene.solids.batches.iter().any(|batch| view.sees(batch));
+        if let Some(levels) = targets.depth_levels.as_ref().filter(|_| solid && batches.iter().any(|b| b.volume && view.sees(b))) {
+            self.pyramid.get_or_init(|| Pyramid::new(&scene.gpu.device)).run(&scene.gpu.device, encoder, levels);
+        }
         let mut first = 0;
         // Stop before every pane. With MSAA the first pass also resolves the
         // composite if the very first surface is glass.
@@ -45,7 +53,7 @@ impl Clear {
             let background = (behind, fog.unwrap_or(&targets.normal));
             let filled = if pane && batches[first].volume {
                 let builder = self.bounds.get_or_init(|| Builder::new(&scene.gpu.device));
-                Some(builder.prepare(scene, view, targets, encoder, instances, &batches[first], &self.volume, background)?)
+                Some(builder.prepare(scene, view, targets, encoder, instances, &batches[first], &self.volume, background, solid)?)
             } else {
                 None
             };

@@ -4,7 +4,8 @@ struct Level {
   nodes: u32,
   leaves: u32,
   triangles: u32,
-  // Mirrored 1, drawn on both sides 2, over a picture with blended edges 4 (boundary.rs).
+  // Mirrored 1, drawn on both sides 2, over a picture with blended edges 4, with something solid
+  // in it 8 (boundary.rs).
   flags: u32,
 }
 @group(0) @binding(0) var<uniform> level: Level;

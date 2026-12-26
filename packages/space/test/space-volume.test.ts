@@ -39,12 +39,12 @@ const meshes = {
 const World = spaceSource("Volume", { meshes })
 
 const size = 65
-const drawn = (shot: Space.World, source: typeof World = World) =>
+const drawn = (shot: Space.World, source: typeof World = World, width = size, height = width) =>
   Effect.gen(function* () {
-    const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
+    const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
     yield* (yield* source[PrepareId]).fill(canvas, shot)
-    const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
-    return { at }
+    const at = (x: number, y: number) => [...canvas.rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
+    return { at, rgba: canvas.rgba }
   })
 
 const linear = (channel: number) => {
@@ -390,12 +390,12 @@ it.effect.skipIf(!spaceReady)("fills what's in view whatever the near plane leav
 
 // Where the view bent into a sheet turned 60 degrees lands `pixels` to the left of the middle one.
 const tilt = Math.PI / 3 - Math.asin(Math.sin(Math.PI / 3) / ior)
-const landing = (projection: Space.Camera["projection"], pixels: number) => {
+const landing = (projection: Space.Camera["projection"], pixels: number, side = size) => {
   if (projection.kind === "orthographic") {
-    const pixel = projection.height / size
+    const pixel = projection.height / side
     return { x: -pixels * pixel, z: (-pixels * pixel) / Math.tan(tilt), pixel }
   }
-  const wide = (2 * Math.tan((projection.fov * Math.PI) / 360)) / size
+  const wide = (2 * Math.tan((projection.fov * Math.PI) / 360)) / side
   const x = (-5 * pixels * wide) / (1 - (pixels * wide) / Math.tan(tilt))
   const z = x / Math.tan(tilt)
   return { x, z, pixel: wide * (5 - z) }
@@ -431,6 +431,115 @@ it.effect.skipIf(!spaceReady)("reads the color of what the view lands on, not of
           expect(green).toBeGreaterThan(235)
         }
       }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("meets a stripe a pixel wide however far across the picture it lands", () =>
+  Effect.gen(function* () {
+    // Odd sides, so some texels of the depths' levels stand for three pixels, and offsets round
+    // powers of two, up to the picture's first and last pixels.
+    const [long, short] = [513, 17]
+    const offsets = [15, 33, 65, 66, 67, 68, 96, 127, 128, 129, 130, 194, 195, 196, 197, 254, 255, 256]
+    const lost: Array<string> = []
+    for (const kind of ["orthographic", "perspective"] as const) {
+      for (const antialias of [false, true]) {
+        for (const way of ["left", "right", "up", "down"] as const) {
+          if (antialias && (way === "right" || way === "down")) continue
+          const sideways = way === "left" || way === "right"
+          const [width, height] = sideways ? [long, short] : [short, long]
+          // Pixels of one size in the world whichever way the picture is long.
+          const projection =
+            kind === "orthographic"
+              ? square((2.4 * height) / long)
+              : ({ kind, fov: (360 / Math.PI) * Math.atan((0.27 * height) / long) } as const)
+          for (const pixels of offsets) {
+            const { x, z, pixel } = landing(projection, pixels, height)
+            const across = way === "left" || way === "down" ? x : -x
+            const turn = way === "left" || way === "up" ? 60 : -60
+            const shot = through("sheet", {}, 30)
+            const stripe: Space.Thing = {
+              mesh: "blocker",
+              position: sideways ? [across, 0, z] : [0, across, z],
+              scale: sideways ? [(0.97 * pixel) / 0.24, 1, 1] : [1, 0.97 * pixel, 1],
+              color: "#00FF00",
+              material: { unlit: true },
+            }
+            const things = [
+              { ...shot.things[0]!, scale: 4 },
+              stripe,
+              { ...water, rotation: sideways ? ([0, turn, 0] as const) : ([turn, 0, 0] as const) },
+            ]
+            const camera = { ...front, projection }
+            const { at } = yield* drawn({ ...shot, camera, antialias, things }, World, width, height)
+            const [red = 255, green = 0, blue = 255] = at((width - 1) / 2, (height - 1) / 2)
+            if (red + blue >= 10 || green <= 235) lost.push(`${kind} ${antialias ? "smooth" : "hard"} ${way} ${pixels}`)
+          }
+        }
+      }
+    }
+    expect(lost).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("shows an open sea the same with nothing solid as with something out of its way", () =>
+  Effect.gen(function* () {
+    const material = { ior, roughness: 0, volume: { ...dye, scatter: "#808080" } }
+    // A card nearer than the water, in a corner: the search runs, and passes over all it finds.
+    const card: Space.Thing = { mesh: "blocker", position: [-0.9, 0.7, 2], scale: [1, 0.2, 1], color: "#FF0000" }
+    for (const projection of [square(2.4), { kind: "perspective", fov: 27 } as const]) {
+      for (const antialias of [false, true]) {
+        const sea = (things: ReadonlyArray<Space.Thing>) =>
+          drawn(
+            {
+              camera: { ...front, projection },
+              light: { direction: [0, 0, 1], ambient: 0.3 },
+              sky: dark,
+              antialias,
+              things: [...things, { ...water, material }],
+            },
+            World,
+            129,
+            97,
+          )
+        const [empty, beside] = [yield* sea([]), yield* sea([card])]
+        expect(empty.at(64, 48)[0]).toBeGreaterThan(20)
+        for (const y of [48, 70, 96]) {
+          for (const x of [40, 64, 100, 128]) expect(beside.at(x, y)).toEqual(empty.at(x, y))
+        }
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("searches the depths of the picture it draws, not of the one before", () =>
+  Effect.gen(function* () {
+    // Shots of one size share their textures. Their solid things are elsewhere in each.
+    const { x, z } = landing(square(2.4), 60, 133)
+    const wall: Space.Thing = { mesh: "wall", position: [0, 0, -30], color: "#FFFFFF", material: { unlit: true } }
+    const shot = (...things: ReadonlyArray<Space.Thing>) =>
+      Effect.map(
+        drawn(
+          { ...through("sheet", {}), things: [...things, { ...water, material: { ...water.material, volume: dye } }] },
+          World,
+          177,
+          133,
+        ),
+        ({ rgba }) => Buffer.from(rgba),
+      )
+    const card = (across: number): Space.Thing => ({
+      mesh: "blocker",
+      position: [across, 0, z],
+      color: "#00FF00",
+      material: { unlit: true },
+    })
+    const shots = [shot(wall, card(x)), shot(wall, card(x + 0.3)), shot(), shot(card(x))]
+    // Each drawn twice in a row, then one after another.
+    const settled = yield* Effect.forEach(shots, (one) => Effect.andThen(one, one))
+    const inTurn = yield* Effect.forEach(shots, (one) => one)
+    for (const [i, image] of inTurn.entries()) {
+      expect(image.equals(settled[i]!)).toBe(true)
+      expect(image.equals(settled[(i + 1) % shots.length]!)).toBe(false)
     }
   }).pipe(Effect.provide(services)),
 )
@@ -479,6 +588,7 @@ const pool = Effect.fnUntraced(function* (
   angle: number,
   projection: Space.Camera["projection"],
   within: ReadonlyArray<Space.Thing> = [],
+  [width, height]: readonly [number, number] = [size, size],
 ) {
   const lift = (angle * Math.PI) / 180
   const flat = (y: number, more: Omit<Space.Thing, "mesh">): Space.Thing => ({
@@ -488,21 +598,26 @@ const pool = Effect.fnUntraced(function* (
     scale: 4,
     ...more,
   })
-  const { at } = yield* drawn({
-    ...through("sheet", {}, "nothing"),
-    camera: { position: [0, 4 * Math.sin(lift), 4 * Math.cos(lift)], projection },
-    antialias: false,
-    things: [
-      flat(-0.3, { color: "#FFFFFF", material: { unlit: true } }),
-      ...within,
-      flat(0, { material: { ior, roughness: 0, volume: dye } }),
-    ],
-  })
+  const { at } = yield* drawn(
+    {
+      ...through("sheet", {}, "nothing"),
+      camera: { position: [0, 4 * Math.sin(lift), 4 * Math.cos(lift)], projection },
+      antialias: false,
+      things: [
+        flat(-0.3, { color: "#FFFFFF", material: { unlit: true } }),
+        ...within,
+        flat(0, { material: { ior, roughness: 0, volume: dye } }),
+      ],
+    },
+    World,
+    width,
+    height,
+  )
   const up = projection.kind === "orthographic" ? 0 : Math.tan((projection.fov * Math.PI) / 360)
-  return Array.from({ length: size - 2 }, (_, i) => {
+  return Array.from({ length: height - 2 }, (_, i) => {
     const y = i + 1
-    const down = lift - Math.atan(up * (1 - (2 * y + 1) / size))
-    return { length: absorbed(at(32, y)), path: 0.3 / Math.sqrt(1 - (Math.cos(down) / ior) ** 2) }
+    const down = lift - Math.atan(up * (1 - (2 * y + 1) / height))
+    return { length: absorbed(at((width - 1) / 2, y)), path: 0.3 / Math.sqrt(1 - (Math.cos(down) / ior) ** 2) }
   })
 })
 const slants = [
@@ -517,6 +632,12 @@ it.effect.skipIf(!spaceReady)("measures down to a bed seen at a slant, past the 
     // At the lowest rows the bent view leaves the picture before it gets to the bed.
     for (const [angle, projection] of slants) {
       for (const { length, path } of yield* pool(angle, projection)) expect(Math.abs(length - path)).toBeLessThan(0.02)
+    }
+    // Large enough for the view to go past hundreds of pixels on its way down.
+    for (const [angle, projection] of slants) {
+      for (const { length, path } of yield* pool(angle, projection, [], [17, 513])) {
+        expect(Math.abs(length - path)).toBeLessThan(0.02)
+      }
     }
   }).pipe(Effect.provide(services)),
 )

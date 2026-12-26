@@ -64,6 +64,7 @@ impl Builder {
         batch: &Batch,
         volume: &Volume,
         behind: (&wgpu::TextureView, &wgpu::TextureView),
+        solid: bool,
     ) -> Result<wgpu::BindGroup> {
         let mesh = scene.mesh(batch.mesh)?;
         let device = &scene.gpu.device;
@@ -173,11 +174,12 @@ impl Builder {
         });
         pass.set_pipeline(&self.0);
         let layout = self.0.get_bind_group_layout(0);
-        // How this draw's triangles are wound, whether both their sides are drawn, and whether
-        // the picture behind them blends surfaces along their edges.
+        // How this draw's triangles are wound, whether both their sides are drawn, whether the
+        // picture behind them blends surfaces along their edges, and whether it has any solid.
         let flags = u32::from(batch.mirrored)
             | u32::from(batch.double_sided) << 1
-            | u32::from(targets.size.samples > 1) << 2;
+            | u32::from(targets.size.samples > 1) << 2
+            | u32::from(solid) << 3;
         for level in (0..=tree.leaves.ilog2()).rev() {
             let nodes = 1 << level;
             let params = uniform([nodes, tree.leaves, triangles, flags]);

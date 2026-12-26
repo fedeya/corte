@@ -39,6 +39,7 @@ mod outline;
 pub(crate) mod params;
 mod pick;
 mod post;
+mod pyramid;
 mod rays;
 mod resolve;
 mod scatter;
@@ -452,6 +453,7 @@ impl Stage {
         }
         let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
         let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
+        let search = exposures.iter().any(|exposure| scene::searches(&exposure.instances));
         let captures = exposures.iter().map(|exposure| exposure.world.captures.len()).max().unwrap_or(0);
         if captures > capture::MOST {
             return Err(failure(format!(
@@ -460,7 +462,7 @@ impl Stage {
             )));
         }
         let capture_size = if captures == 0 { 0 } else { exposures.iter().map(|exposure| exposure.world.capture_size).max().unwrap_or(0).clamp(1, 1024).next_power_of_two() };
-        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, captures: captures as u32, capture_size };
+        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, search, captures: captures as u32, capture_size };
         for exposure in exposures {
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
