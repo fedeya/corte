@@ -346,7 +346,9 @@ export interface Inspection {
 }
 
 /**
- * Inspect a prepared frame as `corte inspect` does, without drawing pixels.
+ * Inspect a prepared frame as `corte frame` does, without drawing pixels.
+ * For a spatial volume, `layout[].optics[].volume.density` identifies the grid's frame and
+ * its transform into the object before placement. The grid bounds do not measure clipping.
  * An out-of-range frame or a failure to build its scene fails the Effect.
  * A scene that cannot be laid out still gives you its layout errors to examine together.
  *

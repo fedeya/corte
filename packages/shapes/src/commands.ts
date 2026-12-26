@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 
-export const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+export const Point = Schema.Struct({ _tag: Schema.optionalKey(Schema.Never), x: Schema.Finite, y: Schema.Finite })
 const Radius = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const ArcFlag = Schema.Literals([0, 1])
 
@@ -28,6 +28,9 @@ export type Commands = typeof numeric.commands.Type
 type Steps<R> = ReturnType<typeof make<Schema.Schema<typeof Point.Type | R>>>["commands"]["Type"]
 type Resolve<R> = (ref: R) => typeof Point.Type | undefined
 
+const numericPoint = <R extends object>(value: typeof Point.Type | R): value is typeof Point.Type =>
+  "x" in value && typeof value.x === "number" && "y" in value && typeof value.y === "number"
+
 export function write(commands: Commands): string
 export function write<R extends object>(commands: Steps<R>, resolve: Resolve<R>): string | undefined
 export function write<R extends object>(commands: Steps<R>, resolve?: Resolve<R>): string | undefined {
@@ -39,7 +42,7 @@ export function write<R extends object>(commands: Steps<R>, resolve?: Resolve<R>
         parts.push(value)
         continue
       }
-      const point = "x" in value ? value : resolve?.(value)
+      const point = numericPoint(value) ? value : resolve?.(value)
       // Visit every reference so layout can report all missing targets in one pass.
       if (point === undefined) complete = false
       else parts.push(point.x, point.y)

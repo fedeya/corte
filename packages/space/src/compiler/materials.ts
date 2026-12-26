@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import { build } from "@corte/geometry/internal/build"
 import { isLevelSet } from "../isosurface.ts"
 import { gridSamples } from "../query/distance.ts"
 import * as Pass from "../pass.ts"
@@ -20,11 +21,64 @@ import { treeError, type ElementNode, fieldsOf, type SceneTreeError } from "@cor
 import { interpolate, type VertexMap } from "../internal/solids.ts"
 import { isCall, mapRole } from "../shader.ts"
 import type { Checked } from "../engine/copies.ts"
-import type { Copies } from "../world.ts"
+import { isResource, SampledGrid } from "@corte/core/internal/space-engine"
+import type { Copies, VolumeGrid } from "../world.ts"
+import type { Surface } from "@corte/core/Space"
+import type { DensityPlacement } from "../engine/surfaces.ts"
 import type { WorldResources } from "./resources.ts"
 
+const sampled = Schema.is(Schema.instanceOf(SampledGrid))
+const volumeGrid = Effect.fnUntraced(function* (refs: WorldResources, field: unknown, here: string) {
+  const fail = (issue: string) => treeError("volume.density: " + issue, here)
+  if (!sampled(field)) return yield* fail("give a scalar Space.SampledGrid from Space.field.toGrid or Space.density")
+  if (field.issue !== undefined) return yield* fail(field.issue)
+  const { cells, low, high, values } = field
+  if (!isComputed(values) && values.some((n) => !Number.isFinite(n) || n < 0)) {
+    return yield* fail("give finite samples of zero or more")
+  }
+  return {
+    cells,
+    low,
+    high,
+    values: isComputed(values) ? yield* captureComputed(refs, values, here) : refs.column(values),
+  } satisfies VolumeGrid
+})
+
+// Only the exit faces provide coverage. The grid stays in its own coordinates:
+// keep the original endpoints even for an asymmetric lattice far from zero.
+export const freeVolume = Effect.fnUntraced(function* (
+  refs: WorldResources,
+  props: ElementNode["props"],
+  here: string,
+) {
+  const { grid: field, medium, ...placement } = props
+  if (medium === undefined) {
+    return yield* treeError("Call h.volume(grid).medium(medium) before adding it to the scene", here)
+  }
+  const grid = yield* volumeGrid(refs, field, here)
+  const bounds = build({ kind: "box" })
+  const positions = bounds.positions.map((x, i) => (x < 0 ? grid.low : grid.high)[i % 3] ?? 0)
+  const mesh = yield* refs.ref(
+    new Resource({ kind: "mesh", value: { ...bounds, positions, doubleSided: true } }),
+    "mesh",
+    here,
+  )
+  return {
+    ...placement,
+    mesh,
+    shadow: false,
+    material: { ior: 1, roughness: 0, volume: medium, volumeGrid: { ...grid, free: true } },
+  }
+})
+
 const painted = Effect.fnUntraced(function* (refs: WorldResources, value: unknown, here: string, vertices?: VertexMap) {
-  const paint = Record.filter(fieldsOf(value), Predicate.isNotUndefined)
+  const paint: Record<string, unknown> = Record.filter(fieldsOf(value), Predicate.isNotUndefined)
+  const volume = paint["volume"]
+  if (Predicate.hasProperty(volume, "density") && volume.density !== undefined) {
+    const { density, ...rest } = volume
+    paint["volume"] = rest
+    paint["volumeGrid"] = yield* volumeGrid(refs, density, here)
+  }
   if (!("texture" in paint || "normalMap" in paint || "shader" in paint)) return paint
   const material = {
     ...paint,
@@ -274,6 +328,23 @@ const captureGeometry = (refs: WorldResources, geometry: unknown, here: string) 
           columns[lane] = isComputed(column) ? yield* captureComputed(refs, column, here) : refs.column(column)
         }
         return { ...geometry, data: columns }
+      })
+    }
+  }
+  if (isResource(geometry) && geometry.data.kind === "mesh" && "positions" in geometry.data.value) {
+    const mesh = geometry.data.value
+    const parts: ReadonlyArray<Surface & DensityPlacement> | undefined = mesh.surfaces
+    if (parts?.some((part) => part.density !== undefined)) {
+      return Effect.gen(function* () {
+        const surfaces = yield* Effect.forEach(
+          parts,
+          Effect.fnUntraced(function* (part) {
+            const { density, ...rest } = part
+            if (density === undefined) return part
+            return { ...rest, volumeGrid: yield* volumeGrid(refs, density, here) }
+          }),
+        )
+        return yield* refs.ref(new Resource({ kind: "mesh", value: { ...mesh, surfaces } }), "mesh", here)
       })
     }
   }

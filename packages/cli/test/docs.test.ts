@@ -6,6 +6,8 @@ import * as Docs from "../src/docs.ts"
 // of its own, and the vocabulary's tag with a method.
 const reference: Docs.Reference = {
   corte: "0.2.0",
+  examples: [],
+  connections: {},
   modules: [
     {
       name: "Space",
@@ -20,6 +22,7 @@ const reference: Docs.Reference = {
               kind: "const",
               signature: "const Material: Schema.Struct<…>",
               doc: "What a thing is made of.\n\nWithout one, it's matte.",
+              also: ["surface finish", "PBR"],
               inside: "material",
             },
             { name: "Sky", kind: "type", signature: "type Sky = Gradient | Panorama", doc: "", inside: "sky" },
@@ -51,6 +54,7 @@ const reference: Docs.Reference = {
         name: "coat",
         signature: "coat?: { roughness?: number }",
         doc: "A clear coat over it.\n\nAs lacquer on a car.",
+        also: ["car paint", "varnish"],
         inside: "coat",
       },
     ],
@@ -187,5 +191,80 @@ describe("corte docs", () => {
     // A word matches by its stem, and in any case.
     const plural = found("Coats")
     expect(plural._tag === "Search" && plural.matches[0]?.name).toBe("Space.Material.coat")
+  })
+})
+
+describe("searching by example", () => {
+  const graph: Docs.Reference = {
+    ...reference,
+    examples: [
+      {
+        source: "examples/Rain.ts",
+        title: "Rain",
+        context: "Drops on a window.",
+        uses: ["Space.Sky", "Space.Material"],
+      },
+      { source: "examples/Sunset.ts", title: "Sunset", context: "Dusk", uses: ["Space.Sky"] },
+    ],
+  }
+
+  it("shows the specific API ahead of shared setup and preserves the evidence in both formats", () => {
+    const results = Docs.answer(Result.getOrThrow(Docs.find(graph, "rain")), false)
+    expect(results.kind === "search" && results.matches[0]).toMatchObject({
+      name: "Space.Material",
+      example: "examples/Rain.ts",
+    })
+    expect(Docs.markdown(results, graph.corte)).toContain("`examples/Rain.ts` uses Space.Material, Space.Sky")
+    const detail = Docs.answer(Result.getOrThrow(Docs.find(graph, "Space.Material")), false)
+    expect(detail.kind === "item" && detail.examples).toEqual(["examples/Rain.ts"])
+    expect(Docs.search(graph, "window")[0]?.name).toBe("Space.Material")
+  })
+
+  it("distinguishes a matching type from a demonstrated use", () => {
+    const links = {
+      ...reference,
+      connections: {
+        "Foley.whoosh": { accepts: ["Space.Sky"], returns: ["Space.Material"] },
+        "Space.H": { accepts: ["Space.Material"], returns: [] },
+      },
+    }
+    const item = Docs.answer(Result.getOrThrow(Docs.find(links, "Foley.whoosh")), false)
+    expect(item).toMatchObject({ consumers: ["Space.H"], examples: [] })
+    expect(Docs.answer(Result.getOrThrow(Docs.find(links, "Space.Material")), false)).toMatchObject({
+      producers: ["Foley.whoosh"],
+    })
+  })
+
+  it("finds complete alternate terms on exports and fields without leaking them into the docs", () => {
+    const search = Docs.index(reference)
+    expect(search("pbr")[0]?.name).toBe("Space.Material")
+    expect(search("surface-finish")[0]?.name).toBe("Space.Material")
+    expect(search("metallic car paint")[0]?.name).toBe("Space.Material.coat")
+    expect(search("varnish")[0]?.name).toBe("Space.Material.coat")
+    expect(search("varnish coat")[0]?.name).toBe("Space.Material.coat")
+    expect(search("varnish sky").map(({ name }) => name)).not.toContain("Space.Material.coat")
+    expect(search("paint")).toEqual([])
+    expect(search("finish")).toEqual([])
+    expect(shown("Space.Material", true)).not.toContain("surface finish")
+    expect(shown("Space.Material.coat")).not.toContain("varnish")
+  })
+
+  it("can use one informative term and never finds rain inside grain", () => {
+    const extra: Docs.Module = {
+      name: "Look",
+      group: "kit",
+      summary: "Effects",
+      categories: [
+        {
+          name: "filters",
+          entries: [{ name: "grain", doc: "Film grain", kind: "function", signature: "function grain()" }],
+        },
+      ],
+    }
+    const catalog = { ...graph, modules: [...graph.modules, extra] }
+    expect(Docs.search(catalog, "rain")).not.toContainEqual(expect.objectContaining({ name: "Look.grain" }))
+    expect(Docs.search(catalog, "unknown rain")[0]?.name).toBe("Space.Material")
+    expect(Docs.search(catalog, "film grain")[0]?.name).toBe("Look.grain")
+    expect(shown("noSuchEffect")).toContain("Try a different term")
   })
 })

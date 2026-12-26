@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema"
 import * as M from "./math.ts"
 import { fromLinear } from "@corte/runtime/Color"
 import type { Vec } from "@corte/runtime/Vector"
@@ -15,6 +16,21 @@ export interface Modulation {
 export const unchanged: Modulation = { row: 0, roll: 0, tint: [1, 1, 1], opacity: 1 }
 
 export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]
+
+/** No two rows of a batch have one key. Those without a key are known by their index. */
+export const distinctKeys = Schema.makeFilter((rows: ReadonlyArray<{ readonly key?: string | undefined }>) => {
+  const seen = new Map<string, number>()
+  for (let i = 0; i < rows.length; i++) {
+    const key = rows[i]?.key
+    if (key === undefined) continue
+    const first = seen.get(key)
+    if (first !== undefined) {
+      return `Rows ${first} and ${i} of one h.instances have the same key ${JSON.stringify(key)}. Give each row a key no other row of that batch has, whichever variant it shows, or leave key out to know the copy by its row's index`
+    }
+    seen.set(key, i)
+  }
+  return true
+})
 
 // Space.Instance normalizes CSS to #RRGGBB or #RRGGBBAA.
 export const coverage = (copy: typeof Instance.Type) =>

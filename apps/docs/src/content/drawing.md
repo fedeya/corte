@@ -250,9 +250,75 @@ export const Diagram = Video.view({
 })
 ```
 
-By axis, use `start`, `center`, `end` or a percentage of the target's box. An `offset` in `ref.point` or `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
+By axis, use `start`, `center`, `end` or a percentage of the target's box. `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there, and its own `transform` turns and scales it about that anchor, so the anchor stays on the point. An `origin` in the transform turns it about another point instead, and an anchor that names one axis turns it about the middle of the other. Its `translate` moves it on from there.
 
-Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` or comes from `Video.ref`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout.
+`Video.offset` moves a point by pixels, in one of two spaces. With `space: "drawing"` it moves in the target's own pixels, so the point turns and scales with the drawing: `Video.offset(mug.point({ x: "end", y: "center" }), { space: "drawing", x: 4 })` stays on the handle as the mug tilts. With `space: "picture"` it moves in pixels of the picture, after every camera, transform and deformation: `Video.offset(point, { space: "picture", y: -12 })` stays 12 pixels above the point on screen through a camera zoom. A texture or nested film counts its own pixels before its picture is fitted into another, and the player's zoom has no effect. Move in the drawing first, then in the picture.
+
+Use a point directly in `geometry({ at })` or a path. When a calculation needs the numbers, read them with `Video.measure`. It gets each point by name, in the axes of the group it's drawn in, after cameras and deformations, and takes none of the group's room. A literal point starts in that group's inside.
+
+```ts
+import { Kinematics, Video } from "corte-video"
+
+export const Sleeve = Video.view({
+  name: "Sleeve",
+  view: (h) => {
+    const shoulder = { x: 80, y: 120 }
+    const grip = Video.offset({ x: 180, y: 140 }, { space: "picture", y: -45 })
+    return h.group.children(
+      Video.measure(h, { points: { grip } }, (points) => {
+        const arm = Kinematics.reach({ root: shoulder, target: points.grip, lengths: [70, 60], bend: "right" })
+        return h.group(
+          h.path.moveTo(shoulder).lineTo(arm.joint).lineTo(arm.end).style({ stroke: { paint: "blue", width: 12 } }),
+          h.rect.geometry({ at: points.grip, anchor: "center", width: 8, height: 8 }).style({ fill: "gold" }),
+        )
+      }),
+    )
+  },
+})
+```
+
+The frame is laid out first with nothing drawn in the measure, then drawn again with its points, so what the points refer to must be drawn outside it. A missing target, a cycle, or a fold that gives the requested pixel two local positions fails with a `FrameLayoutError` that names the point. `corte frame` lists each point read, in its group's axes and in the picture's pixels (`points` in `--json`), and `Movie.inspect` has them as `node.points`.
+
+### Points a drawing declares, and drawings hung on them
+
+An anchor is any point of the drawing: a word, pixels or a share of its own box by axis, `anchor: { x: 12, y: 40 }` for the moth's foot, or a `Video.ref` point of the drawing itself or of a part inside it, so a puppet built from groups is pinned by its hand. A picture keeps the points other drawings meet, measured once in its own pixels, with `Assets.image(name, file, { points })`. Each says where it is and which way it faces, `angle` in degrees clockwise from the picture's right, so up is -90. Give `Video.ref` the image it reads, `Video.ref(id, Clac)`, and `point("crown")` follows that point through the picture's fit, every transform and camera: a name the image doesn't declare doesn't compile. When the drawn image swaps, as a pose does, the reference takes any image that declares the names, an `Assets.ImageFile<"crown">`.
+
+`inherit: { rotation, scale }`, each from 0 to 1, hangs a drawing on the point it's pinned at. With `rotation: 1` it turns so its anchor faces the way that point faces, and turns on as the point turns. With `scale: 1` its size is in the pixels of the point's space: the picture's own for a point it declares, so a beret 700 pixels wide is as wide as 700 of the head drawing's pixels in a close-up or a long shot. A mirrored drawing mirrors what hangs from it. Its own `transform` adds to the turn. An animated weight takes a piece on and lets it go: at 0.5 it takes half the turn and half the change of size.
+
+```ts
+import { Assets, Video } from "corte-video"
+
+const Idle = Assets.image("ClacIdle", new URL("./clac-idle.svg", import.meta.url), {
+  points: { crown: { x: 1090, y: 40, angle: -90 } },
+})
+const Wave = Assets.image("ClacWave", new URL("./clac-wave.svg", import.meta.url), {
+  points: { crown: { x: 1180, y: 160, angle: -104 } },
+})
+const Beret = Assets.image("Beret", new URL("./beret.svg", import.meta.url), {
+  points: { band: { x: 1350, y: 1700, angle: -90 } },
+})
+
+export const Crowned = Video.view({
+  name: "Crowned",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const pose = h.reads.time.age < 1 ? Idle : Wave
+    const head = Video.ref(h.id("head"), pose)
+    const beret = Video.ref(h.id("beret"), Beret)
+    return h.group.children(
+      h.image.source(pose).id(head.id).geometry({ align: "center", height: 900 }),
+      h.image
+        .source(Beret)
+        .id(beret.id)
+        .geometry({ at: head.point("crown"), anchor: beret.point("band"), inherit: { rotation: 1, scale: 1 }, width: 700 }),
+    )
+  },
+})
+```
+
+A point read by name that the drawn image doesn't declare fails with a `FrameLayoutError` (`MissingPoint`) that lists the points it has, and an anchor on another drawing with one that says so (`AnchorOutside`). `corte frame` lists each declared point where it lands, in the picture's pixels, and the way it faces (`namedPoints` in `--json`), and each drawing pinned at a point of another: the point, where its anchor landed, how far apart they are, and how much it turned and scaled (`joints`). `Movie.inspect` has them as `node.named` and `node.joint`.
+
+Start a path with `h.path.moveTo(point)`. Each point can be a local `{ x, y }`, a reference, or either moved by `Video.offset`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout.
 
 Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the value of the SVG `d` attribute, such as `"M 0 0 L 100 50"`. Existing calls to `.d()` use the same setter, and the last call to either method sets the outline. Use `.geometry()` and `.id()` before or after giving the path its source, and `.viewBox()` after it. Both path forms take `.key()` and `.style()` before or after their data.
 
@@ -807,9 +873,82 @@ export const timeline = Effect.gen(function* () {
 - `clip.stop` cuts the sound; the picture is drawn from where the clip was placed, so end the shot there with `yield* clip.ended`.
 - `corte check` warns of a clip with sound scheduled that no frame references (`footage_unseen`), and of a picture that plays on after its sound was stopped (`footage_silent`). Each `Footage.play` has its own placement, even when two clips play the same frames together. This checks the scene and the sound schedule before master effects.
 
+### Slow motion and held pictures
+
+Raster footage holds each original picture from its presentation time until the next one starts. A clip held past its end shows the picture just before `to`. In a 30 fps film, `yield* Footage.play(Demo, { rate: 0.25 })` shows all 120 pictures of a second recorded at 120 fps. Change the rate to 1 and it samples pictures 0, 4, 8 and so on. A brief flash can fall between samples even when its sound is heard. A loop starts again at `from` when it reaches `to`. A nest samples its own timeline and holds its last frame before the cut.
+
+Copy a time from `corte find`. The text gives source times in a form you can paste into a clip, with up to nine decimal places. At 60 fps, `from: "2.183333333 seconds"` starts on picture 131. Rounding to `"2.183 seconds"` starts one picture earlier. In JSON the same times are numbers in seconds. Convert them with `Duration.seconds` before passing them to the film.
+
+A text occurrence and a run of changes both include the first and last indices in `frames`. Copy `start` and `end` into `from` and `to` to include both pictures. The exclusive `end` is the next picture's presentation time or the end of the picture track. If neither is known, the result omits `end`. Check that `end` is present before copying it to `to`. If it is missing, choose an out point yourself. Still images have neither `start` nor `end`. Leaving out `to` plays to the end of the file, which can include more sound.
+
+For `--changes`, `start` is when the first changed picture begins and `lastStart` is when the last one begins. For a single change at 1.04 seconds lasting until 1.08, both starts are 1.04 and `end` is 1.08. **Migration** — use `lastStart` wherever you previously read the start of the last changed picture from `end`. With `--footage`, read these fields on `change.video`. The outer `frame` belongs to the film.
+
+For example, in the 120 fps dial from `benchmarks/footage`, the corner lights up on picture 62 and goes dark again on 63. Run `corte find benchmarks/footage/regular.mp4 --changes --region 30x30+0+0` after generating the recording. The two changes are consecutive. The full run ends at 0.533333333 seconds and includes the first dark picture. Use its `lastStart` of 0.525 seconds as the exclusive cut to isolate the flash for one frame at 30 fps.
+
+```ts
+import { Assets, Footage } from "corte-video"
+
+export const fullChange = (dial: Assets.VideoFile) =>
+  Footage.play(dial, { from: "0.516666667 seconds", to: "0.533333333 seconds", rate: 0.25 })
+
+export const flash = (dial: Assets.VideoFile) =>
+  Footage.play(dial, { from: "0.516666667 seconds", to: "0.525 seconds", rate: 0.25 })
+```
+
+### Reading the start of a picture in code
+
+Use the original presentation time to start an edit on a particular picture. It is measured from the file start, so a delayed picture stream keeps its offset from sound. A request before the first picture returns that picture early. Its `start` still tells you when it first appears in the file. Read the picture before preparing the film. Reading a picture with `frameAt` can require file I/O, which the timeline cannot wait for in film time. The example uses the same file for both steps and releases the decoder once it has the time.
+
+```ts
+import { Assets, Film, Footage, Scene, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+
+const Screen = Video.view({
+  name: "Screen",
+  props: Schema.Struct({ clip: Footage.Clip }),
+  reads: { time: Video.Time },
+  view: (h) => h.video.clip(h.props.clip, h.reads.time),
+})
+
+export const replay = (file: Assets.VideoFile) =>
+  Effect.gen(function* () {
+    const format = { width: 1280, height: 720, fps: 30 }
+    const { videos } = yield* Assets.load({ videos: [file] }, format)
+    const video = videos.get(Scene.AssetId.make(file.name))
+    if (video?.kind !== "raster") return yield* Effect.fail(new Error("Replay needs raster footage"))
+    const { start } = yield* video.frameAt("2 seconds")
+    return Film.make({
+      video: format,
+      timeline: () =>
+        Film.shot(
+          Screen,
+          Effect.gen(function* () {
+            const clip = yield* Footage.play(file, { from: start, rate: 0.25 })
+            yield* Film.until(clip.end)
+            return { clip }
+          }),
+        ),
+    })
+  }).pipe(Effect.scoped)
+```
+
+WebM and Matroska often record presentation times in milliseconds. A 30 fps file can start at 0, 33, 67 and 100 ms. At 2/30 s or one nanosecond before 67 ms the second picture still shows. The third starts at 67 ms. Playing at the nominal rate can therefore repeat or skip pictures.
+
+When migrating from film-rate decoding, replace `index / fps` with `picture.start` for the picture's onset. The returned `VideoFrame.index` is an `Assets.PictureIndex` in file presentation order, starting at zero. Use a separate `Film.FrameIndex` for `prepared.sceneAt`. Rebuild saved indices for each file. Dividing an index by the film rate no longer gives its time. At variable rates even the file's average rate cannot tell you that. Use `video.seconds` for duration and `video.frames` for the number of pictures. Opening raster footage reads its timestamps, so a long recording can take longer to open.
+
+### Migrating saved clips
+
+The clip returned by `Footage.play` now includes `to`, a required Effect `Duration` in source time. The same applies to nests. For `{ from: "2 seconds", length: "1 second", rate: 2 }` the source interval is [2 s, 4 s). Without a trim the out point is the source end. Calls to `Footage.play` and `h.video.clip` stay the same.
+
+Regenerate stored `Footage.Clip` JSON and shot props from the original edits. When constructing a clip directly, supply the original exclusive `to` as a `Duration`. Film time rounds independently, so rebuilding it from `end` can select a different picture. Replace `"to" in clip` with `"loop" in clip` to detect a loop. Both kinds now have an out point.
+
+A saved placement with an `end` that contradicts its trim or speed fails at `end`. For example, changing `rate` from 5 to 1 on a five-second source interval also changes its film duration from one second to five. Place it again with `Footage.play` and save the returned clip. A loop has no placed end. Stopping playback leaves the original placement intact.
+
+When both source times round-trip through the film clock exactly, corte takes their difference on that clock before scaling by speed. Otherwise it keeps the difference at nanosecond precision. This keeps a single picture at 120 fps on one 30 fps film frame at quarter speed, while retaining distinct source times even when they map to one film clock tick. A length counted in frames still ends at the counted film boundary.
+
 ### Lottie animations
 
-A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound.
+A Lottie animation is a video too, drawn as vectors: `Assets.video` takes a Lottie JSON file or a dotLottie archive (`.lottie`) as it takes an MP4, telling them apart by what's in the file. Place it with `Footage.play` and draw it with `h.video.clip`, or draw it at a time of the view's own with `h.video.source(Confetti).time(seconds)`. It's sharp at any size, `fit` places it in its box, and between two of the animation's own frames corte works out its keyframes for the film's frame, so a 30 fps Lottie moves smoothly in a 60 fps film. It has no sound. A held clip of a Lottie stops on the last film-frame boundary before its out point, or on its in point if that comes later.
 
 ```ts
 import { Effect, Schema } from "effect"

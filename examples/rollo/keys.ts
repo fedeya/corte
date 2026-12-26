@@ -28,9 +28,43 @@ export const keyNames = [
 ] as const
 export type KeyName = (typeof keyNames)[number]
 
+/**
+ * Where the beret sits on each of Clac's drawings, in the drawing's own pixels: on top of the clap
+ * stick, facing the way the stick points.
+ */
+const crowns: Partial<Record<KeyName, Assets.ImagePoint>> = {
+  "clac-idle": { x: 1102, y: 42, angle: -86 },
+  "clac-wave": { x: 1475, y: 356, angle: -104 },
+  "clac-show": { x: 827, y: 338, angle: -102 },
+  "clac-back": { x: 994, y: 304, angle: -102 },
+  "clac-sing": { x: 821, y: 453, angle: -108 },
+  "clac-sign": { x: 828, y: 195, angle: -90 },
+  "clac-clap": { x: 1386, y: 87, angle: -82 },
+  "clac-sweet2": { x: 1209, y: 63, angle: -84 },
+  "clac-dark": { x: 1294, y: 124, angle: -84 },
+  "clac-lunge": { x: 1619, y: 292, angle: -92 },
+  "clac-scheme": { x: 1091, y: 144, angle: -108 },
+  "clac-joy": { x: 1426, y: 393, angle: -120 },
+}
+
+const fileOf = (name: KeyName) => new URL(`./assets/keys/${name}.svg`, import.meta.url)
+/** The drawings with a crown, which the beret can be put on. */
+const crowned = new Map<KeyName, Assets.ImageFile<"crown">>()
 const keyImages = new Map(
-  keyNames.map((name) => [name, Assets.image(`Key-${name}`, new URL(`./assets/keys/${name}.svg`, import.meta.url))]),
+  keyNames.map((name) => {
+    const crown = crowns[name]
+    if (crown === undefined) return [name, Assets.image(`Key-${name}`, fileOf(name))]
+    const image = Assets.image(`Key-${name}`, fileOf(name), { points: { crown } })
+    crowned.set(name, image)
+    return [name, image]
+  }),
 )
+/** A drawing of Clac that has a crown to put the beret on, if this one does. */
+export const crownedKey = (name: KeyName): Assets.ImageFile<"crown"> | undefined => crowned.get(name)
+
+/** The director's beret, by the middle of its band, where it sits on a crown, facing up. */
+export const beret = Assets.image("Key-beret", fileOf("beret"), { points: { band: { x: 1350, y: 1690, angle: -90 } } })
+
 const keyImage = (name: KeyName): Assets.ImageFile => {
   const image = keyImages.get(name)
   if (image === undefined) {

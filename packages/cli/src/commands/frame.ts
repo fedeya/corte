@@ -33,6 +33,39 @@ const measure = Flag.Boolean("measure").pipe(
 // as a region `--region` takes again.
 // A material's number as `corte frame` prints it: no more than three places.
 const round = (value: number) => Number(value.toFixed(3))
+/** How much of red, green and blue a volume takes or scatters a unit, which spans any size. */
+const aUnit = (coefficients: readonly [number, number, number]) =>
+  coefficients.every((c) => c === 0)
+    ? "nothing"
+    : coefficients.map((c) => Number(c.toPrecision(3))).join(" ") + " a unit"
+
+type Optics = NonNullable<Movie.InspectedNode["optics"]>[number]
+const densityText = (density: NonNullable<NonNullable<Optics["volume"]>["density"]>) => {
+  const { frame, cells, low, high, source, toObject } = density
+  const label = frame === "node" ? `node ${density.node}` : frame
+  const row = (start: number) =>
+    toObject
+      .slice(start, start + 4)
+      .map((n) => Number(n.toPrecision(6)))
+      .join(" ")
+  return `density ${source} ${cells.join("×")} in ${label} [${low.join(", ")}] to [${high.join(", ")}] · to object [${row(0)}] [${row(4)}] [${row(8)}]`
+}
+
+const volumeText = (volume: NonNullable<Optics["volume"]>, effectiveVolume: Optics["effectiveVolume"]) =>
+  [
+    volume.density?.boundary === "grid" ? "free volume" : "volume",
+    !volume.absorption && !volume.scattering && "clear",
+    volume.absorption === false && "absorption off",
+    volume.absorption &&
+      `absorbs to ${volume.absorption.color} after ${volume.absorption.distance} (${aUnit(volume.absorption.coefficients)})`,
+    volume.scattering === false && "scattering off",
+    volume.scattering &&
+      `scatters ${volume.scattering.tint} every ${volume.scattering.distance} forward ${volume.scattering.forward} (${aUnit(volume.scattering.coefficients)})`,
+    volume.density && densityText(volume.density),
+    !effectiveVolume && "(nothing lets light through to it)",
+  ]
+    .filter(Boolean)
+    .join(" ")
 
 const focusFacts = (asked: Focus.Focus, { crop, scale }: { readonly crop: Region.Region; readonly scale: number }) => ({
   ...(asked._tag === "Views" ? { views: asked.names } : {}),
@@ -55,6 +88,40 @@ export const frame = Command.make(
       const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(at, fps))
       const { scene: whole, layout, views: instances, time } = yield* Movie.inspect(prepared, index)
       const views = Focus.placed(instances)
+      const points = layout.flatMap(({ node, points, texture }) =>
+        Object.entries(points ?? {}).map(([name, position]) => ({
+          node,
+          name,
+          ...position,
+          ...(texture === undefined ? {} : { texture }),
+        })),
+      )
+      // The points each image declares, where they land and which way they face; and each drawing
+      // pinned at a point, with where its anchor came to and how far from it.
+      const namedPoints = layout.flatMap(({ node, named, texture }) =>
+        Object.entries(named ?? {}).map(([name, at]) => ({
+          node,
+          name,
+          ...at,
+          ...(texture === undefined ? {} : { texture }),
+        })),
+      )
+      const hundredths = (value: number) => Math.round(value * 100) / 100
+      const joints = layout.flatMap(({ node, joint, texture }) =>
+        joint === undefined
+          ? []
+          : [
+              {
+                node,
+                at: { x: hundredths(joint.at.x), y: hundredths(joint.at.y) },
+                anchor: { x: hundredths(joint.anchor.x), y: hundredths(joint.anchor.y) },
+                gap: hundredths(joint.gap),
+                rotation: hundredths(joint.rotation),
+                scale: hundredths(joint.scale),
+                ...(texture === undefined ? {} : { texture }),
+              },
+            ],
+      )
       const batches = layout.flatMap(({ node, copies, box, variants, spatialBatches }) =>
         copies === undefined
           ? (spatialBatches ?? []).map(({ at, copies, variants, placed }) => ({
@@ -165,7 +232,7 @@ export const frame = Command.make(
                         : kind === "spot" || kind === "point"
                           ? "lights the fog through things: give it shadow: true to have them block it"
                           : kind === "rectArea"
-                            ? "lights the fog through things: a rectangle light casts no shadow"
+                            ? "lights the fog through things: shadow is off"
                             : kind === "sun"
                               ? "lights the fog through things: give the light a shadow to have them block it"
                               : "imported lights shine through objects in the fog",
@@ -187,7 +254,7 @@ export const frame = Command.make(
                     kind,
                     ...(position ? [`[${position.join(", ")}]`] : []),
                     ...panel(lamp),
-                    kind === "rectArea" ? "casts no shadow" : shadowed ? "shadows on" : "shadows off",
+                    shadowed ? "shadows on" : "shadows off",
                     ...(shadow
                       ? [
                           `resolution ${shadow.resolution}`,
@@ -320,6 +387,9 @@ export const frame = Command.make(
           width,
           height,
           views,
+          ...(points.length === 0 ? {} : { points }),
+          ...(namedPoints.length === 0 ? {} : { namedPoints }),
+          ...(joints.length === 0 ? {} : { joints }),
           ...(batches.length === 0 ? {} : { batches }),
           ...(shapes.length === 0 ? {} : { shapes }),
           ...(drawings.length === 0 ? {} : { drawings }),
@@ -360,6 +430,18 @@ export const frame = Command.make(
         },
         [
           `${output} · ${Position.describe(index, fps)} · ${width}×${height}`,
+          ...points.map(
+            ({ node, name, local, picture, texture }) =>
+              `${node} · ${name} · local (${local.x}, ${local.y}) · ${texture === undefined ? "picture" : "texture " + texture.name} (${picture.x}, ${picture.y})`,
+          ),
+          ...namedPoints.map(
+            ({ node, name, x, y, angle, texture }) =>
+              `${node} · point ${name} · ${texture === undefined ? "picture" : "texture " + texture.name} (${x}, ${y}) · facing ${angle}°`,
+          ),
+          ...joints.map(
+            ({ node, at, anchor, gap, rotation, scale, texture }) =>
+              `${node} · pinned at ${texture === undefined ? "picture" : "texture " + texture.name} (${at.x}, ${at.y}) · anchor (${anchor.x}, ${anchor.y}) · ${gap} px apart${rotation === 0 ? "" : ` · turned ${rotation}°`}${scale === 1 ? "" : ` · scaled ×${scale}`}`,
+          ),
           ...batches.map((batch) =>
             [
               `${batch.node} · ${batch.copies} copies`,
@@ -463,6 +545,9 @@ export const frame = Command.make(
               ),
             ].join(" · "),
           ),
+          ...optics.flatMap(({ node, surface, volume, effectiveVolume }) =>
+            volume?.density ? [[node, surface, volumeText(volume, effectiveVolume)].filter(Boolean).join(" · ")] : [],
+          ),
           ...clipLines,
           ...morphLines,
           ...anchorLines,
@@ -537,10 +622,13 @@ export const frame = Command.make(
                 opacity,
                 transmission,
                 effectiveTransmission,
+                transmissionVariesBy,
                 ior,
                 thickness,
                 dispersion,
                 effectiveDispersion,
+                volume,
+                effectiveVolume,
                 roughness,
                 metalness,
                 unlit,
@@ -551,10 +639,13 @@ export const frame = Command.make(
                   surface,
                   "opacity " + opacity,
                   "transmission " + transmission,
-                  "effective " + effectiveTransmission,
+                  transmissionVariesBy === undefined
+                    ? "effective " + effectiveTransmission
+                    : "varies across it by its " + transmissionVariesBy.join(", "),
                   "ior " + ior,
                   "thickness " + thickness,
                   dispersion > 0 && "dispersion " + dispersion + " (effective " + effectiveDispersion + ")",
+                  volume !== undefined && volumeText(volume, effectiveVolume),
                   "roughness " + roughness,
                   "metalness " + metalness,
                   unlit && "unlit",

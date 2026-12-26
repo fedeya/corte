@@ -22,6 +22,9 @@ export {
   surfacePoint,
   type PlacementOptions,
 } from "./projection.ts"
+export type { SampledGrid } from "./sampled-grid.ts"
+export { density } from "./density.ts"
+export { field, type Field, type FiniteField } from "./field.ts"
 export { isosurface, type Isosurface } from "./isosurface.ts"
 export { distanceField, DistanceFieldError, type DistanceField } from "./query/distance.ts"
 export { hit, Hit, hits, hittable, type Hittable, nearest, ray, Ray, UnhittablePartError } from "./query/query.ts"
@@ -82,6 +85,7 @@ export {
  * afterwards for the mesh and its enclosing groups. Unknown names fail with
  * `InvalidPartError` listing available names.
  *
+ * @also attach to bone
  * @category projection
  */
 export const nodePlacement = Posing.nodePlacement
@@ -91,6 +95,7 @@ export const nodePlacement = Posing.nodePlacement
  * model and its placements from the outermost group to the model itself. An unknown
  * camera fails with the camera nodes available in this scene.
  *
+ * @also imported camera
  * @category projection
  */
 export const nodeCamera = Objects.nodeCamera
@@ -138,6 +143,7 @@ export const nodeCamera = Objects.nodeCamera
  *   .material(Feed.with({ feed: side.color }))
  * ```
  *
+ * @also render pass, render target
  * @category constructors
  */
 export const pass: typeof Passes.make = Passes.make
@@ -146,6 +152,7 @@ export const pass: typeof Passes.make = Passes.make
  * A named selection of surfaces within a world. Share it between materials,
  * pass exclusions and masks. A layer with no visible surfaces has an empty mask.
  *
+ * @also render layer
  * @category constructors
  */
 export const layer = Passes.layer
@@ -241,10 +248,31 @@ export type Content<R = never, Clock extends boolean = boolean> = Spatial.Entry<
 export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<never, "world", R, Clock>
 
 /**
+ * The optical channels shared by `h.volume(grid).medium(medium)` and
+ * `.material({ volume: medium })`. Distances are in world units at density one.
+ * Each call keeps omitted channels. Set a channel to `false` to disable it or
+ * `undefined` to withdraw the edit. A free volume has no underlying material,
+ * so `.medium({})` on a new grid leaves it clear.
+ *
+ * @category models
+ */
+export type Medium = Spatial.Medium
+/**
  * What a material takes, for a helper's parameter. `texture` and `normalMap` each take pixels
  * made in code (a `Space.Texture`), an image file (`Assets.image`) or a video drawing at a size
  * of its own (`Video.texture`). Wrap one as `{ source, sampling: "pixelated" }` to keep its
  * texels square where the surface shows them larger.
+ *
+ * For `volume.density`, give a `Space.SampledGrid` from `Space.density` or `Space.field.toGrid`.
+ * Finite, non-negative corner values multiply absorption and scattering per world unit.
+ * They interpolate trilinearly inside the grid and give zero outside. Without a grid the
+ * multiplier is 1. For smoke in air use `h.volume(grid).medium(medium)`.
+ * On a combined mesh, `.material` uses the whole mesh's coordinates and `.materials` the
+ * named part's. On a glTF drawn directly, each rigid node has its own grid placement.
+ * A skinned part uses model coordinates before fitting. In a boolean, the grid follows
+ * the operand it was painted on. Inspect `volume.density.frame`
+ * and `toObject` in `corte frame --json` for the first shutter sample.
+ * Set `density: undefined` to withdraw an edit and inherit the grid underneath.
  *
  * `R` is what its drawings may read of the views above them: what every frame gives by default,
  * the moment and the fonts, and `never` for pictures that read nothing. A helper generic in its
@@ -265,6 +293,7 @@ export type Picture<R = never, Clock extends boolean = boolean> = Spatial.Entry<
  * export const live = Screen(Video.texture({ width: 960, height: 540 }, Video.tags.label.children("LIVE")))
  * ```
  *
+ * @also heterogeneous volume, volume density
  * @category models
  */
 export type Paint<R = Spatial.Paint extends Spatial.Paint<infer D> ? D : never> = Spatial.Paint<R>

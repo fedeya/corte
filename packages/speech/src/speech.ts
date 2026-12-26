@@ -37,6 +37,7 @@ export type Model = typeof Model.Type
  * a voice `Speech.designed` from a description. Qwen3-TTS has no voices of its own: it says each line
  * in a designed voice, as the line's `direction` says.
  *
+ * @also available voices
  * @category speech models
  */
 export interface Cast {
@@ -94,6 +95,7 @@ export class Transcriber extends Context.Service<
  * hearing` downloads; it needs `onnxruntime-node`. The model loads each time it's asked, for all
  * the sounds it's given, so hand it every line at once.
  *
+ * @also speech to text, transcription, asr
  * @category hearing
  */
 export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem | Path.Path> = Layer.effect(
@@ -169,6 +171,7 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
  * ] as const
  * ```
  *
+ * @also tts, voiceover
  * @category voices
  */
 export const model = <const M extends Model>(

@@ -1017,31 +1017,95 @@ triangles draw in every camera, reflection and shadow of that shutter sample.
 
 ```ts
 import { Space, Video } from "corte-video"
-import { Schema } from "effect"
-
-const Drops = Space.compute("Drops", {
-  params: Schema.Struct({ separation: Schema.Finite }),
-  outputs: { density: { size: 1 } },
-  wgsl: Space.wgsl`
-    let i = input.index;
-    let p = vec3f(f32(i % 65u), f32((i / 65u) % 33u), f32(i / 2145u)) / 16.0 - vec3f(2, 1, 1);
-    let offset = vec3f(params.separation, 0, 0);
-    output.density = exp(-3.0 * dot(p-offset, p-offset)) + exp(-3.0 * dot(p+offset, p+offset));`,
-})
 
 export const Pair = Space.view({
   name: "Pair",
   reads: { time: Video.Time },
   view: (h) => {
-    const { density } = Drops.with({ count: 65 * 33 * 33, separation: Math.cos(h.reads.time.age * 2) })
-    const field = Space.grid(density, {
-      cells: [65, 33, 33], low: [-2, -1, -1], high: [2, 1, 1], at: "corners",
-    })
+    const x = Math.cos(h.reads.time.age * 2)
+    const points = Space.list([-x, 0, 0, x, 0, 0], { size: 3 })
+    const field = Space.density(points, { radius: 0.75, cellSize: 0.04, particleVolume: 0.25 })
     const skin = Space.isosurface(field, { level: 0.5, inside: "above" })
     return h.mesh(skin).material({ color: "#8ED9E6", roughness: 0.18 })
   },
 })
 ```
+
+Each particle spreads its `particleVolume` in cubic world units over a sphere of
+influence of radius `radius`. Contributions add, so nearby particles can bridge the
+gap between them. The normalized Poly6 kernel gives a dimensionless field that can
+exceed 1. Doubling the radius at fixed volume divides the peak of an isolated drop
+by eight. Choose the visible boundary with `level`. To get a finer surface at the
+same scale, reduce `cellSize`. Halving it takes about eight times as many samples.
+
+The grid follows world multiples of `cellSize` and extends past the particles by
+their radius plus one sample. An empty list gives a two-by-two-by-two grid of zeros.
+For moving particles, give the position field `bounds` in the simulation's `state`
+or the compute program's `outputs`. This lets the renderer size the grid without
+reading positions back from the GPU.
+
+```ts
+import { Space, Video } from "corte-video"
+
+export const fluidField = (run: Space.Simulation<{ position: 3 }, "position">, now: Video.Now) => {
+  const points = Space.list(Space.sample(run, now).position, { size: 3 })
+  return Space.density(points, { radius: 0.05, cellSize: 0.01, particleVolume: 0.02 ** 3 })
+}
+```
+
+The result is a `Space.SampledGrid`, a `Space.Grid<3, 1>` with a uniform `cellSize`. A shader or another compute program can read the same
+field with `Space.input.grid`. In `corte frame --json`, `computes` shows the upstream run,
+the particle count, the density parameters and the output size. Keep position bounds tight. A field over
+4,194,304 samples fails inspection with the requested dimensions and byte count.
+
+Use `Space.field` to compose a shape directly. The following two lobes share one
+surface. Vary their positions or rotations over time and sample the result at
+whatever resolution the shot needs.
+
+```ts
+import { Space } from "corte-video"
+import { Array, pipe } from "effect"
+
+const F = Space.field
+const lobes = [
+  { position: [-0.35, 0, 0], radii: [1, 0.6, 0.8], rotation: [0, 0, 25] },
+  { position: [0.35, 0, 0], radii: [1, 0.6, 0.8], rotation: [0, 0, -25] },
+] as const
+const shape = pipe(lobes, Array.map(F.ellipsoid), F.sumAll)
+export const skin = pipe(shape, F.toGrid({ cellSize: 0.04 }), Space.isosurface({ level: 0.3, inside: "above" }))
+```
+
+`F.ball({ position, radius })` has equal radii. An ellipsoid rotates around x, y
+and z in order, in degrees. The radii give the full reach of each contribution.
+At distance `d` measured in radii the value is `strength × max(0, 1 − d²)⁴`.
+Strength defaults to 1, so a single ball reaches 0.31640625 at half its radius.
+A negative strength lowers the sum and can split a surface.
+
+`F.sum(a, b)` combines two fields. `F.sumAll` takes an iterable. Both accept 3D
+scalar grids, including `Space.density`. An aligned grid supplies its values directly.
+Other grids interpolate within their box. All grids contribute zero outside it. Add fields whose numbers make sense together.
+Summing two signed distances, for example, does not give the union of the shapes.
+
+```ts
+import { Space } from "corte-video"
+import { pipe } from "effect"
+
+const F = Space.field
+const points = Space.list([0, 0, 0], { size: 3 })
+const fluid = Space.density(points, { radius: 1, cellSize: 0.04, particleVolume: 0.5 })
+const cut = F.plane({ position: [0, 0, 0], normal: [1, 0, 0], radius: 0.25, strength: -1 })
+export const split = pipe(fluid, F.sum(cut), F.toGrid(fluid), Space.isosurface({ level: 0.5, inside: "above" }))
+```
+
+`F.toGrid(fluid)` reuses the corners and spacing of `fluid`. A plane reaches
+`radius` to either side and extends forever along its face, so it needs a box.
+You can also supply `{ low: [-1, -1, -1], high: [1, 1, 1], cellSize: 0.04 }`.
+Each side must span a whole number of intervals. Without a box, `toGrid` covers
+all finite sources, aligns the samples to world multiples of `cellSize` and adds
+a layer of zeros. An empty sum then gives eight zeros. Use `Space.FiniteField`
+for a helper that always allows automatic bounds and `Space.Field` if it may
+include planes. The GPU adds the contributions in order in one sampling pass.
+Look under `computes` in `corte frame --json` for counts by kind and the sampled box.
 
 For a signed distance field, `h.mesh(Space.isosurface(wall))` draws its zero level with
 negative distances inside. For any other scalar grid choose `level` and `inside` together.
@@ -1608,6 +1672,35 @@ export const Trees = Space.view({
 
 Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each row can set `position`, `rotation`, `scale`, `target` and `up`. The batch itself moves like a group. To follow a point on one copy, include its row between the batch and the part in `Space.placement([batch, row, part])`.
 
+When rows change order, or some come and go, give each a `key`: a string no other row of that batch has, whichever variant it shows. The row stays the same copy wherever it moves in the list, and a query's `hit.rows` gives its key beside its `index` at that moment. Without a key, a copy is known by its row's index.
+
+```ts
+import { Space } from "corte-video"
+import { Array as Arr, Option, Order, Result } from "effect"
+
+const h = Space.tags
+const cars = [{ id: "red", start: -3, speed: 2 }, { id: "blue", start: -1, speed: 1 }] as const
+
+// Red passes blue after two seconds. The rows follow their places on the road, so they swap.
+const race = (seconds: number) => {
+  const running = cars.map(({ id, start, speed }) => ({ id, x: start + speed * seconds }))
+  return h.instances
+    .placements(Arr.sortWith(running, car => car.x, Order.Number).map(({ id, x }) => ({ key: id, position: [x, 0, 0] as const })))
+    .children(h.box.key("roof"))
+}
+
+// The car a drop falling at `x` lands on at that moment, whichever row it's in.
+export const under = (seconds: number, x: number) =>
+  Space.hittable(race(seconds)).pipe(
+    Result.map(Space.hit({ origin: [x, 10, 0], direction: [0, -1, 0] })),
+    Result.map(Option.flatMap(hit => Arr.findFirst(cars, car => car.id === hit.rows[0]?.key))),
+  )
+```
+
+At 0 seconds red is `{ index: 0, key: "red" }`, and at 3 seconds `{ index: 1, key: "red" }`. `hit.keys` has the keys of elements alone, here `["roof"]`.
+
+A nested batch starts its own keys, so every car can have a wheel called `"front"`. Two rows of one batch with the same key fail the frame and the query, saying which rows.
+
 A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
 
 An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
@@ -1920,7 +2013,7 @@ A frame depends only on its time, so a frame drawn alone, out of order or betwee
 
 ### Resting on a surface and asking what's there
 
-A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its keys, its batch rows, its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
+A thing that rides a moving surface, a boat on a swell or a ball on a tilting tray, asks the surface where it is instead of working out its height by hand. `Space.hittable(parts)` takes the parts a view draws, the same values, and places their triangles as the renderer does: groups, batches, anchors, slides, hinges, targets, a model's posed nodes and a mesh's deformation. `Space.hit(parts, ray)` gives the first surface a ray meets, `Space.hits` every one, nearest first, and `Space.nearest(parts, point)` the nearest point of the surfaces. Each answer is a `Space.Hit`: where, how far, the normal as the renderer lights it and the triangle's own, which side was met, and which part, by its elements' keys, its [batch rows](#repeating-a-3d-component), its surface's name and its model node. `Space.ray(camera, box, point)` is the ray a camera sees along through a point of the picture, the other way from `Space.project`.
 
 ```ts
 import { Deform, Space, Video } from "corte-video"
@@ -1988,7 +2081,8 @@ export const samples = Space.tags.group(
 | `anisotropy` | Highlights drawn out along the surface, as brushed metal's (see Layers over a surface). `strength`, 0 to 1, 1 by default; `rotation` in degrees from the tangent, 0 by default |
 | `iridescence` | A thin film whose reflections change color with the angle, as soap or oil. `thickness` in nanometres, 400 by default; `ior` the film's, 1.3 by default; `strength`, 0 to 1, 1 by default |
 | `sheen` | A soft glow at the edges, as velvet or felt. `color`, white by default; `strength`, 0 to 1, 1 by default; `roughness`, 0 to 1, 0.5 by default |
-| `dispersion` | How much the light through it splits into colors, 20 over its Abbe number: crown glass 0.33, diamond 0.36. Needs `transmission` and a `thickness`. 0 by default |
+| `dispersion` | How much the light through it splits into colors, 20 over its Abbe number: crown glass 0.33, diamond 0.36. Needs `transmission`, and a `thickness` or a `volume`. 0 by default |
+| `volume` | What fills it, as water, wine or milk (see Liquids). `absorption`, the light it takes: white light turns `color` after `distance` world units of it. `scattering`, the light it turns aside: once every `distance` world units on average, `tint` saying how much of each color beside the others, white by default, and `forward`, 0 to 0.9, how much of it goes on ahead, 0 by default. Either, both or neither, and `false` turns one off. Lets light through: `transmission` 1 unless said |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 | `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
@@ -2043,11 +2137,182 @@ The base color tints the transmitted light. Use white for colorless glass. A thi
 
 Each camera samples its own image in screen space, including the sky and earlier transparent surfaces drawn back to front. To bend a title or footage, put it on an unlit plane inside that world. A video layer underneath `h.space` is outside the camera image. Samples outside the frame or on a nearer solid fall back to the undisplaced pixel. Intersecting transparent meshes share the usual limits of sorting by surface center. Each transmitting surface needs a snapshot. It leaves solid depth, normals and masks untouched and casts a shadow only with `.shadow(true)`.
 
-`dispersion` splits the view through glass into colors, as a prism or a cut stone does: red bends least and blue most, each by an index of its own spread round `ior` as KHR_materials_dispersion has it, so colored fringes appear where the view through it bends. It needs `transmission` and a `thickness` to bend through; `corte frame --json` reports `effectiveDispersion` 0 otherwise. A rough pane blurs each color apart, three times the work of one.
+`dispersion` splits the view through glass into colors, as a prism or a cut stone does: red bends least and blue most, each by an index of its own spread round `ior` as KHR_materials_dispersion has it, so colored fringes appear where the view through it bends. It needs `transmission`, and a `thickness` or a `volume`, to bend through; `corte frame --json` reports `effectiveDispersion` 0 otherwise. A rough pane blurs each color apart, three times the work of one.
 
-Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades. Effective transmission accounts for uniform metalness and reports `"per pixel"` when a metalness map or shader can vary it.
+#### Liquids
 
-For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. Volume attenuation isn't drawn, and `corte frame` says so. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
+A `volume` fills a thing, as water fills a pool or blood a drop. Two things happen to the light in it, each said on its own with a distance in units of the world:
+
+- `absorption` takes light. After `distance`, white light has turned `color`, and after twice as far, `color` times itself.
+- `scattering` turns light aside, once every `distance` on average. What's behind fades, and the volume glows where it's lit.
+
+Wine and tinted glass only absorb. Milk hardly absorbs and scatters every millimetre. The sea does both. With neither, a volume is clear and only bends the view.
+
+corte measures how much of it each pixel sees through, from its surface to its far side or to what's solid behind it, whichever is nearer. So a pool is pale where it's shallow and deep where it's deep, and a drop bright at its rim and dark at its middle, with nothing painted. Lengthen the pool or scale the drop and the colors follow.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+// Red wine, in a glass whose inside is a few centimetres wide.
+export const wine = h.cylinder.scale([0.06, 0.05, 0.06]).material({
+  roughness: 0.02, ior: 1.34, volume: { absorption: { color: "#7A0A1E", distance: 0.05 } },
+})
+// Milk: nothing absorbed, so all the light that goes in comes back out.
+export const milk = h.cylinder.scale([0.06, 0.05, 0.06]).material({
+  roughness: 0.2, ior: 1.35, volume: { scattering: { distance: 0.001, tint: "#FFF8E8" } },
+})
+// A drop of blood 8 mm across, on whatever it falls on.
+export const drop = h.sphere.geometry({ radius: 0.004 }).scale([1, 0.45, 1]).material({
+  roughness: 0.06, ior: 1.35,
+  volume: { absorption: { color: "#620008", distance: 0.002 }, scattering: { distance: 0.013, tint: "#FF004B" } },
+})
+// A sea over its bed: turquoise where it's shallow, blue where it's deep.
+export const sea = h.plane.geometry({ width: 200, height: 200 }).rotation([-90, 0, 0]).material({
+  roughness: 0.03, ior: 1.33,
+  volume: {
+    absorption: { color: "#2E8C8A", distance: 4 },
+    scattering: { distance: 8, tint: "#88DDFF", forward: 0.6 },
+  },
+})
+```
+
+- An open surface, as a sea's plane, is as deep as the eye goes under it: to the bed, or without end where nothing is under it, where only what it scatters shows.
+- Scattering makes it glow where it's deep and lit: the sun, points and spots light it through their cones and shadows, and the sky from above. In the dark it only hides what's behind.
+- A scattering's `tint` is a proportion, read in linear light: its strongest channel scatters every `distance` and the others less often, however dark the tint is. So `#FF0000` and `#400000` scatter alike, and black is refused. To scatter less, make `distance` longer. For none, say `scattering: false`.
+- The tint shows where a volume is thin. Where it's deep and absorbs nothing, every color comes back out in the end and it looks white, as milk does. Give it a little `absorption` to color it there: `{ color: "#FFE9B0", distance: 0.01 }` turns that milk to cream.
+- Setters merge a volume by its parts, and what a thing says goes over its model's the same way. A part left out stays as it was, so one that says only its `scattering` keeps the `absorption` before it. An `absorption` is said whole, as its color belongs to its distance. A `scattering` without `tint` or `forward` keeps those.
+- `false` turns a part off, a model's too: `volume: { absorption: false }` clears tinted glass, which still bends the view and scatters what it did. With both off the volume is clear.
+- `undefined` takes your own edit back, a `false` too, and what the model says shows again. A `scattering` said over a `false` starts from its defaults, a white `tint` and a `forward` of 0, and brings back nothing from before.
+- The view bends once at entry according to `ior`. The ray crosses the actual triangles after placement, skinning and vertex displacement, even where the exit is outside the image. Air gaps between separate shells in the same draw add no absorption. The volume replaces both the base tint and `thickness`.
+- Use a closed mesh wound outward, with the whole boundary in one material draw, or a single open surface facing the camera. A double-sided shell shades at its first entry. Shells before the camera's near plane don't count, and one the near plane cuts open isn't filled. For an underwater camera, use world fog to fill the view.
+- A unit sphere at 60° incidence with `ior: 1.35` gives a chord of about 1.534 world units. A half-unit plate at the same angle gives 0.652. Increasing the mesh resolution brings the measured distances closer to smooth curves.
+
+**What the renderer approximates**
+
+The ray keeps its direction after the first bend. There is no second refraction or internal reflection at an exit. Overlapping shells, inconsistent winding and holes in a closed mesh can give incorrect lengths. Where a cutout, a clear alpha or a film's blended composite removes a surface, the next surface of the mesh behind it is drawn and the ray starts there. The intersection tests use whole triangles, so a hole in a wall farther along the ray still counts as a wall. A missing exit means open water.
+
+A bent ray can hit an opaque object hidden from the camera, smaller than a pixel or outside the picture. It tests the placed triangles of each opaque draw included in this view, respecting winding, two-sided materials, the near and far planes, the view's clip plane, circular sprites, alpha cutoffs and shader cutouts. Only the first surviving hit counts. Its own shader, textures and lights give the color at the intersection. An open surface extends to that hit, or without end where the ray misses. With a closed shell, the view past the last exit follows the camera direction through that point, starting at the exit. This keeps a rod in a glass from appearing again behind itself.
+
+When the view contains opaque draws, a ray gathers the light scattered by world fog in the air between shells and beyond the last exit, up to the first opaque hit or the end of the fog. Only the material between that light and the eye dims it. The air in front of the first surface keeps its own light. Inside the material, only its own scattering lights the path.
+
+The renderer aims through the pixel center. With antialiasing, a triangle can cover only part of the pixel. The ray still starts at the center if that point, close to the covered part in 3D, lies on the same triangle or on one that shares a corner with it. Otherwise the ray starts on the covered part of the triangle. Where triangles are much smaller than a pixel, neighboring rays can start at slightly different points. A thin object seen through it can still alias as it moves. Roughness blurs neighboring refracted colors. Refracted rays sample material maps at full resolution (mip level zero), since adjacent rays can hit unrelated objects. Fine patterns can shimmer in the distance. The contact uses the shadow maps of the view and gets no screen-space ambient occlusion. A shader reading a camera image still sees only what that camera recorded. Transparent objects do not end the ray. With opaque draws present the contact pass shades the solid or sky directly, so it omits other transparent layers along that path. With no opaque draws the renderer samples the accumulated picture as for ordinary glass.
+
+Scattering samples each occupied span at 24 points. Lighting from the surface to those points uses the entry tangent plane. The renderer approximates multiple scattering by dividing light from each lamp and the sun between a directional beam and diffuse light. In uniform illumination, scattering alone replaces the light it redirects. Absorption still dims the light. Dispersion traces absorption and displacement separately for each color and uses the central ray for scattered light.
+
+**Cost**
+
+With a volume in view, the GPU records transformed vertices and builds a hierarchy of bounding boxes per volume and per opaque batch. All volumes in a view share its opaque trees. Each tree needs 48 bytes per triangle and 64 bytes per group of four triangles, rounding the group count up to a power of two. The temporary position image uses 16 bytes per vertex plus row padding. An opaque batch also keeps 128 bytes of attributes per vertex plus 16 per custom attribute, counting every instance. The render reports an error if a batch exceeds the GPU storage binding limit.
+
+Each volume tests its rays against each opaque batch. In the worst case a ray visits every triangle. Keeping neighboring triangles together in index order helps prune the search. With opaque draws, the temporary textures for paths, colors and distances use 100 bytes per pixel with one sample and 244 with four, plus 128 with dispersion. Volumes of the same kind reuse these textures in a view. With scattering fog, an extra pass per sample and color gathers the light beyond the last exit before rough glass blurs the contacts. Identical samples share the march. With antialiasing, checking the center costs an extra search of the mesh where the rasterizer moves the shading point, including along internal edges. The pass borrows the depth layer and restores it once per volume. Ordinary glass skips the trees and contact passes. Glass retains four shader picture inputs on a 16-texture GPU and six on an 18-texture GPU.
+
+Matte and unlit surfaces disable transmission. A fully metallic surface reflects instead. A shader's composite edits the surface light before the view through it is added. Use `corte frame --json` to check `optics` on the first shutter sample. It lists the inherited values before instance fades, and for each part of a volume its `coefficients`: how much red, green and blue linear light it takes or scatters a unit. A part that's off is `false`. `transmission` is the number the material says. `effectiveTransmission` accounts for uniform metalness, and is `"per pixel"` where a transmission map, a metalness map or a shader can vary it across the surface, which `transmissionVariesBy` lists. It's worked out from the material: `corte frame` doesn't measure any pixel for it.
+
+For imported glTF materials, corte reads transmission, IOR and thickness, their textures included: a window's panes and frame in one picture let light through only where it says. A positive thickness factor enables volume attenuation, which is the volume's `absorption`. The renderer keeps the linear color from the file. A zero green channel in the thickness map selects a thin wall. Positive samples use the measured path through the mesh. An opaque part keeps its volume unseen, with a `transmission` of 0: give it a `transmission` to see through it, a `volume` alone doesn't. Set an explicit material value to override a model. To restore it on a revised visor, use `.materials({ Visor: { transmission: undefined } })`. Zero turns transmission off.
+
+### Ink and smoke with varying density
+
+Use `h.volume(grid).medium(medium)` for smoke in air. The grid supplies its local
+bounds and offset. A camera can move into it. There is no surface to reflect
+light or bend the view. For ink in a bottle, give the same grid and medium to
+a closed mesh as `.material({ volume: { ...medium, density: grid } })`.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+const points = Space.list([-0.1, -0.2, 0, 0, 0.1, 0, 0.1, 0.3, 0], { size: 3 })
+const smoke = Space.density(points, { radius: 0.4, cellSize: 0.025, particleVolume: 0.08 })
+const medium: Space.Medium = {
+  absorption: { color: "#444444", distance: 1 },
+  scattering: { distance: 1, tint: "#B8D6FF", forward: 0.2 },
+}
+export const cloud = h.volume(smoke).medium(medium).position([0, 2, 0])
+export const ink = h.sphere.material({ ior: 1.33, volume: { ...medium, density: smoke } })
+```
+
+Call `.medium` before adding the cloud to a scene. A first call with `{}` gives
+clear air. Later calls keep omitted channels and merge scattering fields just
+as on a mesh. Use `false` to disable a channel or `undefined` to withdraw an edit.
+A cloud has no model to inherit from.
+
+Move, rotate and scale the grid around its local origin before or after setting
+the medium. Scaling changes how far light travels through it in world units.
+When the camera is inside the smoke, the ray starts at the near plane. It
+stops at the first opaque hit, the far plane or the
+grid exit, whichever comes first. A zero grid or a medium with neither channel
+leaves the picture unchanged. Each grid describes one instant. A film can
+supply a different grid at every sample.
+
+The renderer estimates the light reaching a free volume from the sun, points
+and spots using the optical depth toward the eye. It also uses the sky.
+The cloud casts no shadows. A lamp's `scatter` controls only `Space.Fog`, so
+even a lamp with `scatter: 0` can light the smoke. A rectangle light illuminates
+objects seen through the smoke without lighting the smoke directly.
+Overlapping volumes composite in depth order like other transparent draws.
+Their densities are not added together along a shared ray.
+
+On a mesh only the overlap with the grid contributes. Making the mesh smaller
+clips the field. How you apply the grid determines its coordinates.
+
+- On a `Space.combine` part, give the grid in the part's coordinates before placement.
+  An edit by that name, `.materials({ ink: { volume: { density } } })`, uses the same
+  coordinates. In a nested combination the part that supplied the name sets its frame.
+  A grid inherited from a part keeps the frame where it was given.
+- On the combined mesh, `.material({ volume: { density } })` puts one grid across all
+  its parts, in the combination's coordinates.
+- On an unskinned glTF drawn directly, each rigid node uses its own local coordinates,
+  including when several nodes share a material. This applies both to `.material`
+  and to edits by material name. A skinned primitive uses model coordinates before
+  fitting. The grid does not deform with individual joints. `Space.combine` flattens
+  the model into a part, so a grid on that part uses the flattened mesh's coordinates.
+- In `h.union`, `h.subtract` and `h.intersect`, a grid follows the operand where you
+  paint it, including nested operands and rigid glTF nodes. A grid on the outer
+  operation spans the solid. An edit by name follows the named part or node.
+
+Keep `Space.Material` props as JSON and attach the grid in the view with `Space.Paint`
+or on a `Space.Part`. A later `density: undefined` withdraws that setter's edit and
+restores the underlying grid. With no grid the multiplier is 1 throughout the mesh.
+A sample of 2 doubles both absorption and scattering per world unit. Neither changes `ior`.
+
+Each corner must hold a finite non-negative number. A field with negative strengths
+can cut an isosurface, but its final samples must stay non-negative here. Density varies
+trilinearly between corners and is zero outside the grid. For a raw `Space.Grid<3, 1>`,
+use `Space.field.toGrid(raw, { cellSize, low, high })` even if the input uses corners.
+A centered grid interpolates between centers and holds the nearest center up to each
+edge. A corner grid includes both endpoints. Choose a whole number of intervals on
+each axis. Without explicit bounds the sampler adds a margin and aligns to the lattice.
+Resampling can change the field between the original samples.
+
+The GPU integrates each cell the refracted ray crosses inside the mesh, skipping air gaps.
+It places the 24 scattering samples by accumulated density, then uses their world positions
+for light distances and shadows. For a contained medium, incoming light uses the same
+tangent-plane approximation as a uniform volume, with the accumulated optical
+depth along the view ray.
+Each draw with a grid adds four bytes per sample to the GPU's triangle hierarchy, padded
+to a multiple of 16 bytes. The renderer checks computed values on the GPU.
+Use `corte frame` to read the grid placement and the optical channels.
+It reports `clear` when neither channel is active. In `corte frame --json`, look under
+`optics[].volume.density`. In `Movie.inspect`, each item of `layout` can have the same
+`optics` entries. They describe the first shutter sample.
+
+- `boundary` is `"grid"` for free smoke (always in the `"object"` frame) and `"mesh"` for a contained medium.
+- `source` names the producing column or an array. `cells` counts the samples on each
+  axis. Look under `computes` for the runs behind the field.
+- `frame` tells you where `low` and `high` were measured. `"object"` means the cloud or
+  mesh as a whole, `"part"` a placed part or boolean operand and `"node"` a rigid glTF node named by `node`.
+- `toObject` maps a point in that frame to the object before placing it in the world.
+  Read three rows of four numbers. Each row multiplied by `[x, y, z, 1]` gives one
+  coordinate. This includes nested part placements or the glTF pose and model fit.
+  Copies share this transform even when they sit in different places.
+
+For example, moving a part two units right leaves its grid bounds alone. The first
+row of `toObject` is then `[1, 0, 0, 2]` for a grid on that part and `[1, 0, 0, 0]`
+for a grid painted over the entire combination, with no other transforms.
+
+For a contained medium these bounds describe the grid before the mesh clips it. Even a transformed bounding
+box cannot tell which parts of the mesh a ray crosses. Inspection does not run the
+GPU to check computed values. Render a frame to check those samples.
 
 ### Programmable materials
 
@@ -2085,7 +2350,7 @@ Give each program a distinct name. A parameter is read in the WGSL type its sche
 Every kind of program reads whole grids, lists and pictures the same way: `Space.shader`, `Space.post`, `Space.compute` and `Space.simulation`. Make each input once, with its name and shape, and interpolate its reads in a block: `${field.sample}(p)`. What a program's blocks interpolate is what it reads, and `.with` takes a value for each, by that name, beside the parameters and attributes. An input whose name isn't written out, or two inputs of one name and different shapes, fail the types. A program reads one input of a name: two made apart, even of one shape, are refused, so a declaration from a recipe never reads a film's own input by chance. Make an input once and interpolate it wherever it's read. A compute run and a simulation keep `count`, `rate` and `length` for themselves: an input or a parameter can't take those names.
 
 - **A grid** holds numbers in cells along one, two or three axes over a box of the world: `Space.input.grid("field", { dimensions: 3, size: 1 })`, where `size` is the floats in a cell (1 by default). Past its box the input holds the edge cell, starts again from the other side or reads zeros, as its `edge` says: `"clamp"` (the default), `"repeat"` or `"zero"`. Give it a `Space.grid(values, { cells, low, high })`. The numbers run x fastest, then y, then z. `${field.sample}(point)` reads between the cells, `${field.load}(cell)` reads one cell and `${field.cells}()` counts them. Each number holds at its cell's middle; with `at: "corners"` the numbers sit on a lattice from `low` to `high` instead, the first at `low` and the last at `high`, as a color table (a `.cube` LUT) or heights measured at points are.
-- **Grids** are many grids of one shape, each over a box of its own, read by index: `Space.input.grids("obstacles", { dimensions: 3, edge: "zero" })`, its `edge` for each. Give them `Space.grids([...])`. `${obstacles.sample}(i, point)` reads grid `i` and `${obstacles.count}()` counts them; a read past the last fails the frame, as a list's does.
+- **Grids** are many grids of one shape, each over a box of its own, read by index: `Space.input.grids("obstacles", { dimensions: 3, edge: "zero" })`, its `edge` for each. Give them `Space.grids([...])`. `${obstacles.sample}(i, point)` interpolates in grid `i`, `${obstacles.load}(i, cell)` reads one cell directly and `${obstacles.count}()` counts grids. An invalid grid index fails the frame.
 - **A picture** is read over the 0–1 picture space, with `v` = 0 at the top, as `input.uv` reads it: `Space.input.picture("photo", { read: "color" })` for linear light or `read: "data"` for raw channels, with an `edge` as a grid's. Give it an `Assets.image`, pixels or a drawing sized with `Video.texture`, as a material map takes. Fragment blocks use the same mip filtering as material maps. Vertex blocks read level zero because vertices have no screen-space derivatives. A compute run or a simulation runs before anything is drawn, so it reads no pictures.
 - **A list** holds entries in order: `Space.input.list("colors", { size: 3 })`, with `size` 1 by default. Give it a `Space.list(values, { size })`, read entry `i` with `${colors.load}(i)` and count them with `${colors.count}()`. A read past the last entry fails the frame, naming the program and the list. A vertex block can't count, so the types refuse a list there.
 
@@ -2159,7 +2424,7 @@ export const meadow = (time: number) => h.instances
   .children(h.plane.material(Wind.with({ time, phase: blades.map(({ phase }) => phase), flex: new Float32Array([0.3, 0.3, 0, 0]) })))
 ```
 
-Pass the same ordered collection to both projections when you sort or filter the blades. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
+Pass the same ordered collection to both projections when you sort or filter the blades. Attributes go by a row's index, and a row's `key` doesn't move them: made from the same sorted list as the rows, each stays with its copy. An instance attribute has one row per placement in the nearest batch, including invisible rows and rows for other variants. A nested batch starts its own numbering. Outside a batch use one row. Each camera and shadow map keeps the original row through sorting.
 
 A vertex attribute has one row per vertex in the original mesh's `positions`, even when painting only a named material. The GPU interpolates these rows across triangles. Instance values stay constant. Read both as `attributes.NAME` in vertex, cutout, surface and composite blocks.
 
@@ -2222,7 +2487,7 @@ Procedural detail isn't filtered. Fade a fine scale where one pixel spans more t
 
 ### Shadows over a photo or video
 
-Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Turn on shadows for the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
+Put the world over the footage and leave its background clear. Place a receiver where the photographed floor or wall would be. Light it with the sun, a point light or a spotlight. Only the shadow and the subject cover the footage, even as the camera or light moves.
 
 ```ts
 import { Space } from "corte-video"
@@ -2426,19 +2691,19 @@ export const dusk = Space.tags.world.camera({ position: [0, 1, 6], projection: {
   rays: { strength: 0.5 },
 }).children(
   Space.tags.box,
-  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4, shadow: true }),
+  Space.tags.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
   Space.tags.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
-    .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
+    .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35 }),
 )
 ```
 
 The sun sits in the sky where the `light` comes from.
 
-A point light shines in every direction. Give it `shadow: true` to let a wall block the bulb on one side and a table block it below. A point light draws the casters six times, a spot once. Both default to shadows off. To reuse a lamp, set its color and range once, then call `lamp.style({ shadow: true })`. The original lamp keeps its settings. Use `shadow: false` to switch shadows off again. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
+A point light shines in every direction. A wall can block the bulb on one side and a table below it. A point light draws the casters six times, a spot once. To reuse a lamp as a fill that shines through objects, call `lamp.style({ shadow: false })`. The original lamp keeps its settings. Check `lights` in `corte frame --json` for world positions and which lights cast shadows.
 
 ### Rectangle lights
 
-A softbox, an LED panel, a window: light from a lit rectangle, as big as it is. `h.rectAreaLight` is one, its middle at `position`, its face toward `target`, `width` by `height` in world units. Its `intensity` says how bright it lights where it's aimed, so the size says how soft that light is: a big or near panel wraps a soft, wide gradient round a thing, a small or far one a harder, narrower one that falls off by the square of the distance, and a shiny thing shows it as a highlight its shape and size, crisp on a smooth surface and spread on a rough one.
+Use `h.rectAreaLight` for a softbox, an LED panel or a window. The rectangle measures `width` by `height` in world units, with its middle at `position` and its face toward `target`. Its `intensity` sets the brightness at the target with a clear path from the entire panel. A large or nearby panel wraps a soft, wide gradient around an object. A small or distant one gives a harder, narrower gradient. A shiny surface shows the panel's shape in the highlight, crisp on a smooth surface and spread out on a rough one.
 
 ```ts
 import { Animation, Space, Video } from "corte-video"
@@ -2468,25 +2733,33 @@ export const Bottle = Space.view({
 
 | Field | Says |
 |---|---|
-| `width`, `height` | Its size in world units: `height` runs as near to `up` as it can, `width` across it. Bigger is softer, not brighter where it's aimed |
-| `intensity` | How bright it lights where it's aimed, 1 by default: a white matte card at its `target`, facing it, looks as bright as its `color`, whatever its size and distance. What's nearer it than its target is brighter, what's farther darker |
+| `width`, `height` | Its size in world units. The height runs as near to `up` as it can, the width across it. A larger panel gives softer light |
+| `intensity` | At the default of 1, a white matte card at `target` facing the panel looks as bright as its `color` when nothing blocks the panel, regardless of its size and distance |
 | `.target(...)` | What its face points at: `{ local }`, a point of its group, or `{ world }` |
 | `.up(direction)` | Turns it round its aim, a direction in its group as its position is: `[0, 1, 0]` by default. A strip over a table running across it takes `.up([1, 0, 0])`. Aimed straight along `up`, as a top light aimed down is, its height runs along z, so give a top light an `up` |
+| `shadow` | Whether objects block the panel. Defaults to `true`. Set it to `false` for an unobstructed fill |
 | `scatter` | Its share of a fog that scatters, 1 by default, as a lamp's |
 
 It shines from its front only, and is brightest straight ahead. In a group it's placed, turned and sized with the group: a group twice as big makes it twice as wide and tall, and a group stretched one way stretches its sides, though it stays a rectangle.
 
-What it doesn't do, so a film doesn't wait for it:
+**Things block the panel by default.** Move a black card between the panel and a product. Its edge cuts across the reflection while the rest of the panel still lights the floor. Widen the panel to spread the penumbra along its width, turn it with `.up([1, 0, 0])` to turn that spread with it, or bring the card close to the floor to sharpen the edge. For fill that passes through things, use `.style({ width: 2, height: 1, color: "#FFFFFF", shadow: false })`. The usual mesh choices apply. Use `.shadow({ cast: false })` to keep an object from blocking light, or `.shadow({ receive: false })` to light it from the entire face.
 
-- **It casts no shadow.** Nothing in its way blocks it, and it has no `shadow` to set: a film that gives it one is told so. For a shadow on the floor, add a spot or a point light with `shadow: true` where the panel is, at a share of the light, or `occlusion` for the dark where things meet.
+- **Rigid objects.** Space traces segments to 32 positions across the panel where something could block it. It can add 16 near a grazing edge and 32 each for a narrow highlight and a narrow clear coat reflection. Each pixel keeps its pattern across frames. A thin bar or gap can fall between samples, and moving edges can show grain. Space uses GPU ray queries when available and a triangle hierarchy in the shader elsewhere.
+- **Cutouts and moving vertices.** For a skinned mesh, a vertex shader or a surface whose alpha can cut holes, Space draws depth from 60 positions on the panel. Each sees six faces of 256 × 256 pixels, about 90 MiB per mapped panel before packing. A rigid mesh with a known opaque picture or a shader that only changes color can still use rays.
+- **When both kinds cast shadows**, Space keeps the rays for the share of light that passes through every depth view. A fully clear mask leaves the rigid object's reflection pattern intact. For the rest, Space checks both kinds of blocker at the same fixed positions. If one view is fully blocked, only those fixed positions count. Check close contact and small highlights in motion. A cutout edge can move between depth samples and let light through even when it should block the whole panel.
+- **Cost.** A mixed shot can pay for both the depth views and the full set of rays. If the shot exceeds the device's tracing limits, Space can move whole meshes to depth views when a caster already needs them or when a caster uses a known opaque picture for alpha testing or a color-only shader. Those meshes have the same limits on contact detail. With only plain rigid geometry, exceeding the limit gives an error. For a fill that needs no shadows, set `shadow: false`.
 - **It isn't drawn.** The camera doesn't see the panel, only what it lights and its highlight in shiny things. To show it in the picture, put a plane there, `unlit`, in its color. A group that reflects its `surroundings` then shows that plane as well as the panel's own highlight, twice as bright where they meet: keep the plane out of what such a group sees, or leave it out.
-- **It shows in a fog that scatters** in front of its face, as if all its light came from its middle, and unshadowed there too.
+- **It shows in a fog that scatters** in front of its face, as if all its light came from its middle, with visibility sampled along the path through the fog.
 
-Each pixel's light is worked out exactly over the rectangle: matte light by Lambert's formula, glossy light through linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016), fitted to Space's own GGX. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too; seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. `corte frame` lists each rectangle light with its size, the ways its face points and its height runs, its color and intensity, and that it casts no shadow. A 1080p frame takes a few tenths of a millisecond more for each panel, and nothing without one. A material's layers shape that light as they shape a lamp's: `anisotropy` stretches the highlight along the surface (the round lobe stretched as GGX's anisotropic one is), a thin film colors it, and `sheen` adds the fibres' glow, worked out from the panel's middle.
+`corte frame` lists each panel's size, face direction, height direction, color, intensity and shadow setting. In `corte frame --json`, `lights[].shadowed` reports whether shadows are enabled for that panel at the first shutter sample. It doesn't tell you whether a particular pixel is in shadow. For example, a panel with `shadowed: true` can light the entire floor when the card moves out of the way.
+
+For an unobstructed panel, Space integrates light over the rectangle using Lambert's formula for matte light and linearly transformed cosines (Heitz, Dupuy, Hill and Neubelt, 2016) fitted to Space's own GGX for glossy light. Against a sum over the panel's face, point by point, a matte or a glossy surface seen square on shows within one level of 255 everywhere, and at 30° too. Seen at 60°, a glossy highlight is within 10 levels, 4 on average, its edges least exact. A material's layers shape that light as they shape a lamp's. `anisotropy` stretches the highlight along the surface, a thin film colors it, and `sheen` adds the fibres' glow, worked out from the panel's middle.
 
 ### Shadow controls
 
-The sun, point lights and spots accept the same `Space.Shadow`. Start with `true` and give a light a preset when you need a particular edge or resolution.
+The sun, point lights, spots and rectangle lights cast shadows by default. That includes the sun you get when you omit `light` without a panorama or imported lights. To keep that sun but remove its shadows, use `light: { direction: [-1, 2, 1.5], shadow: false }`. Use `light: false` to remove both sun and ambient light.
+
+For the sun, a point light or a spot, omitting `shadow`, setting it to `true` and passing `{}` use the same automatic settings. Give one of these lights a `Space.Shadow` preset for a particular edge or resolution. A rectangle light takes only `true` or `false`, and its size shapes the edge. Maps share an array on the GPU. Each additional shadowed lamp costs memory and drawing time. For large light rigs use `shadow: false` on fills that need no shadows.
 
 ```ts
 import { Space } from "corte-video"
@@ -2513,7 +2786,7 @@ export const studio = h.group(
 - Leave the offsets automatic unless you see speckles or a gap at a contact. `bias` adds to the normalized comparison depth, between −1 and 1, default 0. A small negative adjustment can reduce speckles. `normalBias` replaces the automatic distance by which the receiver moves along its normal for the lookup, in world units. It applies only to surfaces.
 - Each new `.style({ shadow: … })` replaces the light's whole shadow preset. On a mesh, repeated `.shadow({ cast, receive })` calls update just the fields you give. A boolean edits casting alone. Lit solids receive by default. Blended composites and transmissive surfaces default to casting off, other surfaces cast at opacity 0.5 or greater. Ambient occlusion is independent.
 
-At the first shutter sample, `corte frame --json` reports the light settings in `lights` and explicit mesh choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. A cast value of `material` follows each surface's material and opacity.
+At the first shutter sample, `corte frame --json` reports the light settings in `lights` and effective choices in `shadowSurfaces`. An `auto` value depends on the picture or the receiver. Named surfaces appear under their mesh as `.materials.Glass`, for example. Unlit surfaces receive no shadows. Camera-facing sprites, ribbons and point clouds never cast. When visible copies of the same surface fall on both sides of the opacity threshold, `cast` reads `material`.
 
 ### Light in the fog
 
@@ -2551,7 +2824,7 @@ The fog is as thick as it fades things: none before `near`, whole by `far`, thin
 | `scatter.forward` | How much more light goes on ahead than aside, from 0 to 0.9: 0.2 by default. Higher, lamps facing the camera flare and beams seen across dim |
 | a lamp's or the light's `scatter` | Its share, 1 by default. 0 keeps a fill light, or the sun whose haze the fog's color already is, out of the air |
 
-What casts shadows from a light shadows the fog behind it: give a point light or spot `shadow: true`, and the sun a `shadow`. Lights imported from glTF and rectangle lights still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
+What blocks a point light, a spot, a rectangle light or the sun shadows the fog behind it by default. Set `shadow: false` on a light to let it shine through. Lights imported from glTF still shine through objects. What stands between the camera and the beam hides the part behind it, and a clear thing veils it. Each frame is worked out from that frame alone, so a seek, a frame drawn alone and a frame drawn in sequence are the same.
 
 `corte frame` lists the lights the fog shows under `fog`, with each one's share and whether it's shadowed in the fog, and says which light the fog through things. Transparent surfaces share a grid of scattered light at 64 depths, sampled about every eight pixels. A stack of panes can reuse the same lighting. Interpolation can soften narrow beams and shadow edges in the fog seen through them.
 

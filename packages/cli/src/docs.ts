@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as CliError from "effect/cli/CliError"
+import * as DocsCache from "./docs-cache.ts"
 import { packageName } from "@corte/core/internal/package-name"
 
 // corte's API as `corte docs` reads it: every module, every export with its signature and TSDoc,
@@ -20,6 +20,7 @@ export const Member = Schema.Struct({
   when: Schema.optionalKey(Schema.String),
   /** Its TSDoc, as Markdown. Empty when it has none. */
   doc: Schema.String,
+  also: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The key in `types` of what goes inside it, when anything documented does. */
   inside: Schema.optionalKey(Schema.String),
 })
@@ -31,6 +32,7 @@ export const Entry = Schema.Struct({
   kind: Schema.Literals(["function", "class", "interface", "type", "const", "namespace"]),
   signature: Schema.String,
   doc: Schema.String,
+  also: Schema.optionalKey(Schema.Array(Schema.String)),
   inside: Schema.optionalKey(Schema.String),
 })
 export type Entry = typeof Entry.Type
@@ -44,6 +46,15 @@ export const Module = Schema.Struct({
 })
 export type Module = typeof Module.Type
 
+/** A film, recipe or checked snippet and the public exports it references. */
+export const Example = Schema.Struct({
+  source: Schema.String,
+  title: Schema.String,
+  context: Schema.String,
+  uses: Schema.Array(Schema.String),
+})
+export type Example = typeof Example.Type
+
 /**
  * The file `scripts/api.ts` writes, for the version of corte it ships with. Each kind of inside is
  * written once, by a key that holds within the file, and shared.
@@ -51,30 +62,37 @@ export type Module = typeof Module.Type
 export const Reference = Schema.Struct({
   /** The version of corte it describes. */
   corte: Schema.String,
+  examples: Schema.Array(Example),
+  connections: Schema.Record(
+    Schema.String,
+    Schema.Struct({ accepts: Schema.Array(Schema.String), returns: Schema.Array(Schema.String) }),
+  ),
   modules: Schema.Array(Module),
   types: Schema.Record(Schema.String, Schema.Array(Member)),
 })
 export type Reference = typeof Reference.Type
 export const ReferenceJson = Schema.fromJsonString(Reference)
+// Keep a worktree's changing films separate from the much larger shared API reference.
+export const SnapshotJson = Schema.fromJsonString(
+  Schema.Struct({ reference: Reference, members: Schema.Record(Schema.String, Schema.String) }),
+)
+export const FilmsJson = Schema.fromJsonString(Schema.Array(Example))
 
 /** The file's name, beside the CLI once published. */
 export const fileName = "docs.json"
 
-/** Where this copy of corte keeps it: beside the CLI once published, under the CLI's package in a checkout. */
+/** Read the bundled index, or the shared content-addressed cache in a checkout. */
 export const load = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const here = path.dirname(yield* path.fromFileUrl(new URL(import.meta.url)))
-  const candidates = [path.join(here, fileName), path.resolve(here, "..", "generated", fileName)]
-  for (const candidate of candidates) {
-    if (yield* fs.exists(candidate)) {
-      return yield* Schema.decodeEffect(ReferenceJson)(yield* fs.readFileString(candidate))
-    }
+  if (!import.meta.url.endsWith(".ts")) {
+    return yield* Schema.decodeEffect(ReferenceJson)(yield* fs.readFileString(path.join(here, fileName)))
   }
-  return yield* new CliError.UserError({
-    userMessage: "This copy of corte has no API reference. In a checkout of corte, `bun scripts/api.ts` writes it.",
-    cause: candidates,
-  })
+  const { base, full } = yield* DocsCache.checkout(path.resolve(here, "../../.."))
+  const { reference } = yield* Schema.decodeEffect(SnapshotJson)(yield* fs.readFileString(base))
+  const films = yield* Schema.decodeEffect(FilmsJson)(yield* fs.readFileString(full))
+  return { ...reference, examples: [...reference.examples, ...films] }
 })
 
 /** A path into a module that goes nowhere: `Space.Materal`, `Space.Material.cot`. */
@@ -102,6 +120,7 @@ export interface Listed extends Member {
 
 /** A name a search found, with its first sentence. */
 export interface Match {
+  readonly example?: string
   readonly name: string
   readonly summary: string
 }
@@ -118,6 +137,9 @@ export type Found =
       readonly when?: string
       readonly doc: string
       readonly inside: ReadonlyArray<Listed>
+      readonly examples: ReadonlyArray<string>
+      readonly producers: ReadonlyArray<string>
+      readonly consumers: ReadonlyArray<string>
     }
   | { readonly _tag: "Search"; readonly asked: string; readonly matches: ReadonlyArray<Match> }
 
@@ -181,7 +203,34 @@ export const find = (reference: Reference, asked: string | undefined): Result.Re
     doc = member.doc
     inside = listedOf(name, member.inside)
   }
-  return Result.succeed({ _tag: "Item", name, signature, doc, inside, ...(when === undefined ? {} : { when }) })
+  // Put complete films before snippets so a short answer still gives a runnable example.
+  const films = new Set<string>()
+  const snippets = new Set<string>()
+  for (const example of reference.examples) {
+    if (!example.uses.includes(name)) continue
+    const sources = example.source.endsWith(".ts") ? films : snippets
+    sources.add(example.source)
+  }
+  const examples = [...films, ...snippets]
+  const producers: Array<string> = []
+  const consumers: Array<string> = []
+  const own = reference.connections[name]
+  for (const [other, link] of Object.entries(reference.connections)) {
+    if (other === name) continue
+    if (link.returns.some((type) => type === name || own?.accepts.includes(type))) producers.push(other)
+    if (link.accepts.some((type) => type === name || own?.returns.includes(type))) consumers.push(other)
+  }
+  return Result.succeed({
+    _tag: "Item",
+    producers,
+    consumers,
+    name,
+    signature,
+    doc,
+    inside,
+    examples,
+    ...(when === undefined ? {} : { when }),
+  })
 }
 
 const insideOf = (reference: Reference, key: string | undefined): ReadonlyArray<Member> =>
@@ -207,15 +256,23 @@ const catalogSize = 60
  * exports first, then what's inside them, so a field shared by many exports is found where it's
  * defined.
  */
-const everything = (reference: Reference) => {
-  const all: Array<{ readonly name: string; readonly doc: string; readonly depth: number }> = []
+export const everything = (
+  reference: Pick<Reference, "modules" | "types">,
+  memberAt?: (name: string, key: string, index: number) => void,
+) => {
+  const all: Array<{
+    readonly name: string
+    readonly doc: string
+    readonly also: ReadonlyArray<string>
+    readonly depth: number
+  }> = []
   const walked = new Set<string>()
   let level: Array<{ readonly name: string; readonly key: string }> = []
   for (const module of reference.modules) {
     for (const category of module.categories) {
       for (const entry of category.entries) {
         const name = `${module.name}.${entry.name}`
-        all.push({ name, doc: entry.doc, depth: 0 })
+        all.push({ name, doc: entry.doc, also: entry.also ?? [], depth: 0 })
         if (entry.inside !== undefined) level.push({ name, key: entry.inside })
       }
     }
@@ -225,8 +282,9 @@ const everything = (reference: Reference) => {
     for (const { name, key } of level) {
       if (walked.has(key)) continue
       walked.add(key)
-      for (const member of reference.types[key] ?? []) {
-        all.push({ name: `${name}.${member.name}`, doc: member.doc, depth })
+      for (const [index, member] of (reference.types[key] ?? []).entries()) {
+        memberAt?.(`${name}.${member.name}`, key, index)
+        all.push({ name: `${name}.${member.name}`, doc: member.doc, also: member.also ?? [], depth })
         if (member.inside !== undefined) next.push({ name: `${name}.${member.name}`, key: member.inside })
       }
     }
@@ -235,48 +293,153 @@ const everything = (reference: Reference) => {
   return all
 }
 
-/**
- * Where text comes up: a name that is the text, in any case, first; then names that hold its words;
- * then TSDoc that uses them most; then names a few letters off, for a misspelling.
- */
-export const search = (reference: Reference, text: string): ReadonlyArray<Match> => {
-  // Each word by its stem, so `typing` finds `Typewriter` and `beats` finds `beat`.
-  const words = text
-    .toLowerCase()
-    .split(/[\s.]+/)
-    .filter((each) => each.length > 1)
-    .map((each) => each.replace(/(?:ing|ed|es|s)$/, (ending: string, at: number) => (at >= 3 ? "" : ending)))
-  if (words.length === 0) return []
-  const whole = text.toLowerCase().replaceAll(/[\s.]+/g, "")
-  const items = everything(reference)
-  const scored = items.flatMap(({ name, doc, depth }) => {
-    const last = (name.split(".").at(-1) ?? name).toLowerCase()
-    const lower = doc.toLowerCase()
-    if (!words.every((each) => last.includes(each) || lower.includes(each))) return []
-    const named = words.filter((each) => last.includes(each)).length
-    const uses = words.reduce((sum, each) => sum + lower.split(each).length - 1, 0)
-    return [{ name, doc, score: (last === whole ? 1000 : 0) + named * 100 + Math.min(uses, 20) - depth * 5 }]
-  })
-  // One thing reached by several names, a field every material takes, is listed once, by its first.
-  const seen = new Set<string>()
-  const found = scored
-    .sort((a, b) => b.score - a.score)
-    .filter(({ name, doc }) => {
-      const key = `${name.split(".").at(-1)}\u0000${doc}`
-      if (doc !== "" && seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    .slice(0, 12)
-  const misspelled =
-    found.length >= 3
-      ? []
-      : nearestOf(
-          whole,
-          items.filter(({ depth }) => depth === 0),
-        ).filter((item) => !found.some((each) => each.name === item.name))
-  return [...found, ...misspelled].map(({ name, doc }) => ({ name, summary: firstSentence(doc) }))
+// Split identifiers before folding case. A word inside another word (rain in grain) isn't a hit.
+const terms = (value: string) =>
+  (
+    value
+      .replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+    .filter((word) => word.length > 1)
+    .map((word) =>
+      word.replace(/(?:ing|ed|es|s)$/, (ending: string, at: number) => (at >= (ending === "s" ? 3 : 4) ? "" : ending)),
+    )
+
+const tokens = (title: string, text: string) => {
+  const words = terms(title)
+  return [...words, ...words, ...words, ...words, ...terms(text.replaceAll(/```[\s\S]*?```/g, ""))]
 }
+
+/** Compile the lexical index once when evaluating multiple queries against the same graph. */
+export const index = (reference: Reference) => {
+  const items = everything(reference)
+  // A query that names a discipline should surface what a film can call in it before
+  // incidental mentions of that word in a parameter or a diagnostic.
+  const functions = new Set<string>()
+  for (const module of reference.modules) {
+    for (const category of module.categories) {
+      for (const entry of category.entries) if (entry.kind === "function") functions.add(`${module.name}.${entry.name}`)
+    }
+  }
+  const moduleWords = new Map(reference.modules.map((m) => [m.name, terms(m.name)[0] ?? ""]))
+  // Keep each @also phrase intact. Its individual words should neither compete with
+  // names nor change the document frequencies of unrelated searches.
+  const aliases = items.map(({ also }) => also.map((term) => terms(term).join(" ")))
+  const openings = items.map(({ doc }) => terms(doc.split("\n")[0] ?? "").slice(0, 12))
+  const entries = items.map(({ name, doc }) => tokens(name.split(".").at(-1) ?? name, name + " " + doc))
+  const examples = reference.examples.map(({ title, context }) => tokens(title, context))
+  const documents = [...entries, ...examples]
+  const frequency = new Map<string, number>()
+  const degree = new Map<string, number>()
+  for (const words of documents) {
+    for (const word of new Set(words)) frequency.set(word, (frequency.get(word) ?? 0) + 1)
+  }
+  for (const { uses } of reference.examples) {
+    for (const name of uses) degree.set(name, (degree.get(name) ?? 0) + 1)
+  }
+  const average = documents.reduce((sum, words) => sum + words.length, 0) / documents.length
+  return (text: string): ReadonlyArray<Match> => {
+    const wordsAsked = terms(text)
+    const query = new Set(wordsAsked)
+    if (query.size === 0) return []
+    const whole = text.toLowerCase().replaceAll(/[\s.]+/g, "")
+    const phrase = wordsAsked.join(" ")
+    const padded = " " + phrase + " "
+    const known = [...query].filter((word) => frequency.has(word))
+    const modules = new Set<string>()
+    for (const { name, summary: doc } of reference.modules) {
+      if (name.toLowerCase() === whole || (query.size > 1 && (" " + terms(doc).join(" ") + " ").includes(padded))) {
+        modules.add(name)
+      }
+    }
+    // BM25 rewards rare terms and saturates repeated words in a long description.
+    const score = (words: ReadonlyArray<string>) => {
+      let sum = 0
+      let covered = 0
+      for (const term of query) {
+        let count = 0
+        for (const word of words) if (word === term) count++
+        if (!count) continue
+        covered++
+        const rarity = Math.log((documents.length + 1) / ((frequency.get(term) ?? 0) + 0.5))
+        sum += (rarity * count * 2.2) / (count + 1.2 * (0.25 + (0.75 * words.length) / average))
+      }
+      return (sum * covered) / query.size
+    }
+
+    // One hop through the strongest example. Discount boilerplate such as Film.make, and
+    // keep the source so a reader can distinguish a demonstrated use from a name match.
+    const evidence = new Map<string, { source: string; weight: number }>()
+    for (const [i, example] of reference.examples.entries()) {
+      const value = score(examples[i] ?? []) * (example.title === "" ? 0.5 : 1)
+      if (!value) continue
+      for (const name of example.uses) {
+        const specificity = Math.log((reference.examples.length + 1) / (degree.get(name) ?? 1))
+        const weight = (value * specificity) / Math.log(reference.examples.length + 1)
+        if (weight > (evidence.get(name)?.weight ?? 0)) evidence.set(name, { source: example.source, weight })
+      }
+    }
+    const scored = items.flatMap(({ name, doc, depth }, i) => {
+      const last = (name.split(".").at(-1) ?? name).toLowerCase()
+      const via = evidence.get(name)
+      const words = entries[i] ?? []
+      const module = name.split(".")[0] ?? ""
+      const opening = openings[i] ?? []
+      const start = opening.join(" ")
+      const phraseMatch = query.size > 1 && (" " + start + " ").includes(padded)
+      const compound = whole.length >= 6 && opening.some((word, j, list) => word + (list[j + 1] ?? "") === whole)
+      const prefix =
+        whole.endsWith("ing") &&
+        whole.length >= 6 &&
+        (terms(name.split(".").at(-1) ?? "")[0]?.length ?? 0) > whole.length - 2 &&
+        last.startsWith(whole.slice(0, -3))
+      // A single word like "boolean" needs support from the rest of a longer query.
+      // Otherwise a search for "boolean union" would also promote subtraction.
+      const alias = aliases[i]?.some((term) =>
+        term.includes(" ")
+          ? padded.includes(" " + term + " ")
+          : query.has(term) && known.every((word) => word === term || word === last || opening.includes(word)),
+      )
+      const direct =
+        score(words) +
+        (query.has(last) && query.size > 1 && known.every((word) => words.includes(word)) ? 5 : 0) +
+        (phraseMatch || compound || alias ? 20 : 0) +
+        (prefix ? 14 : 0) +
+        (depth === 0 && modules.has(module) ? 16 : 0) +
+        (functions.has(name) && query.has(moduleWords.get(module) ?? "") ? 5 : 0)
+      const exact = last === whole
+      if (!exact && !direct && !via) return []
+      const value =
+        (((exact ? 30 : 0) + direct + (via?.weight ?? 0) * (direct > 0 ? 1 : 0.65)) / (1 + depth * 0.45)) *
+        (module === "GoogleFonts" && !exact && !query.has("font") ? 0.1 : 1)
+      return [{ name, doc, value, ...(via ? { example: via.source } : {}) }]
+    })
+    const seen = new Set<string>()
+    const found = scored
+      .sort((a, b) => b.value - a.value)
+      .filter(({ name, doc }) => {
+        const key = `${name.split(".").at(-1)}\u0000${doc}`
+        if (doc !== "" && seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .slice(0, 12)
+    if (found.length === 0 && query.size === 1) {
+      return nearestOf(
+        whole,
+        items.filter(({ depth, name }) => depth === 0 && !name.startsWith("GoogleFonts.")),
+      ).map(({ name, doc }) => ({ name, summary: firstSentence(doc) }))
+    }
+    return found.map(({ name, doc, example }) => ({
+      name,
+      summary: firstSentence(doc),
+      ...(example ? { example } : {}),
+    }))
+  }
+}
+
+export const search = (reference: Reference, text: string) => index(reference)(text)
 
 // Names within a few edits of a word, nearest first.
 const nearestOf = <A extends { readonly name: string }>(word: string, candidates: ReadonlyArray<A>) => {
@@ -382,6 +545,9 @@ export const answer = (found: Found, full: boolean) => {
         signature: found.signature,
         doc: found.doc,
         when: found.when,
+        examples: full ? found.examples : found.examples.slice(0, 5),
+        producers: full ? found.producers : found.producers.slice(0, 5),
+        consumers: full ? found.consumers : found.consumers.slice(0, 5),
       }
       return full
         ? {
@@ -450,6 +616,11 @@ export const markdown = (result: ReturnType<typeof answer>, corte: string): stri
     case "item": {
       const lines = [`# ${label(result)}`, "", "```ts", result.signature, "```"]
       if (result.doc !== "") lines.push("", result.doc)
+      if (result.examples.length > 0) {
+        lines.push("", "Used in " + result.examples.map((source) => `\`${source}\``).join(", "))
+      }
+      if (result.producers.length) lines.push("", "Matching return type: " + result.producers.join(", "))
+      if (result.consumers.length) lines.push("", "Matching parameter type: " + result.consumers.join(", "))
       const first = result.inside[0]
       if (first === undefined) return lines.join("\n")
       lines.push("", "## Inside", "")
@@ -474,12 +645,16 @@ export const markdown = (result: ReturnType<typeof answer>, corte: string): stri
     }
     case "search": {
       if (result.matches.length === 0) {
-        return `# Search: ${result.asked}\n\nNothing in corte is named or documented with it. \`corte docs\` lists the modules.`
+        return `# Search: ${result.asked}\n\nNo matching names or examples. Try a different term for the effect. \`corte docs\` lists the modules.`
       }
       const lines = [`# Search: ${result.asked}`, ""]
+      const sources = new Map<string, Array<string>>()
       for (const match of result.matches) {
         lines.push(`- **${match.name}**${match.summary === "" ? "" : `: ${match.summary}`}`)
+        if (match.example) sources.set(match.example, [...(sources.get(match.example) ?? []), match.name])
       }
+      if (sources.size > 0) lines.push("", "## Examples")
+      for (const [source, names] of sources) lines.push(`- \`${source}\` uses ${names.join(", ")}`)
       lines.push("", "`corte docs <name>` shows one.")
       return lines.join("\n")
     }

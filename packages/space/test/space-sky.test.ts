@@ -3,7 +3,9 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Space, Video, VideoUI } from "corte-video"
 import type { Pixels } from "corte-video"
+import { openExr } from "../../../tests/exr.ts"
 import { fonts, services, skia } from "../../../tests/support.ts"
+import { floatTiff } from "../../../tests/tiff.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId, Using, UseId } from "../../core/src/pixels/sources.ts"
 
@@ -229,6 +231,121 @@ it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", (
       })
       // Four eighths: half light, #BCBCBC.
       for (const channel of at(50, 50).slice(0, 3)) expect(Math.abs(channel - 188)).toBeLessThan(6)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("reads an EXR's light brighter than white, whatever its floats and with an alpha", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sky-" })
+      const size = { width: 64, height: 32 }
+      for (const bits of [16, 32] as const) {
+        for (const channels of [["R", "G", "B"], ["R", "G", "B", "A"], ["Y"]] as const) {
+          const file = path.join(directory, `${channels.join("")}-${bits}.exr`)
+          yield* fs.writeFile(
+            file,
+            openExr({ ...size, bits }, channels, (channel) => (channel === "A" ? 1 : 4)),
+          )
+          const Bright = spaceSource("Bright", { meshes, panoramas: { bright: { kind: "image", path: file } } })
+          const { at } = yield* drawn(Bright, {
+            camera: front,
+            sky: { kind: "panorama", panorama: "bright", strength: 0.125, shown: false },
+            things: [ball()],
+          })
+          // Four eighths: half light, #BCBCBC. Clipped to white first, an eighth: #636363.
+          for (const channel of at(50, 50).slice(0, 3)) {
+            expect(Math.abs(channel - 188), `${channels.join("")}, ${bits} bits`).toBeLessThan(6)
+          }
+        }
+      }
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+// Five bands of light side by side, 4 texels each in the middle of what a camera on +z sees, and
+// the point of the frame that shows the middle of each.
+const bands = 5
+const bandAt = (x: number) => Math.min(Math.max(Math.floor((x - 22) / 4), 0), bands - 1)
+const wide: Space.Camera = { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "perspective", fov: 120 } }
+const showsBand = (band: number) => {
+  const turn = ((band - (bands - 1) / 2) * 4 * 2 * Math.PI) / 64
+  return Math.round(50 + (50 * Math.tan(turn)) / Math.tan(Math.PI / 3))
+}
+
+it.effect.skipIf(!spaceReady)(
+  "lights with an EXR's infinity as the most 16 bits hold, and with no other odd number",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sky-" })
+        for (const bits of [16, 32] as const) {
+          const file = path.join(directory, `sun-${bits}.exr`)
+          const light = [Infinity, -Infinity, Number.NaN, -4, 65_504]
+          yield* fs.writeFile(
+            file,
+            openExr({ width: 64, height: 32, bits }, ["R", "G", "B"], (_, x) => light[bandAt(x)] ?? 0),
+          )
+          const Sunny = spaceSource("Sunny", { meshes, panoramas: { sunny: { kind: "image", path: file } } })
+          // So dim a sky shows what a half holds at most as half light, #BCBCBC.
+          const sky = { kind: "panorama", panorama: "sunny", strength: 0.5 / 65_504 } as const
+          const { at } = yield* drawn(Sunny, { camera: wide, sky, things: [] })
+          const [sun = 0, ...rest] = light.map((_, band) => at(showsBand(band), 50)[0] ?? 0)
+          expect(Math.abs(sun - 188), `${bits} bits`).toBeLessThan(3)
+          expect(rest.slice(0, 3), `${bits} bits`).toEqual([0, 0, 0])
+          expect(rest[3], `${bits} bits`).toBe(sun)
+        }
+      }),
+    ).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("takes an infinity in a panorama made in code as no light", () =>
+  Effect.gen(function* () {
+    const light = [Infinity, -Infinity, Number.NaN, -4, 1e5]
+    const [width, height] = [64, 32]
+    const rgb = Float32Array.from(
+      { length: width * height * 3 },
+      (_, at) => light[bandAt(Math.floor(at / 3) % width)] ?? 0,
+    )
+    const given = rgb.slice()
+    const Coded = spaceSource("Coded", { meshes, panoramas: { coded: { width, height, rgb } } })
+    const { at } = yield* drawn(Coded, { camera: wide, sky: { kind: "panorama", panorama: "coded" }, things: [] })
+    expect(light.map((_, band) => at(showsBand(band), 50)[0])).toEqual([0, 0, 0, 0, 255])
+    // It's the film's own: read, never written to.
+    expect(rgb).toEqual(given)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("draws a TIFF of floats in its colors, with an alpha and without", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sky-" })
+      const colors: ReadonlyArray<Rgb> = [
+        [0.125, 0.5, 0.875],
+        [1, 0, 0.25],
+        [0, 0.75, 0],
+        [0.5, 0.5, 0.5],
+        [0.875, 0.625, 0.125],
+      ]
+      for (const channels of [3, 4] as const) {
+        const file = path.join(directory, `colors-${channels}.tiff`)
+        const color = (channel: number, x: number) => colors[bandAt(x)]?.[channel] ?? 1
+        yield* fs.writeFile(file, floatTiff({ width: 64, height: 32, channels }, color))
+        const Colors = spaceSource("Colors", { meshes, panoramas: { colors: { kind: "image", path: file } } })
+        const { at } = yield* drawn(Colors, { camera: wide, sky: { kind: "panorama", panorama: "colors" }, things: [] })
+        for (const [band, rgb] of colors.entries()) {
+          const shown = at(showsBand(band), 50)
+          for (const [channel, value] of rgb.entries()) {
+            expect(Math.abs((shown[channel] ?? 0) - value * 255), `${channels} channels, ${rgb.join()}`).toBeLessThan(3)
+          }
+        }
+      }
     }),
   ).pipe(Effect.provide(services)),
 )

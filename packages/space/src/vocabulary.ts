@@ -1,3 +1,4 @@
+import type { SampledGrid } from "./sampled-grid.ts"
 import { isLevelSet, type Isosurface } from "./isosurface.ts"
 import * as Rigid from "./rigid-model.ts"
 import type * as Deform from "@corte/core/Deform"
@@ -24,6 +25,7 @@ import type { AnimationInput, CheckedPose, NodeEdits, NodeInput, Play } from "./
 import type { Sampling } from "@corte/core/internal/space-engine"
 import { Resource, picture, model, sky, PointCloud, PackedCloud } from "./engine/resources.ts"
 import { isComputed } from "./computed.ts"
+import { type PaintedMaterial, plainScattering } from "./engine/surfaces.ts"
 import type { InstanceColumns } from "./engine/copies.ts"
 import * as Clouds from "./engine/points.ts"
 import * as Result from "effect/Result"
@@ -51,10 +53,17 @@ type Map<R = unknown> = Picture<R> | Sampled<Picture<R>>
 // What a material takes, whatever its drawings read: a surface keeps what they need.
 // A picture given as `undefined` is left out, as a paint's keys are in a video view.
 // A layer's fields given as `undefined` take back what an earlier setter said, as a material's do.
-type Loose<T> = T extends object ? { readonly [F in keyof T]?: T[F] | undefined } : T
+type Loose<T> = T extends object
+  ? { readonly [F in keyof T]?: (F extends VolumePart ? Retractable<T[F]> : T[F]) | undefined }
+  : T
+// What a volume does to light is said in fields of its own: a distance always, as it means nothing
+// without, and those it may leave out can be taken back too. `false` turns it off.
+const volumeParts = ["absorption", "scattering"] as const
+type VolumePart = (typeof volumeParts)[number]
+type Retractable<T> = { readonly [F in keyof T]: Empty extends Pick<T, F> ? T[F] | undefined : T[F] }
 type Painting<R = unknown> = {
-  readonly [K in keyof Space.Material]?:
-    | (K extends Layer ? Loose<NonNullable<Space.Material[K]>> : Space.Material[K])
+  readonly [K in keyof PaintedMaterial]?:
+    | (K extends Layer ? Loose<NonNullable<PaintedMaterial[K]>> : PaintedMaterial[K])
     | undefined
 } & {
   /** Group surfaces for pass exclusions and object masks. */
@@ -67,17 +76,27 @@ type Painting<R = unknown> = {
 }
 // A key a material doesn't have is refused, as on a literal, without reading into the drawings
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
-// So is one its layers don't have: a coat's, an anisotropy's, a film's or a sheen's.
-type Layer = "coat" | "anisotropy" | "iridescence" | "sheen"
+// So is one its layers don't have: a coat's, an anisotropy's, a film's, a sheen's or a volume's.
+type Layer = "coat" | "anisotropy" | "iridescence" | "sheen" | "volume"
 type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
-type StrictLayers<P> = {
-  readonly [L in Extract<keyof P, Layer>]?: P[L] extends infer C
-    ? C extends object
-      ? { readonly [K in Exclude<keyof C, keyof NonNullable<Space.Material[L]>>]: never }
-      : unknown
-    : never
-}
-type Strict<P, Shape = Painting> = { readonly [K in Exclude<keyof P, keyof Shape>]: never } & StrictLayers<P>
+// A layer in a variable may be left out or undefined: that stays as given, so what else it may be is
+// still read. Where nothing is refused this is `unknown`: an empty object type there would turn off
+// TypeScript's own check that what's given has some key of the many it may have.
+type Refused<Keys extends PropertyKey> = [Keys] extends [never] ? unknown : { readonly [K in Keys]: never }
+type StrictFields<P, Shape> = P extends object ? Refused<Exclude<keyof P, keyof Shape>> : P
+type StrictLayers<P> = [Extract<keyof P, Layer>] extends [never]
+  ? unknown
+  : {
+      readonly [L in Extract<keyof P, Layer>]?: StrictFields<P[L], NonNullable<PaintedMaterial[L]>> &
+        (L extends "volume" ? StrictParts<P[L]> : unknown)
+    }
+type Volume = NonNullable<Space.Material["volume"]>
+type StrictParts<P> = P extends object
+  ? [Extract<keyof P, VolumePart>] extends [never]
+    ? unknown
+    : { readonly [K in Extract<keyof P, VolumePart>]?: StrictFields<P[K], Exclude<Volume[K], false | undefined>> }
+  : P
+type Strict<P, Shape = Painting> = Refused<Exclude<keyof P, keyof Shape>> & StrictLayers<P>
 /**
  * What a material takes, as a helper names it: its drawings read `R` of the views above them,
  * by default what every frame gives, the moment and the fonts. Pass `undefined` for a material
@@ -276,8 +295,8 @@ interface Shadowed extends Placement {
   /**
    * Whether it casts and receives shadows: a boolean says casting alone, `{ cast, receive }` each
    * on its own, as a shadow catcher's `{ cast: false, receive: true }`. It receives by default and
-   * casts where it's solid enough: glass and blended surfaces don't. The lights that cast them say
-   * so in their own `shadow`. `corte frame --json` lists these choices under `shadowSurfaces`.
+   * casts where it's solid enough: glass and blended surfaces don't. See each surface's effective
+   * choices in `corte frame --json` under `shadowSurfaces`.
    */
   shadow(value: Scene3D.Participation): this
 }
@@ -504,6 +523,17 @@ interface Animated {
    */
   pose<const P extends Space.Pose>(value: CheckedPose<P>): this
 }
+export type Medium = Pick<NonNullable<Painting["volume"]>, VolumePart>
+interface CloudWithoutMedium extends Placement {
+  /**
+   * How the medium absorbs and scatters light per world unit at density one.
+   * The same channels as a material's `volume`. A further call edits those
+   * fields, `false` disables a channel and `undefined` withdraws an edit.
+   */
+  medium<const P extends Medium>(value: P & StrictFields<P, Medium> & StrictParts<P>): Cloud
+}
+interface Cloud extends CloudWithoutMedium, Entry<never, "node"> {}
+
 interface Contour<A = Empty> extends Shadowed, Ambient, Surfaced<A> {
   reflections(value: EnvironmentReflection): this
   material<const P extends Painting & { readonly texture?: never; readonly normalMap?: never }>(
@@ -683,6 +713,8 @@ type Repeated<
    * One copy of its children for each row, in order: each a `Space.Instance`, its placement in the
    * batch's group, a `tint` that multiplies its colors in linear light and an `opacity` that fades
    * its surfaces and dims its lamps. With `.variants`, each row's `variant` names the version it shows.
+   * A `key` says which copy a row is, as an element's does among its siblings, so it stays the same
+   * copy wherever its row moves in the list. Without one, a copy is known by its row's index.
    */
   placements<const A extends ReadonlyArray<Scene3D.Instance<Exclude<K, undefined>>>>(
     rows: Rows<Scene3D.Instance<Exclude<K, undefined>>, A>,
@@ -828,8 +860,7 @@ type Target =
 type LampStyle = { readonly resolution?: never; readonly bias?: never; readonly normalBias?: never }
 type Point = LampStyle & Omit<Scene3D.PointLight, "kind" | "position">
 type Spot = LampStyle & Omit<Scene3D.SpotLight, "kind" | "position" | "target">
-// A rectangle light casts no shadow, so it takes none.
-type Rect = LampStyle & { readonly shadow?: never } & Omit<Scene3D.RectAreaLight, "kind" | "position" | "target" | "up">
+type Rect = LampStyle & Omit<Scene3D.RectAreaLight, "kind" | "position" | "target" | "up">
 // What each lamp takes, each documented for `corte docs Space.H.spotLight`.
 interface Bulb {
   /**
@@ -849,28 +880,28 @@ interface Aimed {
 interface PointFields extends Bulb {
   /**
    * Its `color`, how far it reaches, `range`, fading to nothing there, and how bright it is,
-   * `intensity`, 1 by default, as bright as its color. `shadow: true`, or a `Space.Shadow` such as
-   * `{ resolution: 1024, softness: 0.08 }`, makes things cast shadows from it, every way; `scatter`
-   * is its share of the light a scattering fog shows. Later calls change only what they say. See
-   * `Space.PointLight`.
+   * `intensity`, 1 by default, as bright as its color. Things cast shadows in every direction
+   * by default. Use `shadow: false` to disable them or a preset such as
+   * `shadow: { resolution: 1024, softness: 0.08 }` to adjust them. `scatter` is its share of the light
+   * a scattering fog shows. Later calls change only what they say. See `Space.PointLight`.
    */
   readonly style: Point
 }
 interface SpotFields extends Bulb, Aimed {
   /**
    * Its `color`, `range` and `intensity`, as a point light's, the cone's width, `angle` degrees
-   * across, and `softness`, the share of the cone its edge fades over, 0.2 by default. `shadow`
-   * makes things in the cone cast shadows, on what's behind them and in a scattering fog; `scatter`
+   * across, and `softness`, the share of the cone its edge fades over, 0.2 by default. Things in the
+   * cone cast shadows on surfaces and in scattering fog unless `shadow` is false. `scatter`
    * is its share of the fog's light. Later calls change only what they say. See `Space.SpotLight`.
    */
   readonly style: Spot
 }
 interface RectFields extends Bulb, Aimed {
   /**
-   * Its size, `width` by `height`, its `color`, and `intensity`, how bright it lights where it's
-   * aimed: 1 by default, a white card there as bright as its color, so its size says how soft its
-   * light is, not how bright. It casts no shadow and isn't drawn. Later calls change only what they
-   * say. See `Space.RectAreaLight`.
+   * Its size (`width` by `height`), `color` and `intensity`. With a clear path from the whole panel,
+   * the default intensity of 1 lights a white matte card at the target as brightly as the panel's
+   * color. It casts shadows unless you set `shadow: false`. The panel itself isn't
+   * drawn. Later calls change only what they say. See `Space.RectAreaLight`.
    */
   readonly style: Rect
 }
@@ -1020,6 +1051,8 @@ export interface Tags {
    * `h.group(...parts)`. It takes a `.target` to face, `.reflections` and `.ambient` for what its
    * shiny and matte surfaces see round them, and `.anchor`, `.slide` and `.hinge` as a thing does.
    * See `Space.Group`.
+   *
+   * @also parenting, hierarchy
    */
   readonly group: Omit<Group, never> & {
     <const C extends Children>(...xs: C): Group<UsesOf<C[number]>, Needs<C[number]>, ClockOf<C[number]>>
@@ -1031,6 +1064,8 @@ export interface Tags {
    * thousands that move every frame, give `.placements` columns of `Float32Array`s or `Space.compute`
    * outputs instead of rows, and the GPU places them. Lamps among the parts follow each copy.
    * `corte frame --json` counts the copies under `spatialBatches`.
+   *
+   * @also instanced mesh
    */
   readonly instances: Repeated
   /**
@@ -1040,6 +1075,8 @@ export interface Tags {
    * sample, by how tall its picture is where the part stands, in the part's own units, copies placed
    * on the GPU from columns included. `corte frame` lists what each chose, copy by copy, or, for
    * copies whose places a run writes on the GPU, which levels they may draw within its bounds.
+   *
+   * @also lod
    */
   readonly detail: Detail
   /**
@@ -1061,18 +1098,53 @@ export interface Tags {
    * and only without a wall. See `Space.plane`.
    */
   readonly plane: Figure<"plane", true>
-  /** A unit card facing each camera. Use shape "circle" and diameter for a round point.
-   * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees. */
+  /**
+   * A unit card facing each camera. Use shape "circle" and diameter for a round point.
+   * Each enclosing placement's spriteRoll adds to the card's own roll, in degrees.
+   *
+   * @also billboard, impostor
+   */
   readonly sprite: Facing<"sprite", true>
-  /** A camera-facing strip through local positions. Each point can override the full width,
-   * tint the material and fade it. Supply the entire path at the current instant. */
+  /**
+   * A camera-facing strip through local positions. Each point can override the full width,
+   * tint the material and fade it. Supply the entire path at the current instant.
+   *
+   * @also trail, light trail
+   */
   readonly ribbon: Facing<"ribbon", false>
   /**
    * Many points in one thing, each a disc facing the camera, from arrays: drawn by the GPU from
    * one buffer, without a node or a placement a point. Place, turn and scale the cloud as any
    * thing; its points keep their size across a turn, as sprites do.
+   *
+   * @also point cloud, starfield
    */
   readonly points: PointsWithoutGeometry
+  /**
+   * Smoke or a cloud without a surface. A scalar grid from `Space.density` or
+   * `Space.field.toGrid` supplies both the samples and the local extent, including
+   * its offset from the origin. Call `.medium(medium)` before adding it to a scene.
+   * Place, turn or scale it before or after that call. Inside the smoke, the
+   * camera sees the medium from its near plane to the first opaque hit, grid
+   * exit or far plane. The cloud casts no shadows and its boundary neither
+   * reflects nor bends light. The sky, sun, point and spot lights illuminate
+   * the smoke. A lamp's `scatter` controls only its contribution to `Space.Fog`.
+   * Rectangle lights illuminate surfaces but do not light the smoke directly.
+   *
+   * ```ts
+   * import { Space } from "corte-video"
+   *
+   * const smoke = Space.density(Space.list([0, 0, 0], { size: 3 }), {
+   *   radius: 0.4, cellSize: 0.025, particleVolume: 0.08,
+   * })
+   * export const cloud = Space.tags.volume(smoke)
+   *   .medium({ scattering: { distance: 0.4, tint: "#A8C9FF" } })
+   *   .position([0, 2, 0])
+   * ```
+   *
+   * @also smoke, clouds, fog volume, heterogeneous volume, volume density, free volume
+   */
+  readonly volume: (grid: SampledGrid) => CloudWithoutMedium
   /**
    * A flat shape made solid: `.geometry({ shape, depth })`, a polygon of `[x, y]` points pushed
    * `depth`, 0.2 by default, along z and centered there. An arrow, a logo, a slab. See `Space.extrude`.
@@ -1088,6 +1160,8 @@ export interface Tags {
    * A tube along a path: `.geometry({ curve, radius })` along a `Space.curve`, or `{ points, radius }`
    * through points, `radius` 0.1 by default. A cable, a rail, a ring with `closed`. Ride the same
    * curve with `.placement(Space.onCurve(curve, { distance }))`. See `Space.tube`.
+   *
+   * @also wire
    */
   readonly tube: Figure<"tube">
   /**
@@ -1129,6 +1203,8 @@ export interface Tags {
    *   view: (h) => h.text.geometry({ font: Bold, depth: 0.3 }).material({ color: "#E8B84A", metalness: 1, roughness: 0.3 }).children("GOLD"),
    * })
    * ```
+   *
+   * @also 3d text, extruded title
    */
   readonly text: Lettering
   /**
@@ -1153,6 +1229,8 @@ export interface Tags {
    *       .animation({ clip: "Open", time: 1.2, loop: false }),
    * })
    * ```
+   *
+   * @also import model, custom geometry
    */
   readonly mesh: {
     <M extends Space.Mesh | ModelFile>(value: M): Model<M>
@@ -1191,17 +1269,19 @@ export interface Tags {
    *
    * export const Bulb = Space.view({
    *   name: "Bulb",
-   *   view: (h) => h.pointLight.position([0, 2, 0]).style({ color: "#FFD9A0", range: 6, intensity: 2, shadow: true }),
+   *   view: (h) => h.pointLight.position([0, 2, 0]).style({ color: "#FFD9A0", range: 6, intensity: 2 }),
    * })
    * ```
+   *
+   * @also omni light
    */
   readonly pointLight: Light<PointFields>
   /**
    * A lamp that shines from a point toward its target in a cone, as a stage light does: give it
    * `.position`, `.target({ local })` or `.target({ world })` and `.style({ color, range, angle })`,
    * in any order, and it's a light. It isn't drawn. For a beam in the air, give the world's fog a
-   * `scatter` instead of drawing a cone (see `Space.Fog`), and the spot `shadow: true` so what's in
-   * its way shadows the air behind it.
+   * `scatter` instead of drawing a cone (see `Space.Fog`). Things in the way shadow
+   * the air behind them by default.
    *
    * ```ts
    * import { Space } from "corte-video"
@@ -1212,14 +1292,14 @@ export interface Tags {
    *     h.spotLight
    *       .position([0, 4, 2])
    *       .target({ world: [0, 0, 0] })
-   *       .style({ color: "#FFFFFF", range: 10, angle: 30, softness: 0.4, shadow: true }),
+   *       .style({ color: "#FFFFFF", range: 10, angle: 30, softness: 0.4 }),
    * })
    * ```
    */
   readonly spotLight: Light<SpotFields>
   /**
    * A lit rectangle, as a softbox or a panel: its middle at `position`, its face toward `target`,
-   * its size and how bright it lights where it's aimed in `style` (see `Space.RectAreaLight`).
+   * its size and unobstructed brightness at the target in `style` (see `Space.RectAreaLight`).
    * `.up(direction)`, in its group's axes as its position is, turns it round its aim: its height
    * runs as near to it as it can, `[0, 1, 0]` by default. In a group it's placed, turned and sized
    * with the group, and stays a rectangle.
@@ -1474,17 +1554,32 @@ export const rooted = (
 }
 
 const fields = (previous: unknown, next: unknown) => ({ ...fieldsOf(previous), ...fieldsOf(next) })
-const layerKeys = ["coat", "anisotropy", "iridescence", "sheen"] as const
+const layerKeys = ["coat", "anisotropy", "iridescence", "sheen", "volume"] as const
 // A material's setters merge its layers field by field too, as a thing's material goes over a
 // model's: a field given as `undefined` takes back what came before, and the layer as `undefined`
-// takes the whole layer back.
-const painted = (previous: unknown, next: unknown) => {
+// takes the whole layer back. What a volume does to light merges as a layer in it does, and `false`
+// stays until another edit: one said over it starts from what it says without a word.
+const layerOver = (previous: unknown, next: unknown, key: string): Record<string, unknown> | undefined => {
+  const layer = Predicate.hasProperty(next, key) ? next[key] : undefined
+  if (layer === undefined) return undefined
+  const before = Predicate.hasProperty(previous, key) ? previous[key] : undefined
+  const merged: Record<string, unknown> = fields(before, layer)
+  if (key === "volume") {
+    for (const part of volumeParts) {
+      const said = Predicate.hasProperty(layer, part) ? layer[part] : undefined
+      if (!Predicate.isObject(said)) continue
+      const was = Predicate.hasProperty(before, part) ? before[part] : undefined
+      const under = part === "scattering" && was === false ? plainScattering : was
+      merged[part] = Record.filter(fields(under, said), Predicate.isNotUndefined)
+    }
+  }
+  return Record.filter(merged, Predicate.isNotUndefined)
+}
+export const painted = (previous: unknown, next: unknown) => {
   const merged: Record<string, unknown> = fields(previous, next)
   for (const key of layerKeys) {
-    const layer = Predicate.hasProperty(next, key) ? next[key] : undefined
-    if (layer === undefined) continue
-    const before = Predicate.hasProperty(previous, key) ? previous[key] : undefined
-    merged[key] = Record.filter(fields(before, layer), Predicate.isNotUndefined)
+    const layer = layerOver(previous, next, key)
+    if (layer !== undefined) merged[key] = layer
   }
   return merged
 }
@@ -1601,6 +1696,15 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
         if (value[key] !== undefined) next = next.prop(key, value[key])
       }
       return next
+    }
+  }
+  class CloudElement extends Placed {
+    declare readonly "~With"?: CloudElement
+    children(grid: SampledGrid) {
+      return this.prop("grid", grid)
+    }
+    medium(value: Medium) {
+      return this.prop("medium", layerOver({ volume: this.elementProps["medium"] }, { volume: value }, "volume"))
     }
   }
   class Surface extends Placed {
@@ -1991,6 +2095,7 @@ export const vocabulary = (binding: WorldBindings): Vocabulary => {
     subtract: View.shorthand(new Combined(solidTag).prop("operation", "subtract")),
     intersect: View.shorthand(new Combined(solidTag).prop("operation", "intersect")),
     detail: new Detail("space-detail"),
+    volume: View.shorthand(new CloudElement("space-volume")),
     mesh: View.shorthand(mesh),
     scene: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),

@@ -1,14 +1,15 @@
 import { BunRuntime } from "@effect/platform-bun"
 import { Console, Effect } from "effect"
 import { Space } from "corte-video"
+import { timed } from "../packages/space/src/engine/gpu.ts"
 import { source } from "../packages/space/src/engine/source.ts"
 import { PrepareId } from "../packages/core/src/pixels/sources.ts"
 import { services } from "../tests/support.ts"
 
 // What rectangle lights cost a 1080p frame: none, then 1, 4 and 16 of them, against as many point
 // lights, on a floor of 25 glossy balls, in clear air and in a fog that scatters. Each count is drawn
-// in a block of its own after a warm-up, and the fastest and the middle of 30 frames are printed: a
-// GPU's own clock moves the middle more than the lights do.
+// in a block after warm-up. Report wall time, GPU pass times and process resident memory.
+// The wall clock includes acceleration structure builds and readback. RSS includes cached targets.
 //
 //   bun benchmarks/space-area-lights.ts
 
@@ -27,10 +28,18 @@ const things: Array<Space.Thing> = [
   })),
 ]
 const around = (i: number): Space.Vec3 => [Math.cos(i) * 3, 3, Math.sin(i) * 3]
-const lamp = (kind: "rect" | "point", i: number): Space.RectAreaLight | Space.PointLight =>
-  kind === "rect"
-    ? { kind: "rectArea", position: around(i), width: 1.5, height: 1, color: "#FFFFFF", intensity: 5 }
-    : { kind: "point", position: around(i), color: "#FFFFFF", range: 10, intensity: 2 }
+const lamp = (kind: "rect" | "point" | "unblocked", i: number): Space.RectAreaLight | Space.PointLight =>
+  kind !== "point"
+    ? {
+        kind: "rectArea",
+        shadow: kind === "rect",
+        position: around(i),
+        width: 1.5,
+        height: 1,
+        color: "#FFFFFF",
+        intensity: 5,
+      }
+    : { kind: "point", shadow: false, position: around(i), color: "#FFFFFF", range: 10, intensity: 2 }
 const fog: Space.Fog = { color: "#101010", near: 0, far: 30, scatter: { strength: 1 } }
 
 const main = Effect.gen(function* () {
@@ -38,7 +47,7 @@ const main = Effect.gen(function* () {
   const canvas = { width: 1920, height: 1080, rgba: new Uint8Array(1920 * 1080 * 4) }
   for (const foggy of [false, true]) {
     for (const count of [0, 1, 4, 16]) {
-      for (const kind of count === 0 ? (["rect"] as const) : (["rect", "point"] as const)) {
+      for (const kind of count === 0 ? (["rect"] as const) : (["unblocked", "rect", "point"] as const)) {
         const world: Space.World = {
           camera,
           things,
@@ -47,14 +56,19 @@ const main = Effect.gen(function* () {
         }
         for (let i = 0; i < 8; i++) yield* draw(canvas, world)
         const times: Array<number> = []
+        const gpu: Array<number> = []
         for (let i = 0; i < 30; i++) {
           const start = performance.now()
-          yield* draw(canvas, world)
+          const [taken] = yield* timed(draw(canvas, world))
+          for (const sample of taken.worlds) gpu.push(sample.steps.reduce((sum, step) => sum + step.ms, 0))
           times.push(performance.now() - start)
         }
+        gpu.sort((a, b) => a - b)
         times.sort((a, b) => a - b)
         const name = `${foggy ? "fog, " : ""}${count === 0 ? "no lamps" : `${count} ${kind}`}`
-        yield* Console.log(`${name.padEnd(16)} fastest ${times[0]?.toFixed(2)} ms  middle ${times[15]?.toFixed(2)} ms`)
+        yield* Console.log(
+          `${name.padEnd(16)} median/p95 ms: wall ${times[15]?.toFixed(2)}/${times[28]?.toFixed(2)} GPU passes ${gpu[15]?.toFixed(2) ?? "n/a"}/${gpu[28]?.toFixed(2) ?? "n/a"} RSS ${(process.memoryUsage.rss() / 1_048_576).toFixed(1)} MiB`,
+        )
       }
     }
   }

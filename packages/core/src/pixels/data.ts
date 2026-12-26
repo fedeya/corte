@@ -26,6 +26,7 @@ export const snapshot = (values: Float32Array | ReadonlyArray<number>): Float32A
  * How an input reads past its edges: `"clamp"` holds the edge cell, `"repeat"` starts again from
  * the other side, and `"zero"` reads zeros. Each input chooses its own edge behavior.
  *
+ * @also wrap mode, address mode
  * @category models
  */
 export type Edge = "clamp" | "repeat" | "zero"

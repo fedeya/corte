@@ -1,7 +1,7 @@
 import { projection } from "../scene/deformation.ts"
 import type * as Scene from "../scene.ts"
 import * as Drawn from "./drawn.ts"
-import { anchorAlong } from "./alignment.ts"
+import { anchorAlong, attached } from "./alignment.ts"
 import { named, round, type Where, type Diagnostics } from "./diagnostics.ts"
 import { effectsOf, radiusOf, type Inside, type Paints } from "./paint.ts"
 import {
@@ -17,7 +17,7 @@ import {
   type Sizing,
 } from "./sizing.ts"
 import { groupRoom } from "./group-room.ts"
-import { partition } from "./arrangement.ts"
+import { measuring, partition } from "./arrangement.ts"
 import type { Measurements } from "./measurement.ts"
 import { flow } from "./flow.ts"
 import { grid } from "./grid.ts"
@@ -41,13 +41,24 @@ const painted = (child: BoxNode) => {
   }
 }
 
+/** The alignment of the group whose child is being drawn, if it aligns its children to a point. */
+export interface GroupAlignment {
+  current: Scene.Align | undefined
+}
+
 export const groupLayout = ({
   measurements,
   diagnostics,
   sizing: { own, aspectSized },
   paints: { paintIn, strokeIn },
   linkedPath,
+  alignments,
 }: {
+  /**
+   * The alignment a child placed after layout takes from its group, for when it has no `at`: set
+   * while that child is drawn, since the same node can be drawn in groups aligned apart.
+   */
+  readonly alignments: GroupAlignment
   readonly measurements: Measurements
   readonly diagnostics: Pick<Diagnostics, "warn" | "fail" | "ignoreSpan" | "missingSize">
   readonly sizing: Pick<Sizing, "own" | "aspectSized">
@@ -199,11 +210,27 @@ export const groupLayout = ({
           where,
         )
       }
+      // Nothing moves a measuring group after layout: it starts where its group's inside does.
+      const inside = child._tag !== "LinkedPath" && measuring(child) && !attached(child)
+      // An overlap aligns what it holds to a point of its inside, as the drawing's own align would.
+      const align = layout.direction === "overlap" ? layout.align : undefined
+      const laid = sized
       placed.push({
         index,
-        sized,
-        x: 0,
-        y: 0,
+        sized: {
+          ...laid,
+          emit: (x, y, line) => {
+            const outer = alignments.current
+            alignments.current = align
+            try {
+              return laid.emit(x, y, line)
+            } finally {
+              alignments.current = outer
+            }
+          },
+        },
+        x: inside ? space.pad.left : 0,
+        y: inside ? space.pad.top : 0,
         lineAlign: child._tag === "LinkedPath" ? undefined : anchorAlong(child.anchor),
       })
     }
@@ -241,7 +268,7 @@ export const groupLayout = ({
             ? undefined
             : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~").children
         return Drawn.Group({
-          ...effectsOf(node, { width, height }, x, y),
+          ...effectsOf(node, { width, height, baseline, lastBaseline }, x, y),
           ...(node.deformation === undefined
             ? {}
             : {

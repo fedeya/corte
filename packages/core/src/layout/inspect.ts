@@ -13,6 +13,8 @@ import * as Metrics from "../text/metrics.ts"
 import type * as Drawn from "./drawn.ts"
 import * as Geometry from "./geometry.ts"
 import * as Layout from "./layout.ts"
+import type * as Anchors from "./anchors.ts"
+import { pictureFit } from "./picture-fit.ts"
 import { inspectLines, layoutText, runMatrix } from "./text-lines.ts"
 
 export type { Affine, Bounds } from "./geometry.ts"
@@ -33,6 +35,22 @@ const missingGlyphs = (missing: string) => [
 export type InspectedNode = SpatialContents & {
   /** SkSL reads by program and input name, in pass order. */
   readonly pixelPrograms?: ReturnType<typeof describeShader>
+  /**
+   * The points `Video.measure` read here, by name: `local` in its group's axes, `picture` in pixels
+   * of the picture it's drawn in, the texture's for a node inside one.
+   */
+  readonly points?: Readonly<Record<string, { readonly local: Drawn.Point; readonly picture: Drawn.Point }>>
+  /**
+   * For a drawing pinned at a point: that point and where its anchor landed, in pixels of the picture
+   * it's drawn in, how far apart they are, and how much it turned (degrees) and scaled (times) with
+   * the point it inherits from.
+   */
+  readonly joint?: Anchors.Joint
+  /**
+   * For an image that declares points: where each lands, in pixels of the picture it's drawn in, and
+   * which way it faces there, in degrees clockwise from the right.
+   */
+  readonly named?: Readonly<Record<string, { readonly x: number; readonly y: number; readonly angle: number }>>
   /**
    * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
    * first, `r.0~1` the second node of its mask, and `r.3:0.1` the second thing the first texture
@@ -241,6 +259,24 @@ export const nodes = (
     const layers = reads.lottieLayers?.(asset, time)
     return layers === undefined ? {} : { layers }
   }
+  // Where an image's declared points land, through its fit and every map above it.
+  const namedOf = (node: Drawn.Node, source: Scene.Node | undefined, toFrame: (at: Drawn.Point) => Drawn.Point) => {
+    if (node._tag !== "Image" || source?._tag !== "Image" || source.points === undefined) return {}
+    const size = laid.sizes.get(node.asset)
+    if (size === undefined || !(size.width > 0 && size.height > 0)) return {}
+    const fit = pictureFit(size, node, source.fit)
+    const at = (x: number, y: number) =>
+      toFrame({ x: node.x + fit.x + x * fit.scaleX, y: node.y + fit.y + y * fit.scaleY })
+    const round = (value: number) => Math.round(value * 100) / 100
+    const named = Object.entries(source.points).map(([name, point]) => {
+      const turn = ((point.angle ?? 0) * Math.PI) / 180
+      const here = at(point.x, point.y)
+      const ahead = at(point.x + Math.cos(turn), point.y + Math.sin(turn))
+      const angle = (Math.atan2(ahead.y - here.y, ahead.x - here.x) * 180) / Math.PI
+      return [name, { x: round(here.x), y: round(here.y), angle: round(angle) }] as const
+    })
+    return { named: Object.fromEntries(named) }
+  }
   const shows = new Map<string, Geometry.Bounds>()
   const holds = new Map<string, Geometry.Bounds>()
   // `seen`: where the groups above clip what they hold to, in the frame's pixels.
@@ -284,6 +320,14 @@ export const nodes = (
     const drawn = ink === undefined ? undefined : Geometry.through(ink, outside)
     const localBox = drawn === undefined || seen === undefined ? drawn : Geometry.meet(drawn, seen)
     const warps = filters.filter((f) => f.deformation !== undefined)
+    // A point in the frame through the deformations of the groups above, as it's drawn.
+    const warped = (at: Drawn.Point) =>
+      warps.reduceRight((p, f) => {
+        const back = Geometry.invert(f.inside)
+        return back === undefined || f.deformation === undefined
+          ? p
+          : Geometry.pointThrough(Sheet.follow(f.deformation, Geometry.pointThrough(p, back)), f.inside)
+      }, at)
     const box =
       localBox === undefined || warps.length === 0
         ? localBox
@@ -328,15 +372,7 @@ export const nodes = (
             const point = (at: Drawn.Point) => {
               const local =
                 node._tag === "Group" && node.deformation !== undefined ? Sheet.follow(node.deformation, at) : at
-              return warps.reduceRight(
-                (p, f) => {
-                  const back = Geometry.invert(f.inside)
-                  return back === undefined || f.deformation === undefined
-                    ? p
-                    : Geometry.pointThrough(Sheet.follow(f.deformation, Geometry.pointThrough(p, back)), f.inside)
-                },
-                Geometry.pointThrough(local, transform),
-              )
+              return warped(Geometry.pointThrough(local, transform))
             }
             return {
               corners: [
@@ -350,6 +386,8 @@ export const nodes = (
                 Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
             }
           })()
+    const points = laid.points.get(node)
+    const joint = laid.joints.get(node)
     const add = (entry: InspectedNode) => {
       const programs =
         node._tag === "Pixels"
@@ -361,6 +399,8 @@ export const nodes = (
       const at = {
         ...viewed,
         ...(programs?.length ? { pixelPrograms: programs } : {}),
+        ...(points === undefined ? {} : { points: Object.fromEntries(points) }),
+        ...(joint === undefined ? {} : { joint }),
         ...(source !== undefined && "fill" in source && source.fill !== undefined ? { fill: source.fill } : {}),
         ...(source !== undefined && "stroke" in source && source.stroke !== undefined ? { stroke: source.stroke } : {}),
         ...(place === undefined ? {} : { place }),
@@ -454,6 +494,7 @@ export const nodes = (
         ...(node._tag === "Image" || node._tag === "Video"
           ? {
               asset: node.asset,
+              ...namedOf(node, source, (at) => warped(Geometry.pointThrough(at, outside))),
               picture: {
                 box: { left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height },
                 fit: node.fit ?? "contain",

@@ -113,6 +113,7 @@ type SetTitle = { readonly layout: Text.Layout; readonly text?: never; readonly 
  * })
  * ```
  *
+ * @also word by word, blur in
  * @category titles
  */
 export function Rise<M>(h: Tags<M>, options: Entrance & Title): Label<M>
@@ -176,6 +177,7 @@ type SetMessage = { readonly layout: Text.Layout; readonly text?: never }
  * })
  * ```
  *
+ * @also typing effect, type on, character reveal
  * @category titles
  */
 export function Typewriter<M>(h: Tags<M>, options: (Typing & Message) | Keystrokes): Label<M>
@@ -221,6 +223,7 @@ type Pattern<M, R> = ReturnType<ReturnType<Video.H<M>["pattern"]["geometry"]>["c
  * })
  * ```
  *
+ * @also karaoke, word highlighting
  * @category captions
  */
 export const Highlight = <M, R = never>(
@@ -421,6 +424,7 @@ const dots = (drawing: Drawing, offset: Scene.Translation, spacing: number) => {
  *   }).geometry({ align: "center" })
  * ```
  *
+ * @also text to particles, text dissolve, disintegrate
  * @category titles
  */
 export const ParticleMorph = <M, R = never>(

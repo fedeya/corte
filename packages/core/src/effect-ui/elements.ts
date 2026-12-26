@@ -1059,7 +1059,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * under the same image name fails with `Assets.UndeclaredAssetError`.
    */
   source(file: Assets.ImageFile): this {
-    return bound(merge(this, { asset: file.name }), file)
+    return bound(merge(this, { asset: file.name, points: file.points }), file)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
@@ -1112,7 +1112,9 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * A clip `Footage.play` placed, on the frame `now` is at, `h.reads.time`: its video and the
    * video's time then, from the one mapping its sound follows too, so a view does no trim or speed
    * math. It gives both `source` and `time`. Before its start, its first frame; past its end, its
-   * last, held, as over a transition.
+   * last, held, as over a transition. A recording holds the original picture on screen just
+   * before `clip.to`. A loop wraps to `clip.from` at that cut. A Lottie evaluates its keyframes
+   * at the requested time and holds on the last film-frame boundary before the cut.
    *
    * A clip of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
    * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
@@ -1121,10 +1123,9 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   clip(clip: Clip, now: Now): this {
     // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
     // `source` asked for is no longer what's drawn, so it's no longer what's checked.
-    return merge(this, { asset: clip.video, time: timeAt(clip, now), playback: clip.playback }).prop(
-      "corte/bindings",
-      undefined,
-    )
+    return merge(this, { asset: clip.video, time: timeAt(clip, now), playback: clip.playback })
+      .prop("corte/clip", { clip, now })
+      .prop("corte/bindings", undefined)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
@@ -1168,6 +1169,7 @@ export interface SizedTexture<C> {
  *   .material({ texture: Video.texture({ width: 640, height: 360 }, Video.tags.label.children("OPEN")), unlit: true })
  * ```
  *
+ * @also precomp, render to texture, ui on a screen, screen texture
  * @category views
  */
 export const texture = <const C extends DrawnInput<unknown, unknown>>(
@@ -1478,12 +1480,16 @@ interface Tags<Msg> {
    *       .children(h.ellipse.geometry({ width: 180, height: 180 }).style({ fill: "#FFDB94" })),
    * })
    * ```
+   *
+   * @also effects stack, offscreen buffer
    */
   readonly layer: View.Shorthand<Layer<Msg>>
   /**
    * Inside a group, shows the group's other children only where the mask's own children draw,
    * through their alpha: `h.group(picture, h.mask(h.path.source(region)))`. An empty region in it
    * hides the picture; a mask with no children at all still shows it.
+   *
+   * @also track matte, clipping mask, alpha matte
    */
   readonly mask: View.Shorthand<Mask<Msg>>
   /**
@@ -1493,7 +1499,11 @@ interface Tags<Msg> {
    * `stroke`, an outline.
    */
   readonly rect: Rect<Msg>
-  /** An ellipse filling its box, a circle in a square one; sized and painted as `h.rect` is. */
+  /**
+   * An ellipse filling its box, a circle in a square one; sized and painted as `h.rect` is.
+   *
+   * @also oval
+   */
   readonly ellipse: Ellipse<Msg>
   /**
    * A vector path, started one of two ways. `.source(path)` draws SVG path data, a measured
@@ -1503,6 +1513,8 @@ interface Tags<Msg> {
    * points, so a line joins two drawings and follows them: `h.path.moveTo(a.point({ x: "end" })).lineTo(b.point({ x: "start" }))`.
    * `.append(steps.map(Path.lineTo))` adds generated steps. `corte inspect --json` gives where it
    * landed, in `path.d` and `path.transform`.
+   *
+   * @also shape layer, bezier shape
    */
   readonly path: PathChoices<Msg>
   /**
@@ -1514,6 +1526,8 @@ interface Tags<Msg> {
    * to fit and `maxLines` cuts with "…", which `corte check` reports. Pinned `at` a point it sits there
    * by its top left; `anchor: { y: "baseline" }` puts its baseline on the point. Along a curve:
    * `.geometry({ path: { d, offset } })`. Drawn from a `Text.layout`: `.layout(laid)`.
+   *
+   * @also text layer
    */
   readonly label: Label<Msg>
   /**
@@ -1525,6 +1539,8 @@ interface Tags<Msg> {
    * `[...text]`, which splits accents and emoji), by word with `{ granularity: "word" }`, or, in a
    * font with ligatures, by `Text.layout`'s clusters, and give each its own `translate`,
    * `transform`, `blur` and `opacity`. `.id("word")` names its box for `Video.ref`.
+   *
+   * @also rich text, inline styling
    */
   readonly span: Span<Msg>
   /**
@@ -1556,6 +1572,8 @@ interface Tags<Msg> {
    * `Scene.Placement` a copy, `.children(drawing)` what each copy is. With
    * `.variants({ a, b })` instead, each row picks one by `variant: "a"`. Size each drawing by its
    * content, its geometry or `Video.sized`.
+   *
+   * @also repeater, sprite batch
    */
   readonly instances: Batch<Msg>
   /**
@@ -1576,6 +1594,8 @@ interface Tags<Msg> {
    * A repeating drawing to paint a fill or a stroke with:
    * `fill: h.pattern.geometry({ width: 24, height: 24 }).children(dot)`. `.geometry` is its tile;
    * `.style({ transform, repeat })` turns and spaces the repetition.
+   *
+   * @also tiled fill
    */
   readonly pattern: PatternStart<Msg>
 }
@@ -1694,8 +1714,17 @@ export const SizeProvider = component({
   shares: { key: Size, schema: SizeSchema, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
 
-/** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
-const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
+const PointSchema = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+/**
+ * A point in pixels, as `Video.measure` reads it.
+ *
+ * @category layout
+ */
+export type Point = typeof PointSchema.Type
+/** What layout found for a frame's `Video.room`s and `Video.measure`s, by the id each one's box goes by. */
+const RoomSchema = Schema.Struct({ ...SizeSchema.fields, points: Schema.Record(Schema.String, PointSchema) })
+export type Room = typeof RoomSchema.Type
+export const RoomsSchema = Schema.Record(Schema.String, RoomSchema)
 export type Rooms = typeof RoomsSchema.Type
 const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
 
@@ -1730,7 +1759,7 @@ const RoomPart = component({
 export const measured = <Msg, R>(
   h: View.HelperBase<Msg, unknown>,
   key: string,
-  draw: (size: Size) => NonText<Msg, R>,
+  draw: (room: Size) => NonText<Msg, R>,
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> => {
   return RoomPart(h, {
     key,
@@ -1740,17 +1769,46 @@ export const measured = <Msg, R>(
     // the room's size inside, which what it draws can't grow.
     view: ({ id, room }) => {
       const box = new Group<Msg>("group").id(id).geometry({ width: "fill", height: "fill" })
-      return room === undefined
-        ? box
-        : box.children(
-            new Group<Msg>("group")
-              .geometry({ width: room.width, height: room.height })
-              .overlap({ fit: "expand" })
-              .children(SizeProvider(h, { props: { size: room }, view: () => draw(room) })),
-          )
+      if (room === undefined) return box
+      const size = { width: room.width, height: room.height }
+      return box.children(
+        new Group<Msg>("group")
+          .geometry(size)
+          .overlap({ fit: "expand" })
+          .children(SizeProvider(h, { props: { size }, view: () => draw(size) })),
+      )
     },
   })
 }
+
+// Every point a measure asked for, once layout found them all.
+const hasAll = <K extends string>(
+  found: Readonly<Record<string, Point>>,
+  asked: { readonly [Name in K]: unknown },
+): found is { readonly [Name in K]: Point } => Object.keys(asked).every((name) => Object.hasOwn(found, name))
+
+/** @internal Video.measure: the points layout found, once it found every one. */
+export const measuredPoints = <Msg, K extends string, R>(
+  h: View.HelperBase<Msg, unknown>,
+  key: string,
+  points: { readonly [Name in K]: Scene.DrawingPoint },
+  draw: (points: { readonly [Name in K]: Point }) => Drawn<Msg, R>,
+): View.Child<Msg, R> =>
+  RoomPart(h, {
+    key,
+    props: {},
+    // Its group covers its parent's inside without taking any of it, so what it draws is placed in
+    // its parent's axes, where the points are read.
+    view: ({ id, room }) => {
+      const box = merge(new Group<Msg>("group").id(id).geometry({ width: "fill", height: "fill" }), {
+        measures: points,
+        key,
+      })
+      if (room === undefined || !hasAll(room.points, points)) return box
+      const drawn: Drawn<Msg, R> = draw(room.points)
+      return box.children(drawn)
+    },
+  })
 
 // Materialize the provider with Effect UI's own helper, even when the pixels
 // builder comes from a stateful component or a view part. Only the provider is

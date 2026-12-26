@@ -18,13 +18,24 @@ import {
 // Read the container and its streams together. Decode only the first picture and sound,
 // the streams selected by -map 0:v:0 and -map 0:a:0 when the file is played.
 const Header = Schema.Struct({
-  format: Schema.Struct({ format_name: Schema.String, duration: Schema.optionalKey(Schema.String) }),
+  format: Schema.Struct({
+    format_name: Schema.String,
+    start_time: Schema.optionalKey(Schema.String),
+    duration: Schema.optionalKey(Schema.String),
+  }),
   streams: Schema.Array(Schema.Unknown),
 })
 const isPicture = Schema.is(Schema.Struct({ codec_type: Schema.Literal("video") }))
 const isSound = Schema.is(Schema.Struct({ codec_type: Schema.Literal("audio") }))
 
+const Timing = Schema.Struct({
+  time_base: Schema.optionalKey(Schema.String),
+  start_pts: Schema.optionalKey(Schema.Int),
+  duration_ts: Schema.optionalKey(Schema.Int),
+})
+type StreamTime = typeof Timing.Type
 const Video = Schema.Struct({
+  ...Timing.fields,
   width: Schema.Int.check(Schema.isGreaterThan(0)),
   height: Schema.Int.check(Schema.isGreaterThan(0)),
   pix_fmt: Schema.optionalKey(Schema.String),
@@ -39,13 +50,39 @@ const Video = Schema.Struct({
     ),
   ),
 })
-const Audio = Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })
+const Audio = Schema.Struct({ ...Timing.fields, sample_rate: Schema.FiniteFromString, channels: Schema.Int })
 export type Audio = typeof Audio.Type
 
 /** ffprobe can leave a timestamp out or give it as N/A. */
 export const startOf = (text: string | undefined) => {
   const value = Number(text)
   return Number.isFinite(value) ? value : 0
+}
+
+// Write one record per picture, including those without any input tags. Unlike
+// showinfo this is a filter output with integer timestamps, independent of logs.
+export const reportPts = String.raw`metadata=mode=add:key=corte:value=1,metadata=mode=print:key=corte:file='pipe\:2':direct=1`
+export const reportedPts = (line: string) => {
+  const tick = /^frame:\s*\d+\s+pts:\s*(-?\d+)\b/.exec(line)?.[1]
+  return tick === undefined ? undefined : Number(tick)
+}
+
+// Shared with the source times printed by corte find. A timestamp copied
+// into a Duration must land on the same side of the presentation boundary.
+export const presentationNanos = (seconds: number) => Math.round(seconds * 1e9)
+
+/** Last picture already presented at a source time. Compare both sides at
+ * Duration precision, without rounding to a container tick or a film frame. */
+export const indexAt = (times: ReadonlyArray<number>, seconds: number) => {
+  const ns = presentationNanos(seconds)
+  let lo = 0,
+    hi = times.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (presentationNanos(times[mid] ?? Infinity) <= ns) lo = mid + 1
+    else hi = mid
+  }
+  return Math.max(0, lo - 1)
 }
 
 export const ratio = (text: string | undefined) => {
@@ -95,14 +132,15 @@ const picture = (stream: typeof Video.Type, format: string) => {
     still: pictureFormats.test(format) && !/gif|apng/.test(format),
     exactRate: ratio(stream.avg_frame_rate) ?? ratio(stream.r_frame_rate),
     codec: stream.codec_name,
+    format: stream.pix_fmt,
     alpha: libvpx !== undefined || alphaFormat.test(stream.pix_fmt ?? ""),
     libvpx,
   }
 }
 
 const entries = [
-  "format=format_name,duration",
-  "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
+  "format=format_name,duration,start_time",
+  "stream=codec_type,codec_name,width,height,pix_fmt,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,sample_aspect_ratio,sample_rate,channels",
   "stream_tags=alpha_mode",
   "stream_side_data=rotation,displaymatrix",
 ].join(":")
@@ -110,16 +148,64 @@ const decodeHeader = Schema.decodeEffect(Schema.fromJsonString(Header))
 const decodeVideo = Schema.decodeUnknownEffect(Video)
 const decodeAudio = Schema.decodeUnknownEffect(Audio)
 
+const starts = (stream: StreamTime | undefined) => {
+  const unit = ratio(stream?.time_base)
+  return stream?.start_pts === undefined || unit === undefined ? undefined : stream.start_pts * unit
+}
+
+// ffprobe prints the file origin in microseconds. Recover the actual stream
+// origin if it rounds to that value. A delayed track retains its own offset.
+const originOf = (start: string | undefined, video: StreamTime | undefined, audio: StreamTime | undefined) => {
+  const earliest = Math.min(starts(video) ?? Infinity, starts(audio) ?? Infinity)
+  const origin = startOf(start)
+  return Number.isFinite(earliest) && (start === undefined || Math.round(earliest * 1e6) === Math.round(origin * 1e6))
+    ? earliest
+    : origin
+}
+
+export interface StreamClock {
+  readonly time: (pts: number) => number
+  readonly unit: number
+  readonly end: number | undefined
+}
+
+const clockOf = (stream: StreamTime | undefined, origin: number): StreamClock | undefined => {
+  const unit = ratio(stream?.time_base)
+  if (unit === undefined || stream === undefined) return undefined
+  const first = stream.start_pts ?? 0
+  const delay = first * unit - origin
+  // Subtract ticks before converting to seconds. In particular 127500 on
+  // a 90 kHz transport clock is not the rounded value 1.416667 seconds.
+  const time = (pts: number) => (pts - first) * unit + delay
+  const end =
+    stream.duration_ts === undefined || stream.start_pts === undefined || stream.duration_ts <= 0
+      ? undefined
+      : time(first + stream.duration_ts)
+  return { unit, time, end }
+}
+
 export const probe = Effect.fn("Media.header")(function* (file: string, select?: "a:0" | "v:0") {
   const options = select === undefined ? [] : ["-select_streams", select]
   const { format, streams } = yield* decodeHeader(yield* read(file, entries, options))
   const video = streams.find(isPicture)
   const audio = streams.find(isSound)
-  const duration = Number(format.duration)
+  const image = video === undefined ? undefined : yield* decodeVideo(video)
+  const sound = audio === undefined ? undefined : yield* decodeAudio(audio)
+  const origin = originOf(format.start_time, image, sound)
+  const clock = clockOf(image, origin)
+  const audioEnd = clockOf(sound, origin)?.end
+  // A muxer can round format.duration to its movie timescale. Prefer stream
+  // ends, using the container only for a track with no exact duration.
+  const fallback = Number(format.duration)
+  const unknownEnd =
+    (image !== undefined && clock?.end === undefined) || (sound !== undefined && audioEnd === undefined)
+  const duration = Math.max(clock?.end ?? 0, audioEnd ?? 0, unknownEnd && Number.isFinite(fallback) ? fallback : 0)
   return {
-    picture: video === undefined ? undefined : picture(yield* decodeVideo(video), format.format_name),
-    audio: audio === undefined ? undefined : yield* decodeAudio(audio),
-    seconds: Number.isFinite(duration) ? duration : undefined,
+    container: format.format_name,
+    clock,
+    picture: image === undefined ? undefined : picture(image, format.format_name),
+    audio: sound,
+    seconds: duration > 0 ? duration : undefined,
   }
 })
 
@@ -230,8 +316,8 @@ export const readSound = Effect.fnUntraced(function* (sound: SoundFile) {
   return decoded
 })
 
-/** The first picture at its native resolution, as RGBA or planar linear-light samples. */
-export const readTexture = Effect.fnUntraced(function* (source: string | URL, format: "rgba" | "gbrpf32le") {
+/** A file's first picture: where it is, its native resolution, its codec and the pixels it's decoded to. */
+const textureHeader = Effect.fnUntraced(function* (source: string | URL) {
   const path = yield* pathOf(source).pipe(
     Effect.mapError((cause) => new TextureUnreadableError({ path: String(source), cause })),
   )
@@ -240,8 +326,13 @@ export const readTexture = Effect.fnUntraced(function* (source: string | URL, fo
     Effect.mapError((error) => (error._tag === "FfmpegUnavailableError" ? error : unreadable(error))),
   )
   if (picture?.codec === undefined) return yield* unreadable("The file has no picture with a known codec")
-  const { width, height, codec } = picture
-  const expected = width * height * (format === "rgba" ? 4 : 12)
+  const { width, height, codec, format } = picture
+  return { path, width, height, codec, format }
+})
+
+/** The first picture's pixels in `format`, `expected` bytes of them. */
+const texturePixels = Effect.fnUntraced(function* (path: string, format: string, expected: number) {
+  const unreadable = (cause: unknown) => new TextureUnreadableError({ path, cause })
   const pixels = yield* Effect.try({ try: () => new Uint8Array(expected), catch: unreadable })
   const bytes = yield* decodeInto(
     path,
@@ -256,5 +347,76 @@ export const readTexture = Effect.fnUntraced(function* (source: string | URL, fo
     }),
   )
   if (bytes !== expected) return yield* new TextureSizeError({ path, bytes, expected })
+  return pixels
+})
+
+/** The first picture at its native resolution, as RGBA. */
+export const readTexture = Effect.fnUntraced(function* (source: string | URL) {
+  const { path, width, height, codec } = yield* textureHeader(source)
+  const pixels = yield* texturePixels(path, "rgba", width * height * 4)
   return { width, height, codec, pixels }
+})
+
+/** The codecs whose pictures hold light brighter than white: a panorama's, not a texture's. */
+export const highRange: ReadonlySet<string> = new Set(["hdr", "exr"])
+
+/**
+ * How FFmpeg lays a picture of floats out: the floats a texel takes, whether they're together or
+ * each in a plane of its own, and which of them are its red, green and blue.
+ */
+interface FloatLayout {
+  readonly samples: number
+  readonly packed: boolean
+  readonly rgb: readonly [red: number, green: number, blue: number]
+}
+const planarRgb: FloatLayout = { samples: 3, packed: false, rgb: [2, 0, 1] }
+// Every layout of floats FFmpeg has, by the name of its pixel format. An alpha is stepped over: the
+// colors are the light the file holds, already weighed by it.
+const floatLayouts: ReadonlyMap<string, FloatLayout> = new Map([
+  ["gbrp", planarRgb],
+  ["gbrap", { samples: 4, packed: false, rgb: [2, 0, 1] }],
+  ["rgb", { samples: 3, packed: true, rgb: [0, 1, 2] }],
+  ["rgba", { samples: 4, packed: true, rgb: [0, 1, 2] }],
+  ["gray", { samples: 1, packed: true, rgb: [0, 0, 0] }],
+  ["ya", { samples: 2, packed: true, rgb: [0, 0, 0] }],
+])
+
+/** The pixels to ask FFmpeg for, and how to read them: a picture of floats as it's decoded. */
+const floatPixels = (format: string) => {
+  const [, name = "", bits, order] = /^(.+)f(16|32)(le|be)$/.exec(format) ?? []
+  const layout = floatLayouts.get(name)
+  return layout === undefined
+    ? { format: "gbrpf32le", layout: planarRgb, half: false, little: true, native: false }
+    : { format, layout, half: bits === "16", little: order === "le", native: true }
+}
+
+/**
+ * The first picture at its native resolution as floats, red, green and blue a texel. A picture
+ * FFmpeg decodes to floats keeps the values it decodes, below 0 and past 1 too: they're read as
+ * they're decoded, since FFmpeg converts between formats of floats through integers, which clip to 0 to 1,
+ * and can't convert from some at all. The array is the caller's own.
+ */
+export const readFloatTexture = Effect.fnUntraced(function* (source: string | URL) {
+  const { path, width, height, codec, format = "" } = yield* textureHeader(source)
+  const { layout, half, little, native, format: read } = floatPixels(format)
+  // An EXR of whole numbers has no light past white to lose. One of floats in a layout FFmpeg adds
+  // later would be clipped as it's converted.
+  if (!native && highRange.has(codec) && /f(16|32)/.test(format)) {
+    return yield* new TextureUnreadableError({ path, cause: `FFmpeg decodes it as ${format}, which corte can't read` })
+  }
+  const { samples, packed, rgb: channels } = layout
+  const size = half ? 2 : 4
+  const texels = width * height
+  const pixels = yield* texturePixels(path, read, texels * samples * size)
+  const view = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+  const rgb = new Float32Array(texels * 3)
+  const step = (packed ? samples : 1) * size
+  for (const [channel, sample] of channels.entries()) {
+    const start = sample * (packed ? 1 : texels) * size
+    for (let texel = 0; texel < texels; texel++) {
+      const at = start + texel * step
+      rgb[texel * 3 + channel] = half ? view.getFloat16(at, little) : view.getFloat32(at, little)
+    }
+  }
+  return { width, height, codec, rgb }
 })

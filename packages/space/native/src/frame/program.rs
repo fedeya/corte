@@ -43,6 +43,8 @@ struct Definition {
 /// A program that writes columns, run once an exposure over the elements its call counts.
 #[derive(Deserialize)]
 struct ComputeStage {
+    // Optional helper functions for indexing the program's first input list.
+    index: Option<String>,
     wgsl: String,
     outputs: Vec<Output>,
 }
@@ -101,10 +103,16 @@ enum Alpha {
 }
 
 pub(super) struct Surface {
+    /// Whether it can cut pixels away.
+    pub(super) cuts: bool,
+    /// A vertex block invalidates the bounds of the uploaded mesh.
+    pub(super) moves: bool,
     pub(super) solid: scene::Lit,
+    pub(super) contacts: scene::Contacts,
     pub(super) layers: scene::Layers,
     pub(super) clear: scene::Lit,
     pub(super) transmission: Option<scene::Lit>,
+    pub(super) volume: Option<scene::Volume>,
     pub(super) clear_depth: scene::Pane,
     pub(super) shadow: shadow::Shadow,
 }
@@ -117,10 +125,15 @@ pub(super) enum Reads {
     Depth,
 }
 
+pub(super) struct ComputePipelines {
+    pub(super) index: Option<[wgpu::ComputePipeline; 2]>,
+    pub(super) main: wgpu::ComputePipeline,
+}
+
 pub(super) enum Pipeline {
     Surface(Box<Surface>),
     Post(wgpu::RenderPipeline, Reads),
-    Compute(wgpu::ComputePipeline),
+    Compute(ComputePipelines),
     Simulation(Arc<super::simulate::Pipelines>),
 }
 
@@ -178,7 +191,7 @@ const VERTEX: &str = "let changed = filmVertex(FilmVertex(p.xyz, n, t, out.uv, i
   out.tint = vec4f(changed.tint.rgb, instance.tint.a);
   t = changed.tangent;";
 const CUTOUT: &str = "filmCutout(FilmPoint(in.local_position, in.world, normalize(in.normal), in.uv, in.tint), filmParams()/*@fragment-attributes*/);";
-const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth),
+const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.color_depth.w),
     FilmSurface(albedo, glow, normal, roughness, metalness), filmParams()/*@fragment-attributes*/);
   shiny = shiny || (paintable && (painted.metalness != metalness || painted.roughness != roughness));
   albedo = painted.color;
@@ -187,8 +200,7 @@ const SURFACE: &str = "let painted = filmSurface(FilmInput(in.local_position, in
   roughness = clamp(painted.roughness, 0.02, 1.0);
   metalness = clamp(painted.metalness, 0.0, 1.0);";
 
-const COMPOSITE: &str = "let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.depth, shaded.shadow);";
+const COMPOSITE: &str = "let sample = FilmCompositeInput(in.local_position, in.world, normalize(in.normal), in.uv, in.tint, toward_eye, in.clip.xy / frame.size, frame.size, in.color_depth.w, shaded.shadow);";
 
 // A surface-only discard leaves an invisible caster behind. Inspect the parsed
 // statements so comments and local names never trigger the diagnostic. Follow
@@ -236,7 +248,7 @@ impl Sources {
     }
 
     pub(super) fn compile(self, device: &wgpu::Device, label: &str) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
-        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let compile = |source: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(super::visibility::shader(device, source).into()) });
         let shared = compile(self.shared);
         let vertex = self.vertex.map(compile).unwrap_or_else(|| shared.clone());
         (vertex, shared)
@@ -258,6 +270,10 @@ impl Definition {
         let mut fields = String::new();
         let mut members = String::new();
         let mut outputs = String::new();
+        let mut record = String::new();
+        let mut restore = String::new();
+        let mut entry = String::new();
+        let mut transfer = String::new();
         let mut load = String::new();
         let mut read = Vec::new();
         if !shadow {
@@ -278,9 +294,20 @@ impl Definition {
             writeln!(declarations, "@group(1) @binding({}) var<storage, read> filmColumn{i}: array<f32>;", FIRST_COLUMN + i as u32).unwrap();
             writeln!(members, "  {name}: {ty},").unwrap();
             writeln!(fields, "  @location({}) {qualifier}filmAttr{i}: {ty},", 11 + i).unwrap();
+            writeln!(transfer, "out.filmAttr{i} = in.filmAttr{i};").unwrap();
+            if matches!(step, Step::Vertex) {
+                writeln!(entry, "out.filmAttr{i} += offset.x * dpdx(input.filmAttr{i}) + offset.y * dpdy(input.filmAttr{i});").unwrap();
+            }
             writeln!(outputs, "  out.filmAttr{i} = values.{name};").unwrap();
             let components: Vec<_> = (0..*size).map(|j| format!("filmColumn{i}[{row} * {size}u + {j}u]")).collect();
             writeln!(load, "  values.{name} = {ty}({});", components.join(", ")).unwrap();
+            let swizzle = &"xyzw"[..*size];
+            let slot = 8 + i;
+            for (j, component) in swizzle.chars().enumerate() {
+                let part = if *size == 1 { String::new() } else { format!("[{j}]") };
+                writeln!(record, "records[at+{slot}u].{component} = in.filmAttr{i}{part};").unwrap();
+            }
+            writeln!(restore, "out.filmAttr{i} = field(ids, weights, {slot}u).{swizzle};").unwrap();
             read.push(format!("in.filmAttr{i}"));
         }
         writeln!(source, "{declarations}struct FilmAttributes {{\n{members}}}
@@ -291,6 +318,10 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
 {load}  return values;
 }}").unwrap();
         *source = source.replace("// @film-fields", &fields)
+            .replace("// @film-transfer", &transfer)
+            .replace("// @film-entry", &entry)
+            .replace("// @record-fields", &record)
+            .replace("// @read-fields", &restore)
             .replace("// @film-varyings", &format!("let values = filmAttributes(vertex, instance);\n  {outputs}"))
             .replace("/*@vertex-attributes*/", ", filmAttributes(vertex, instance)")
             .replace("/*@fragment-attributes*/", &format!(", FilmAttributes({})", read.join(", ")));
@@ -365,6 +396,36 @@ fn filmAttributes(vertex: Vertex, instance: Instance) -> FilmAttributes {{
             let declaration = &self.declarations[i];
             spans.push((declaration.name.clone(), source.lines().count() + 1, declaration.wgsl.lines().count().max(1)));
             writeln!(source, "{}", link::linked_source(&self.declarations, i)).unwrap();
+        }
+        if let Some(index) = &stage.index {
+            if !matches!(self.inputs.as_slice(), [data::Input::List { .. }, ..]) {
+                return Err(failure(format!(
+                    "{}: an indexed compute requires a list as its first input",
+                    self.name
+                )));
+            }
+            // One head per output and one link per row of the first list. Clear and build are separate
+            // dispatches so every reader sees the completed chains in stable order.
+            writeln!(
+                source,
+                "@group(0) @binding({}) var<storage, read_write> filmB: array<atomic<u32>>;
+{index}
+@compute @workgroup_size({WORKGROUP})
+fn filmClear(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+  let i = id.x + id.y * groups.x * {WORKGROUP}u;
+  let heads = u32(filmValues[{header}].x);
+  if (i < arrayLength(&filmB)) {{ atomicStore(&filmB[i], arrayLength(&filmB) - heads); }}
+}}
+@compute @workgroup_size({WORKGROUP})
+fn filmBuild(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {{
+  let i = id.x + id.y * groups.x * {WORKGROUP}u;
+  let heads = u32(filmValues[{header}].x);
+  let rows = arrayLength(&filmB) - heads;
+  if (i < rows) {{ filmInsert(i, rows, heads); }}
+}}",
+                status + 1
+            )
+            .unwrap();
         }
         let first = source.lines().count() + 3;
         write!(source, "fn filmCompute(input: FilmElement, params: FilmParams, attributes: FilmAttributes) -> FilmOutputs {{\n  var output: FilmOutputs;\n{}\n  return output;\n}}\n", own(&stage.wgsl)).unwrap();
@@ -456,6 +517,10 @@ fn filmMain(@builtin(global_invocation_id) id: vec3u) {{
   color = layer.rgb;",
             };
             source = source.replace("// @film-composite", &format!("{COMPOSITE}\n  {apply}"));
+            // Only a composite that writes alpha needs the light to say what a volume keeps.
+            if matches!(stage.alpha, Alpha::Blend) {
+                source = source.replace("// @film-coverage", "alpha = pane_at(in, front).layer.a;");
+            }
         }
         let params = super::params::block(&self.params, |k| format!("filmValues[{k}]")).map_err(|problem| failure(format!("{}: {problem}", self.name)))?;
         write!(source, "\n@group(1) @binding(2) var<storage, read> filmValues: array<vec4f>;\nstruct FilmParams {{\n{}}}\nfn filmParams() -> FilmParams {{\n  var p: FilmParams;\n{}  return p;\n}}\n", params.fields, params.load).unwrap();
@@ -502,6 +567,9 @@ fn sample_{key}(uv: vec2f) -> vec4f {{ return {sample}; }}",
         }
         let miss = |k: usize| format!("atomicAdd(&filmStatus[{k}u], 1u);");
         source.push_str(&data::source(&self.inputs, &data::Reach { values: "filmValues", base: &base, pictures: &pictures, level: vertex_sampling, miss: counts.then_some(&miss as &dyn Fn(usize) -> String) }));
+        if !shadow_pass && self.post.is_none() {
+            source = source.replace("textureSample(filmMap", "surface_sample(filmMap");
+        }
         self.columns(&mut source, shadow_pass)?;
         // Store original offsets separately. Compiler messages should name the author's lines.
         // Each entry spans from its first line to its last, the closing lines of a block included.
@@ -617,7 +685,47 @@ fn filmComposite(input: FilmCompositeInput, original: {ty}, params: FilmParams) 
                 }
             }
         }
+        // A discard in the cutout (including a linked helper) rejects one
+        // triangle, not the entire ray. Only rewrite parsed kill statements.
+        if !shadow_pass && cutout.is_some() {
+            let mut kills = Vec::new();
+            for (_, function) in module.functions.iter() {
+                if function.name.as_deref().is_some_and(|name| name == "filmCutout" || name.starts_with(link::PREFIX)) {
+                    let mut sites = Vec::new();
+                    kill_sites(&function.body, &mut sites);
+                    kills.extend(sites.into_iter().map(|at| (at, function.result.is_none())));
+                }
+            }
+            kills.sort_unstable();
+            for (at, void) in kills.into_iter().rev() {
+                let reject = if void { "if (!tracing) { discard; } rejected = true; return" }
+                    else { "if (!tracing) { discard; } rejected = true" };
+                source.replace_range(at..at + "discard".len(), reject);
+            }
+        }
         Ok((source, reads))
+    }
+}
+
+fn kill_sites(block: &naga::Block, sites: &mut Vec<usize>) {
+    use naga::Statement;
+    for (statement, span) in block.span_iter() {
+        match statement {
+            Statement::Kill => sites.push(span.to_range().unwrap().start),
+            Statement::Block(block) => kill_sites(block, sites),
+            Statement::If { accept, reject, .. } => {
+                kill_sites(accept, sites);
+                kill_sites(reject, sites);
+            }
+            Statement::Switch { cases, .. } => {
+                for case in cases { kill_sites(&case.body, sites); }
+            }
+            Statement::Loop { body, continuing, .. } => {
+                kill_sites(body, sites);
+                kill_sites(continuing, sites);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -712,13 +820,19 @@ impl Stage {
                 // a solid, one-sided thing antialiased, the way most are drawn, is made now, inside
                 // the error scope, so a film's mistake is told here, naming its shader.
                 let solid = things.lit(scene::Mode::Solid);
-                solid.get(1, false, false);
+                // A vertex block can write its alpha too.
+                let cuts = def.cutout.is_some() || def.vertex.is_some();
+                solid.get(scene::Way { many: true, double_sided: false, mirrored: false, traces: false, cuts });
                 Pipeline::Surface(Box::new(Surface {
+                    cuts,
+                    moves: def.vertex.is_some(),
                     solid,
+                    contacts: things.contacts(),
                     layers: things.layers(),
                     clear: things.lit(scene::Mode::Blend),
                     clear_depth: things.pane(scene::Mode::ClearDepth),
                     transmission: (pictures <= gpu.layouts.glass_inputs).then(|| things.lit(scene::Mode::Transmission)),
+                    volume: (pictures <= gpu.layouts.glass_inputs).then(|| things.volume()),
                     shadow: shadow::Shadow::with_source(device, &gpu.layouts, depth, &layout),
                 }))
             }
@@ -757,7 +871,8 @@ impl Stage {
         if let Some(problem) = data::issue(&def.inputs) {
             return Err(failure(format!("{}: {problem}", def.name)));
         }
-        let buffers = 2 + def.attributes.len() + stage.outputs.len();
+        let buffers =
+            2 + def.attributes.len() + stage.outputs.len() + usize::from(stage.index.is_some());
         let most = device.limits().max_storage_buffers_per_shader_stage as usize;
         if stage.outputs.is_empty() || buffers > most {
             return Err(failure(format!("{}: give a compute program one or more outputs, and at most {} attributes and outputs together on this GPU", def.name, most.saturating_sub(2))));
@@ -774,14 +889,23 @@ impl Stage {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&def.name), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(&def.name), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(&def.name), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(&def.name),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some("filmMain"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let compile = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(&def.name),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let pipeline = ComputePipelines {
+            index: stage
+                .index
+                .as_ref()
+                .map(|_| [compile("filmClear"), compile("filmBuild")]),
+            main: compile("filmMain"),
+        };
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("{}: {error}", def.name)));
         }
@@ -966,7 +1090,20 @@ mod tests {
             surface: None,
             composite: None,
             post: None,
-            compute: Some(ComputeStage { wgsl: wgsl.into(), outputs: vec![Output { name: "position".into(), size: 3 }, Output { name: "fade".into(), size: 1 }] }),
+            compute: Some(ComputeStage {
+                index: None,
+                wgsl: wgsl.into(),
+                outputs: vec![
+                    Output {
+                        name: "position".into(),
+                        size: 3,
+                    },
+                    Output {
+                        name: "fade".into(),
+                        size: 1,
+                    },
+                ],
+            }),
             simulation: None,
             declarations: vec![],
             uses: Default::default(),
@@ -981,6 +1118,24 @@ mod tests {
         assert!(source.contains("filmOut1[index * 1u + 0u] = v0;"));
         assert!(source.contains("(u32(header.z) & 2u) != 0u"));
         assert!(source.contains("attributes.home = vec3f(filmIn0[index * 3u + 0u]"));
+    }
+
+    #[test]
+    fn an_ordered_list_index_is_built_before_the_compute() {
+        let mut def = swirl("output.fade = f32(atomicLoad(&filmB[input.index]));");
+        def.compute.as_mut().unwrap().index = Some("fn filmInsert(index: u32, rows: u32, heads: u32) { atomicMin(&filmB[index % heads], index); }".into());
+        assert!(def.compute_source().is_err());
+        def.inputs.push(data::Input::List {
+            name: "positions".into(),
+            size: 3,
+        });
+        def.inputs.push(data::Input::List {
+            name: "coordinates".into(),
+            size: 1,
+        });
+        let source = def.compute_source().unwrap();
+        assert!(source.contains("fn filmClear("));
+        assert!(source.contains("fn filmBuild("));
     }
 
     #[test]
@@ -1035,7 +1190,7 @@ mod tests {
             let vertex = sources.vertex.unwrap();
             assert!(vertex.contains("let changed = filmVertex("));
             assert!(vertex.contains("textureSampleLevel(filmMap0"));
-            assert!(sources.shared.contains("textureSample(filmMap0"));
+            assert!(sources.shared.contains(if shadows { "textureSample(filmMap0" } else { "surface_sample(filmMap0" }));
             assert!(sources.shared.contains("filmCutout(FilmPoint("));
             assert_eq!(sources.shared.contains("filmSurface("), !shadows);
             assert_eq!(sources.shared.contains("filmComposite("), !shadows);

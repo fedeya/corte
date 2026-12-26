@@ -2,6 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { corte as corteDirectory, natives } from "./packages.ts"
 import * as Readme from "./readme.ts"
+import * as Docs from "../packages/cli/src/docs.ts"
 
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
@@ -120,7 +121,17 @@ const program = Effect.gen(function* () {
   // corte's skills for coding agents, which `corte install skill` installs from here.
   yield* fs.copy(path.join(root, "skills"), path.join(dist, "skills"), { overwrite: true })
   // corte's API as `corte docs` reads it, which scripts/api.ts writes from the TSDoc before the bundle.
-  yield* fs.copyFile(path.join(root, "packages/cli/generated/docs.json"), path.join(dist, "docs.json"))
+  const docs = yield* Schema.decodeEffect(Docs.ReferenceJson)(
+    yield* fs.readFileString(path.join(root, "packages/cli/generated/docs.json")),
+  )
+  // Files live in the repository. Like the README, cite them at the tag for this release.
+  const examples = docs.examples.map((example) => {
+    if (!example.source.includes("/")) return example
+    const target = example.source.replace(/:(\d+)$/, "#L$1")
+    return { ...example, source: `${repository}/blob/v${source.version}/${target}` }
+  })
+  const bundled = yield* Schema.encodeEffect(Docs.ReferenceJson)({ ...docs, examples })
+  yield* fs.writeFileString(path.join(dist, "docs.json"), bundled)
   for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
   yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)
 })

@@ -41,6 +41,9 @@ pub(crate) struct World {
     /// Clouds whose points are packed on the GPU from columns, after the computes.
     #[serde(default)]
     pub(crate) packs: Vec<PointPack>,
+    /// Scalar columns used as volume densities. Validate at the producer, including unseen corners.
+    #[serde(default)]
+    pub(crate) densities: Vec<u32>,
     /// Indexed meshes extracted once per exposure, shared by every view and pass.
     #[serde(default)]
     pub(crate) isosurfaces: Vec<Isosurface>,
@@ -309,6 +312,7 @@ pub(crate) struct Lamp {
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AreaLamp {
+    pub(crate) shadow: bool,
     /// Its middle, in the world.
     pub(crate) center: Vec3,
     /// Half its width, along its right edge.

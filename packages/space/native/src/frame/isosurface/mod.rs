@@ -5,7 +5,7 @@ use crate::{
     failure,
     gpu::{Gpu, entry},
     layout::VERTEX_FLOATS,
-    store::Mesh,
+    store::{Cuts, Mesh},
     world::Isosurface,
 };
 use napi::bindgen_prelude::Result;
@@ -243,6 +243,9 @@ pub(super) fn extract(gpu: &Gpu, fields: &[Isosurface], columns: &Columns, meshe
             pass.dispatch_workgroups(cut.across, cut.down, 1);
         }
         output.push(Mesh {
+            geometry: None,
+            // Its vertices are written on the GPU, their alpha with them.
+            cuts: if template.cuts == Cuts::Never { Cuts::Never } else { Cuts::Always },
             vertices,
             indices,
             count,

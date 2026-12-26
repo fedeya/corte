@@ -73,7 +73,8 @@ const drawers = (shade: number, shown: number) => ({
         sound: undefined,
         frameAt: (at) =>
           Effect.succeed({
-            index: Film.FrameIndex.make(Math.round(Duration.toSeconds(Duration.fromInputUnsafe(at)) * 30)),
+            index: Assets.PictureIndex.make(Math.round(Duration.toSeconds(Duration.fromInputUnsafe(at)) * 30)),
+            start: Duration.fromInputUnsafe(at),
             width: 8,
             height: 8,
             rgba: new Uint8Array(8 * 8 * 4).fill(shown),

@@ -18,6 +18,7 @@ type Start = { readonly position: Vec3; readonly normal?: Vec3 }
  * A birth sampled in the containing group's axes. Position is in scene units
  * and velocity is in units per second. The id and both clocks come from Animation.emit.
  *
+ * @also spawn point
  * @category models
  */
 export const Particle = Schema.Struct({
@@ -42,6 +43,7 @@ export type Particle = typeof Particle.Type
  * particle, stop holds it still, and bounce retains the given fraction (0 to 1)
  * of its normal speed, without friction. All responses keep the original lifetime.
  *
+ * @also spawn from surface
  * @category models
  */
 export interface ParticleOptions {
@@ -239,6 +241,7 @@ const emit = ({
  * }
  * ```
  *
+ * @also emitter, ballistic
  * @category motion
  */
 export function particles(
@@ -271,6 +274,7 @@ type Streak = { readonly position: Vec3; readonly spriteTravel: Vec3 }
  *   .children(Space.tags.sprite.geometry({ shape: "circle", diameter: 0.02 }))
  * ```
  *
+ * @also speed lines, stretched billboard
  * @category motion
  */
 export function streak(exposure: Moment.Span): (particle: Moving) => Streak

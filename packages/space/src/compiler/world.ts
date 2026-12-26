@@ -31,7 +31,7 @@ import { texturesTag } from "../drawings.ts"
 import { besideTag, isLightTag, levelTag, solidTag } from "../vocabulary.ts"
 import * as Detail from "../engine/detail.ts"
 import { solidPart } from "./solids.ts"
-import { captureCopies, captureShader, meshWithMaterials } from "./materials.ts"
+import { captureCopies, captureShader, freeVolume, meshWithMaterials } from "./materials.ts"
 import * as Copies from "../engine/copies.ts"
 import * as Result from "effect/Result"
 import { WorldResources } from "./resources.ts"
@@ -51,11 +51,13 @@ type Light = NonNullable<Space.World["lights"]>[number]
 type SpatialPart = Space.Thing | Space.Group
 const decodePlacement = decodeUnknownEffect(Placement)
 const decodeCopies = decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })),
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })).check(
+    Groups.distinctKeys,
+  ),
   { onExcessProperty: "error" },
 )
 const decodeNamed = decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })),
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })).check(Groups.distinctKeys),
   { onExcessProperty: "error" },
 )
 
@@ -212,6 +214,11 @@ const spatialParts = Effect.fnUntraced(function* (
         things.push({ ...placement, levels })
         break
       }
+      case "space-volume": {
+        const value = yield* freeVolume(refs, props, here)
+        things.push(yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
+        break
+      }
       case "space-text":
       case "space-mesh": {
         if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
@@ -292,9 +299,9 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-rect-area": {
-        if (["shadow", "resolution", "bias", "normalBias"].some((key) => key in props)) {
+        if (["resolution", "bias", "normalBias"].some((key) => key in props)) {
           return yield* treeError(
-            "h.rectAreaLight casts no shadow: nothing blocks its light. For a shadow, light the scene with a spot or point light with shadow too",
+            "h.rectAreaLight takes shadow: true or false. Change its width and height to change how soft its shadows are",
             here,
           )
         }
@@ -439,7 +446,12 @@ export const compile = (capture: CaptureShot) =>
     yield* resources.appendTo(inputs, view)
     return {
       params: capture(shot, resources.clouds),
-      inspect: inspectWorld("exposures" in shot ? shot.exposures[0] : shot, resources.pieces, resources.clouds),
+      inspect: inspectWorld(
+        "exposures" in shot ? shot.exposures[0] : shot,
+        resources.pieces,
+        resources.clouds,
+        resources.blended,
+      ),
       inputs,
     }
   })

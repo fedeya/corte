@@ -134,7 +134,7 @@ const Shot = Video.view({
     const on = Option.match(sea(seconds).pointer, {
       onNone: () => "sky",
       onSome: (hit) =>
-        hit.keys.includes("boat") ? "boat" : hit.keys.includes("buoys") ? `buoy ${hit.rows[0]}` : "water",
+        hit.keys.includes("boat") ? "boat" : hit.keys.includes("buoys") ? `buoy ${hit.rows[0]?.index}` : "water",
     })
     return h.group(
       h.space(Sea(h, {})).geometry({ at: { x: 0, y: 0 }, width: picture.width, height: picture.height }),

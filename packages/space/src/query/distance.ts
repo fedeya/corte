@@ -6,7 +6,7 @@ import * as M from "../engine/math.ts"
 import { combine } from "../meshes.ts"
 import { solidError, solidPieces } from "../solids.ts"
 import * as Geometry from "./geometry.ts"
-import type { Copy } from "./parts.ts"
+import { type Copy, keysOf } from "./parts.ts"
 import { placedCopies } from "./query.ts"
 
 /**
@@ -57,6 +57,8 @@ export class Baked extends Data.Grid<3, 1> {
 /**
  * A scalar `Space.grid` signed in the solid's coordinates. Each axis includes both ends of
  * its interval, `cellSize` apart. Reading `values` gives a copy, x fastest.
+ *
+ * @also sdf
  * @category models
  */
 export type DistanceField = Baked
@@ -182,6 +184,8 @@ const unresolved = (mesh: Mesh, field: DistanceField) => {
  *   return yield* Space.distanceField(post, { cellSize: 0.02 })
  * })
  * ```
+ *
+ * @also sdf, mesh to volume
  * @category constructors
  */
 export const distanceField = Effect.fn("Space.distanceField")(function* (
@@ -199,7 +203,7 @@ export const distanceField = Effect.fn("Space.distanceField")(function* (
   if (!copies.length) return yield* problem({ _tag: "Empty" }, "give at least one visible closed solid")
   const pieces = yield* solidPieces({ operation: "union", operands: copies.map((_, i) => i) }, copies.map(placed)).pipe(
     Effect.mapError((issue) =>
-      solidError(issue, (i) => `Space.distanceField part ${i} ${copies[i]?.keys.join("/") ?? ""}`),
+      solidError(issue, (i) => `Space.distanceField part ${i} ${keysOf(copies[i]?.path ?? []).join("/")}`),
     ),
   )
   const mesh = combine(pieces.map((mesh) => ({ mesh })))
@@ -250,7 +254,7 @@ export const distanceField = Effect.fn("Space.distanceField")(function* (
       offset += piece.triangles.length / 3
       return face < offset
     })
-    const keys = copies[part]?.keys ?? []
+    const keys = keysOf(copies[part]?.path ?? [])
     return yield* problem(
       { _tag: "Underresolved", triangle: face, suggestedCellSize: cellSize / 2, keys },
       `triangle ${face} of the union (${keys.join("/") || "part " + part}) has no samples on both sides. Reduce cellSize below ${cellSize}`,

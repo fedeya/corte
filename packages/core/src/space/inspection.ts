@@ -110,6 +110,8 @@ export interface ComputeSummary {
   readonly program: string
   readonly count: number
   readonly params: (typeof BoundShader.Type)["params"]
+  /** Each input list's entry count and source, an array or a computed column. */
+  readonly lists?: ReadonlyArray<{ readonly name: string; readonly count: number; readonly from: string }>
   readonly attributes: ReadonlyArray<{ readonly name: string; readonly from: string; readonly bytes: number }>
   readonly outputs: ReadonlyArray<{
     readonly name: string
@@ -272,13 +274,71 @@ export interface SpatialContents {
     readonly copies: number
     readonly opacity: number
     readonly transmission: number
+    /**
+     * `transmission` once a uniform metal has blocked its share, or `"per pixel"` where a picture or
+     * a shader changes it across the surface. Worked out from the material: no pixel is measured.
+     */
     readonly effectiveTransmission: number | "per pixel"
+    /**
+     * What changes its `transmission` across the surface, where it's `"per pixel"`: the pictures
+     * that scale it and a shader that may. `transmission` is still the number the material says.
+     */
+    readonly transmissionVariesBy?: ReadonlyArray<"transmissionMap" | "metalnessMap" | "shader">
     readonly ior: number
     readonly thickness: number
     /** 20 over its Abbe number, as its material says it. */
     readonly dispersion: number
-    /** What splits the view through it: none without transmission and a thickness to bend through. */
+    /**
+     * What splits the view through it: none without transmission, and a thickness or a volume to
+     * bend through.
+     */
     readonly effectiveDispersion: number
+    /**
+     * What fills it, as its material says it, each field resolved to what's drawn, and as
+     * `coefficients`: how much red, green and blue linear light it takes, or turns aside, a unit
+     * of the world, of what's there. A scattering's are its `tint` over its strongest channel and
+     * its `distance`. All 0 where it does nothing, as an absorption of white. A part is `false`
+     * where its material turns it off, and left out where nothing says it.
+     */
+    readonly volume?: {
+      readonly absorption?:
+        | {
+            readonly color: string
+            readonly distance: number
+            readonly coefficients: readonly [number, number, number]
+          }
+        | false
+      readonly scattering?:
+        | {
+            readonly tint: string
+            readonly distance: number
+            readonly forward: number
+            readonly coefficients: readonly [number, number, number]
+          }
+        | false
+      /**
+       * A free grid in object coordinates or a contained grid before clipping to its mesh. `low` and `high` are in the indicated frame.
+       * A part belongs to a combination or boolean, a node to a rigid glTF primitive. `toObject` maps
+       * those coordinates into the object before its placement or any copies. Three rows
+       * of four numbers multiply [x, y, z, 1]. This does not measure which cells are visible.
+       */
+      readonly density?: {
+        readonly toObject: ReadonlyArray<number>
+        readonly source: string
+        readonly cells: Space.Vec3
+        readonly low: Space.Vec3
+        readonly high: Space.Vec3
+      } & (
+        | { readonly boundary: "grid"; readonly frame: "object" }
+        | { readonly boundary: "mesh"; readonly frame: "object" | "part" }
+        | { readonly boundary: "mesh"; readonly frame: "node"; readonly node: string }
+      )
+    }
+    /**
+     * Whether its material lets light through to its volume: none without transmission. Where that's
+     * `"per pixel"`, true though a picture may let none through in places.
+     */
+    readonly effectiveVolume?: boolean
     readonly roughness: number
     readonly metalness: number
     readonly matte: boolean
@@ -366,16 +426,17 @@ export interface SpatialContents {
   readonly importedCamera?: Space.Camera & { readonly name: string }
   /** Imported lamps in world coordinates, after node visibility and instance modulation. */
   readonly importedLights?: ReadonlyArray<Lamp>
-  /** Explicit mesh choices at the first shutter sample. Material means each run follows its finish and opacity. */
+  /** Effective choices per surface at the first shutter sample. Copies with different casting values report "material". */
   readonly shadowSurfaces?: ReadonlyArray<{
     readonly at: string
     readonly cast: boolean | "material"
     readonly receive: boolean
   }>
   /**
-   * Lights in world order and whether objects can block them, even in clear air. A rectangle
-   * light gives its size, the way its face points, `facing`, and the way its height runs, `up`,
-   * both in the world, and how bright it lights where it's aimed; it casts no shadow.
+   * Lights in world order at the first shutter sample. `shadowed` says whether Space tests for
+   * objects blocking the light. It doesn't say whether a particular pixel lies in shadow.
+   * A rectangle light gives its size, face direction (`facing`) and height direction (`up`) in
+   * world coordinates. Its `intensity` assumes a clear path from the entire panel to its target.
    */
   readonly lights?: ReadonlyArray<LampLight | RectangleLight>
   /**
@@ -416,9 +477,11 @@ export interface RectangleLight {
   readonly facing: Space.Vec3
   readonly up: Space.Vec3
   readonly color: string
+  /** Brightness at the target with the whole panel in view. */
   readonly intensity: number
   readonly scatter: number
-  readonly shadowed: false
+  /** Whether Space checks for blockers at the first shutter sample. A pixel may still see the whole panel. */
+  readonly shadowed: boolean
   readonly shadow?: never
 }
 

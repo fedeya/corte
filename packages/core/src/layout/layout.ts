@@ -11,12 +11,12 @@ import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
-import { anchorRef, pinOf } from "./alignment.ts"
+import { alignOf, anchorPoint, attached as placedAfter, pinOf, share } from "./alignment.ts"
 import { diagnostics, type FrameLayoutError, type Finding, type Said, type Where } from "./diagnostics.ts"
 import { allocated, sizing, tightRoom, type Room, type Sized, type BoxNode } from "./sizing.ts"
 import { paints } from "./paint.ts"
 import { measurements } from "./measurement.ts"
-import { groupLayout } from "./groups.ts"
+import { type GroupAlignment, groupLayout } from "./groups.ts"
 import { leafLayout, type Sizes } from "./leaves.ts"
 import { textLayout } from "./text.ts"
 
@@ -39,8 +39,21 @@ export interface Laid {
   readonly findings: ReadonlyArray<Finding>
   /** Where layout put each node of the frame, in its group's coordinates. */
   readonly boxes: WeakMap<Scene.Node, Box>
+  readonly measurements: WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>
+  /** The points each drawn occurrence of a `Video.measure` read. */
+  readonly points: WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>
+  /** Where each drawing pinned at a point met it. */
+  readonly joints: WeakMap<Drawn.Node, Anchors.Joint>
   /** The source and placed box of each occurrence in the drawn tree. */
   readonly sources: WeakMap<Drawn.Node, Drawn.Source>
+  /** The natural sizes of the pictures it was laid out with. */
+  readonly sizes: Sizes
+}
+
+/** A node's `align` point of its group's inside, over its group's own, as a point there. */
+const alignedAt = (own: Scene.Align | undefined, group: Scene.Align | undefined): Scene.Position => {
+  const { x, y } = alignOf(own, group)
+  return { x: `${share(x) * 100}%`, y: `${share(y) * 100}%` }
 }
 
 const cache = new WeakMap<Scene.Frame, WeakMap<Metrics.Fonts, WeakMap<Sizes, Laid>>>()
@@ -67,6 +80,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const { errors, findings, fail, warn, ignoreSpan, placing } = reports
   const boxes = new WeakMap<Scene.Node, Box>()
   const sources = new WeakMap<Drawn.Node, Drawn.Source>()
+  const roomMeasurements = new WeakMap<Scene.Group, ReadonlyMap<string, Anchors.Measurement>>()
+  const points = new WeakMap<Drawn.Node, ReadonlyMap<string, Anchors.Measurement>>()
+  const joints = new WeakMap<Drawn.Node, Anchors.Joint>()
   const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
   let hasReferences = false
   const size = sizing(reports)
@@ -76,9 +92,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       fit: "expand",
     })
     if (!hasReferences) return inside
-    return { ...inside, children: resolve(Drawn.Group(inside)).children }
+    return { ...inside, children: resolve(Drawn.Group(inside), tile).children }
   })
+  const alignments: GroupAlignment = { current: undefined }
   const groups = groupLayout({
+    alignments,
     measurements: measurements(lay, reports.measure),
     diagnostics: reports,
     sizing: size,
@@ -89,8 +107,21 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const { layText, spansOf } = textLayout({ fonts, sizing: size, paints: paint, warn })
   const layLeaf = leafLayout({ fonts, sizes, sizing: size, paints: paint, warn, groups })
 
-  function resolve(top: Drawn.Group) {
-    return Anchors.resolve(top, anchors, boxes, sources, sizes, fail, paint.paintLinkedPath, spansOf)
+  function resolve(top: Drawn.Group, picture: Scene.Viewport) {
+    return Anchors.resolve(
+      top,
+      picture,
+      anchors,
+      boxes,
+      sources,
+      sizes,
+      fail,
+      paint.paintLinkedPath,
+      roomMeasurements,
+      points,
+      spansOf,
+      joints,
+    )
   }
 
   function linkedPath(child: Scene.LinkedPath, where: Where) {
@@ -139,16 +170,32 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     ...sized,
     emit: (x, y, lineAlign) => {
       const box = { x, y, width: sized.width, height: sized.height }
+      // Its group's alignment, read before what it holds is drawn and sets its own.
+      const groupAlign = alignments.current
       const drawn = sized.emit(x, y, lineAlign)
       const source: Drawn.Source = { node, box: placing() ? box : undefined }
       if (placing()) {
         boxes.set(node, box)
-        const at = anchorRef(node.at)
+        // Placed after layout, it's pinned at its `at`, or at its own `align` point of its group's inside.
+        const at = placedAfter(node) ? (node.at ?? alignedAt(node.align, groupAlign)) : undefined
         const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
         const framing = node._tag === "Group" ? node.framing : undefined
-        if (node.id !== undefined || at !== undefined || namedSpans || framing !== undefined) {
-          anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized), framing })
-          if (at !== undefined || framing !== undefined) hasReferences = true
+        const resolves =
+          at !== undefined || framing !== undefined || (node._tag === "Group" && node.measures !== undefined)
+        if (node.id !== undefined || namedSpans || resolves) {
+          anchors.set(drawn, {
+            _tag: "Box",
+            id: node.id,
+            box,
+            where,
+            at,
+            pin: pinOf(node, sized),
+            framing,
+            anchor: anchorPoint(node.anchor),
+            // Without an `at` there's no point to take a turn from: layout says it's ignored.
+            inherit: node.at === undefined ? undefined : node.inherit,
+          })
+          if (resolves) hasReferences = true
         }
       }
       sources.set(drawn, source)
@@ -163,6 +210,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const layOnce = (node: BoxNode, room: Room, where: Where): Sized => {
     if (node.aspect !== undefined && (node._tag === "Text" || node._tag === "TextPath")) {
       warn(where, "ignored", "text has no aspect: its lines size it. Remove `aspect`")
+    }
+    if (node.inherit !== undefined && node.at === undefined) {
+      warn(
+        where,
+        "ignored",
+        "inherit takes the turn and scale of the point it's pinned at: give it an `at`, or remove `inherit`",
+      )
     }
     if (node._tag === "Group") return layGroup(node, room, where)
     if (node._tag === "Text") return layText(node, room, where)
@@ -196,13 +250,17 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  const attached = hasReferences ? resolve(top) : top
+  const attached = hasReferences ? resolve(top, frame) : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
     errors,
     findings,
     boxes,
+    measurements: roomMeasurements,
+    points,
+    joints,
     sources,
+    sizes,
   }
 }
 

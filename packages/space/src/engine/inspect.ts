@@ -1,7 +1,7 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { bindingOf, runsOf, materialOver, finishOf } from "./surfaces.ts"
+import { surfacePlacement, densityOf, bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
 import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
@@ -81,9 +81,8 @@ const optical = (m: Space.Material | undefined) =>
   m?.ior !== undefined ||
   m?.thickness !== undefined ||
   m?.opacity !== undefined ||
-  m?.dispersion !== undefined
-const layering = (m: Space.Material | undefined) =>
-  m?.anisotropy !== undefined || m?.iridescence !== undefined || m?.sheen !== undefined
+  m?.dispersion !== undefined ||
+  m?.volume !== undefined
 const mapNames = [
   [LayerMaps.anisotropy | LayerMaps.anisotropyStrength, "anisotropyMap"],
   [LayerMaps.iridescence, "iridescenceMap"],
@@ -107,6 +106,33 @@ const hex = (linear: Space.Vec3) =>
     .join("")
     .toUpperCase()
 
+/** A volume with its defaults, and what the renderer makes of each of its parts that isn't off. */
+const volumeOf = (
+  volume: NonNullable<Space.Material["volume"]>,
+  density: ReturnType<typeof densityOf>,
+): NonNullable<Optics["volume"]> => {
+  const { absorption, scattering } = volume
+  const coefficients = Layers.coefficientsOf(volume)
+  return {
+    ...(density && {
+      density: {
+        ...density.coordinates,
+        toObject: density.toObject.map((n) => (n === 0 ? 0 : n)),
+        source: typeof density.grid.values === "string" ? "array" : Computes.labelOf(density.grid.values),
+        cells: density.grid.cells,
+        low: density.grid.low,
+        high: density.grid.high,
+      },
+    }),
+    ...(absorption === undefined
+      ? {}
+      : { absorption: absorption && { ...absorption, coefficients: coefficients.absorption } }),
+    ...(scattering === undefined
+      ? {}
+      : { scattering: scattering && { ...plainScattering, ...scattering, coefficients: coefficients.scattering } }),
+  }
+}
+
 // Keep the same run and posed-owner boundaries as the renderer. A named
 // shader binds once, but different runs can inherit different materials.
 const inspectSurfaces = (
@@ -115,11 +141,17 @@ const inspectSurfaces = (
   nodes: ReadonlyArray<Posed> | undefined,
   at: string,
   copies: number,
+  computed: ReturnType<typeof Computes.summaries>,
   optics: Array<Optics>,
   layers: Array<Layered>,
   unread: Array<Unread>,
+  shadows: {
+    readonly blended: ReadonlySet<string>
+    readonly low: number
+    readonly high: number
+    readonly surfaces: Array<NonNullable<SpatialContents["shadowSurfaces"]>[number]>
+  },
   inherited?: Group["reflections"],
-  lit = false,
 ) => {
   const edits = Object.values(thing.materials ?? {})
   const named = edits.some(
@@ -129,29 +161,38 @@ const inspectSurfaces = (
       paint.reflections !== undefined ||
       paint.ambient !== undefined,
   )
-  if (
-    !named &&
-    !lit &&
-    (thing.reflections ?? inherited) !== "surroundings" &&
-    !mirrorSettings(thing.reflections ?? inherited) &&
-    !thing.material?.shader &&
-    !optical(thing.material) &&
-    !layering(thing.material) &&
-    !edits.some((paint) => optical(paint) || layering(paint)) &&
-    !mesh?.surfaces?.some((run) => optical(run.material) || layering(run.material) || run.unread !== undefined)
-  ) {
-    return undefined
-  }
   const runs = mesh ? runsOf(mesh) : undefined
   if (runs && Result.isFailure(runs)) return new Map<string | undefined, boolean>()
   const surfaces = new Map<string | undefined, boolean>()
   for (const run of runs?.success ?? [undefined]) {
     const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
-    if (part !== undefined && nodes?.[part.node]?.visible === false) continue
+    const node = part === undefined ? undefined : nodes?.[part.node]
+    if (node?.visible === false) continue
     const key = named ? run?.name : undefined
     const { call, override } = bindingOf(thing, run?.name, inherited, at)
     const outer = materialOver(override, thing.material)
     const m = materialOver(outer, run?.material)
+    const finish = finishOf(
+      outer,
+      m,
+      { roughness: run?.roughnessMap !== undefined, metalness: run?.metalnessMap !== undefined },
+      !!call,
+    )
+    if (shadows.high > 0) {
+      const participation = Shadows.participation(thing, {
+        unlit: !!m?.unlit,
+        blends: !!call && shadows.blended.has(call.name),
+        transmission: finish.transmission,
+      })
+      const opacity = m?.opacity ?? 1
+      const low = participation.casting(opacity * shadows.low)
+      const high = participation.casting(opacity * shadows.high)
+      shadows.surfaces.push({
+        at: run?.name === undefined ? at : at + ".materials." + run.name,
+        cast: low.cast === high.cast ? low.cast : "material",
+        receive: participation.receive,
+      })
+    }
     surfaces.set(key, surfaces.get(key) === true || !m?.unlit)
     const which = run?.name === undefined ? {} : { surface: run.name }
     if (run?.unread !== undefined && run.unread.length > 0) unread.push({ at, ...which, notes: run.unread })
@@ -209,31 +250,30 @@ const inspectSurfaces = (
       })
     }
     if (!m || !optical(m)) continue
-    const {
-      transmission: amount,
-      variable,
-      metalness,
-      ior,
-      thickness,
-      roughness,
-    } = finishOf(
-      outer,
-      m,
-      { roughness: run?.roughnessMap !== undefined, metalness: run?.metalnessMap !== undefined },
-      !!call,
-    )
+    const { transmission: amount, metallicMap, metalness, ior, thickness, roughness } = finish
+    const varies: ReadonlyArray<"transmissionMap" | "metalnessMap" | "shader"> =
+      amount > 0
+        ? [
+            ...((reads & LayerMaps.transmission) !== 0 ? (["transmissionMap"] as const) : []),
+            ...(metallicMap ? (["metalnessMap"] as const) : []),
+            ...(call ? (["shader"] as const) : []),
+          ]
+        : []
+    const density = densityOf(override, thing.material, run, surfacePlacement(mesh, run, node))
+    if (density && typeof density.grid.values !== "string") computed.add(density.grid.values)
     optics.push({
       at,
       copies,
       ...(run?.name === undefined ? {} : { surface: run.name }),
       opacity: m.opacity ?? 1,
-      transmission: m.transmission ?? 0,
-      effectiveTransmission:
-        (variable || (reads & LayerMaps.transmission) !== 0) && amount > 0 ? "per pixel" : amount * (1 - metalness),
+      transmission: m.transmission ?? (m.volume === undefined ? 0 : 1),
+      effectiveTransmission: varies.length > 0 ? "per pixel" : amount * (1 - metalness),
+      ...(varies.length === 0 ? {} : { transmissionVariesBy: varies }),
       ior,
       thickness,
       dispersion: resolved.dispersion,
-      effectiveDispersion: amount > 0 && thickness > 0 ? resolved.dispersion : 0,
+      effectiveDispersion: amount > 0 && (thickness > 0 || m.volume !== undefined) ? resolved.dispersion : 0,
+      ...(m.volume === undefined ? {} : { volume: volumeOf(m.volume, density), effectiveVolume: amount > 0 }),
       roughness,
       metalness,
       matte: m.matte ?? false,
@@ -309,7 +349,12 @@ const throughCopies =
     }, view)
 
 export const inspectWorld =
-  (world: World<string, string>, pieces: WeakMap<Thing, Piece>, buffers?: Clouds.Buffers): InspectWorld =>
+  (
+    world: World<string, string>,
+    pieces: WeakMap<Thing, Piece>,
+    buffers: Clouds.Buffers,
+    blended: ReadonlySet<string>,
+  ): InspectWorld =>
   (inputs, models, shape) => {
     // The picture's width over its height, square when the layout can't say.
     const aspect = shape !== undefined && Number.isFinite(shape) && shape > 0 ? shape : 1
@@ -395,6 +440,7 @@ export const inspectWorld =
       around = false,
       // Among copies placed on the GPU from columns, how their parts with levels are measured.
       counting?: Counting,
+      varying = false,
     ): ReflectionUse => {
       let held = 0
       let readsParent = false
@@ -444,7 +490,11 @@ export const inspectWorld =
           const piece = typeof shape === "string" && parent > 0 ? pieces.get(thing) : undefined
           if (piece !== undefined) shapes.push({ at, copies: parent, kind: "piece", ...piece })
           let nodes: ReadonlyArray<Posed> | undefined
-          if (mesh && (thing.nodes || thing.animation || mesh.scene?.nodes.some((n) => n.morphs))) {
+          // Static rigid nodes also place density, even with no animation or edits.
+          const gridOnModel =
+            mesh?.scene &&
+            (thing.material?.volumeGrid || Object.values(thing.materials ?? {}).some((p) => p.volumeGrid))
+          if (mesh && (thing.nodes || thing.animation || gridOnModel || mesh.scene?.nodes.some((n) => n.morphs))) {
             const posed = pose(mesh, thing, at)
             if (Result.isFailure(posed)) {
               poseIssues.push(posed.failure)
@@ -474,19 +524,35 @@ export const inspectWorld =
           }
           let reader: number | undefined
           if (visible > 0) {
-            if (thing.shadow !== undefined) {
-              shadowSurfaces.push({
-                at,
-                cast: Shadows.casting(thing.shadow) ?? "material",
-                receive: Shadows.receives(thing.shadow),
-              })
-            }
-            const surfaces = inspectSurfaces(thing, mesh, nodes, at, visible, optics, layers, unread, inherited, lit)
             const empty = typeof shape !== "string" && shape.kind === "points" && shape.count === 0
-            if (!empty && surfaces?.size !== 0) held++
+            // Casting is monotone in opacity. Only the two extremes can change the
+            // answer for a batch. A detail level casts only for the main camera.
+            let low = 1
+            let high = empty ? 0 : 1
+            if (!empty && varying && counting?.exact !== false) {
+              high = 0
+              ;(counting?.path ?? placements)((_, paint) => {
+                low = Math.min(low, paint.opacity)
+                high = Math.max(high, paint.opacity)
+              }, views[0]?.view)
+            }
+            const surfaces = inspectSurfaces(
+              thing,
+              mesh,
+              nodes,
+              at,
+              visible,
+              computed,
+              optics,
+              layers,
+              unread,
+              { blended, low, high, surfaces: shadowSurfaces },
+              inherited,
+            )
+            if (!empty && surfaces.size !== 0) held++
             let captured = false
             let litHere = false
-            for (const [surface, shaded] of surfaces ?? []) {
+            for (const [surface, shaded] of surfaces) {
               const here = surface === undefined ? at : at + ".materials." + surface
               const { call, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
               const source = shaded ? reflectionSource(mode, override?.reflections, lighting) : "sky"
@@ -640,6 +706,7 @@ export const inspectWorld =
         const placed = "things" in thing ? thing.copies : undefined
         const copied = "levels" in thing ? undefined : thing.placements
         const hasTravel = moving || !!copied?.some((row) => row.spriteTravel !== undefined)
+        const varies = varying || "levels" in thing || !!copied?.some((row) => Groups.coverage(row) < 1)
         const authored = placed?.count ?? copied?.length
         const copies = parent * (authored ?? 1)
         // Copies placed on the GPU have no place here: what reads a copy's place reads none.
@@ -673,6 +740,7 @@ export const inspectWorld =
                   return { path: throughCopies(placements, thing, rows), exact, scaled }
                 })()
               : counting && { ...counting, path: Pass.under(counting.path, thing, variant, level) },
+            varies,
           )
           held += nested.held * active
           // The nearest group that sees what's round it serves its things' reflections and light
@@ -861,9 +929,7 @@ export const inspectWorld =
     // Match the renderer's sun and lamp order, with or without scattering.
     const scatter = world.fog?.scatter
     const light = world.light || undefined
-    const sunless =
-      world.light === false ||
-      ((world.sky?.kind === "panorama" || !!world.importedLights?.length) && light === undefined)
+    const sunless = !Shadows.hasSun(world)
     const report = (settings: ReturnType<typeof Shadows.settings>) =>
       settings
         ? {
@@ -878,7 +944,7 @@ export const inspectWorld =
         : { shadowed: false }
     // A rectangle light's sides and face, as the renderer lays them out.
     const rectangle = (lamp: RectAreaLight): RectangleLight => {
-      const { right, top } = Area.panelOf(lamp)
+      const { right, top, shadow } = Area.panelOf(lamp)
       return {
         kind: "rectArea",
         position: lamp.position,
@@ -889,7 +955,7 @@ export const inspectWorld =
         color: lamp.color,
         intensity: lamp.intensity ?? 1,
         scatter: lamp.scatter ?? 1,
-        shadowed: false,
+        shadowed: shadow,
       }
     }
     const lights: NonNullable<SpatialContents["lights"]> = [
@@ -917,9 +983,7 @@ export const inspectWorld =
       scatter === undefined ? undefined : { strength: scatter.strength ?? 1, forward: scatter.forward ?? 0.2, lights }
     return {
       ...(shadowSurfaces.length ? { shadowSurfaces } : {}),
-      ...(world.lights?.length || light?.shadow !== undefined || scattering || importedLights?.length
-        ? { lights }
-        : {}),
+      ...(lights.length || scattering ? { lights } : {}),
       ...(scattering === undefined ? {} : { scattering }),
       ...(batches.length === 0 ? {} : { spatialBatches: batches }),
       ...(shapes.length === 0 ? {} : { shapes }),

@@ -17,6 +17,9 @@ Start from the brief and any references the user supplied. Look up material the 
 such as footage or facts about its subject. Skip comparisons with other video tools unless
 the user asks for one.
 
+Before writing a custom effect or reporting a limitation, search `bun run corte docs` for the
+effect and the underlying technique. Check the examples the search cites.
+
 Use the skill's film checks, inspect the rendered frames and deliver the video and editable
 source locally. This applies even when the film lives in `examples/`. Skip the workspace test
 suite for a film alone. Commit, push or open a pull request only if the user asks.
@@ -73,6 +76,10 @@ summary on its `export * as` in `src/index.ts`, with `@category authoring`, `kit
 sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
 its own that imports `corte-video`, so write it whole, imports included. The guides in
 `apps/docs/src/content` are checked the same way.
+
+If a useful search phrase is missing from the name and prose, add an optional TSDoc tag
+like `@also god rays, light shafts` on the export or field. Each comma-separated phrase
+matches as a unit in `corte docs`. Check the results before and after adding it.
 
 Before designing or changing a public API, read [DESIGN.md](DESIGN.md): the decisions the API
 rests on, each with the case that made it and what it cost, and the ones that are still open.

@@ -1,7 +1,9 @@
 import * as Result from "effect/Result"
 import type { Material, Mesh, Surface } from "@corte/core/Space"
-import type { Thing, Reflections } from "../world.ts"
+import type { SampledGrid } from "../sampled-grid.ts"
+import type { Thing, Reflections, VolumeGrid } from "../world.ts"
 import * as M from "./math.ts"
+import { localPlacement, type Posed } from "./pose.ts"
 import { mirrorCall } from "./mirror.ts"
 
 // A mesh's surfaces, each a run of its triangles made of a material of its own: what a thing's or
@@ -10,6 +12,52 @@ import { mirrorCall } from "./mirror.ts"
 /** Keep optical distance in the original surface's units when baking a placement into its mesh. */
 export const bakedThickness = (matrix: M.Affine, material: Material | undefined, prior: M.Affine | undefined) =>
   (material?.thickness ?? 0) > 0 ? { thicknessTransform: prior ? M.compose(matrix, prior) : matrix } : {}
+
+// A surface can inherit its name and its grid from different levels of a combination.
+// Each placement maps from the level that supplied it to the resulting mesh.
+export interface DensityPlacement {
+  readonly bakedNode?: { readonly node: string; readonly toObject: M.Affine }
+  readonly operandTransform?: M.Affine
+  readonly namedTransform?: M.Affine
+  readonly densityTransform?: M.Affine
+  readonly density?: SampledGrid
+  readonly volumeGrid?: VolumeGrid
+}
+
+export type PaintedMaterial = Omit<Material, "volume"> & {
+  readonly volume?: Omit<NonNullable<Material["volume"]>, "density"> & {
+    /**
+     * A scalar grid from `Space.density` or `Space.field.toGrid`. Its finite non-negative
+     * samples multiply absorption and scattering inside the mesh. Density is zero outside
+     * the grid and one without a grid. For smoke in air use `h.volume(grid).medium(medium)`.
+     * A named edit follows the part, a whole paint spans a combination, and a rigid glTF
+     * node uses its own coordinates. Check the frame and placement in `corte frame`.
+     *
+     * @also smoke, clouds, fog volume, heterogeneous volume, volume density
+     */
+    readonly density?: SampledGrid
+  }
+}
+
+export const bakedDensity = (
+  matrix: M.Affine,
+  surface: Surface & DensityPlacement,
+  name?: string,
+  density?: DensityPlacement["density"],
+): DensityPlacement => {
+  const place = (prior?: M.Affine) => (prior ? M.compose(matrix, prior) : matrix)
+  const named = name === undefined ? surface.namedTransform : undefined
+  const prior = density === undefined ? surface.densityTransform : undefined
+  const field = density ?? surface.density
+  // A named edit on a surface already in object coordinates needs no stored matrix.
+  const keepName =
+    surface.namedTransform !== undefined ||
+    ((name ?? surface.name) !== undefined && matrix.some((n, i) => n !== M.identity[i]))
+  return {
+    ...(keepName ? { namedTransform: place(named) } : {}),
+    ...(field === undefined ? {} : { density: field, densityTransform: place(prior) }),
+  }
+}
 
 interface Grid {
   readonly width: number
@@ -28,14 +76,27 @@ export const packedGrid = (a: Grid, b: Grid) => {
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) }
 }
 
+type Volume = NonNullable<Material["volume"]>
+
+/**
+ * What a scattering says without a word: white, and every way alike. One said over a `false` says
+ * all of it, so that neither what was turned off nor what's further under shows through it again.
+ */
+export const plainScattering = { tint: "#FFFFFF", forward: 0 } as const
+const volumeOver = (outer: Volume, inner: Volume): Volume => {
+  const before = inner.scattering === false ? plainScattering : inner.scattering
+  return { ...inner, ...outer, ...(outer.scattering ? { scattering: { ...before, ...outer.scattering } } : {}) }
+}
+
 /**
  * What a mesh's surfaces are mixed with: `outer` over `inner`, field by field, a coat's,
- * anisotropy's, iridescence's and sheen's too.
+ * anisotropy's, iridescence's, sheen's, volume's and its scattering's too. An absorption goes over
+ * whole: its color is what's left at its own distance. `false` turns either off.
  */
 export const materialOver = (outer: Material | undefined, inner: Material | undefined): Material | undefined => {
   if (outer === undefined) return inner
   if (inner === undefined) return outer
-  const { coat, anisotropy, iridescence, sheen } = outer
+  const { coat, anisotropy, iridescence, sheen, volume } = outer
   return {
     ...inner,
     ...outer,
@@ -43,6 +104,7 @@ export const materialOver = (outer: Material | undefined, inner: Material | unde
     ...(anisotropy && inner.anisotropy ? { anisotropy: { ...inner.anisotropy, ...anisotropy } } : {}),
     ...(iridescence && inner.iridescence ? { iridescence: { ...inner.iridescence, ...iridescence } } : {}),
     ...(sheen && inner.sheen ? { sheen: { ...inner.sheen, ...sheen } } : {}),
+    ...(volume && inner.volume ? { volume: volumeOver(volume, inner.volume) } : {}),
   }
 }
 
@@ -53,7 +115,8 @@ export const strengthOf = (layer: { readonly strength?: number } | undefined) =>
 /**
  * Resolve imported finish factors and film overrides once for drawing and inspection: `mapped`
  * says which of a surface's roughness and metalness maps it has.
- * A uniform metal blocks transmission. A map or surface shader can change that per pixel.
+ * A uniform metal blocks transmission. A map or surface shader can change that per pixel. A volume
+ * lets light through unless the material says how much.
  */
 export const finishOf = (
   outer: Material | undefined,
@@ -66,7 +129,10 @@ export const finishOf = (
   const roughnessMap = mapped.roughness && !matte && outer?.roughness === undefined
   const variable = metallicMap || shader
   const metalness = matte ? 0 : (material?.metalness ?? (metallicMap ? 1 : 0))
-  const transmission = matte || material?.unlit || (!variable && metalness === 1) ? 0 : (material?.transmission ?? 0)
+  const transmission =
+    matte || material?.unlit || (!variable && metalness === 1)
+      ? 0
+      : (material?.transmission ?? (material?.volume === undefined ? 0 : 1))
   // The base finish. A film can add shine where its mapped thickness and strength are positive.
   const shiny =
     !matte &&
@@ -91,7 +157,7 @@ export const finishOf = (
 }
 
 /** A run of a mesh's triangles, from the `from`th to before the `to`th, and what it's made of. */
-export interface Run extends Omit<Surface, "triangles"> {
+export interface Run extends Omit<Surface, "triangles">, DensityPlacement {
   readonly from: number
   readonly to: number
   /** Index in scene.parts, shared by inspection and staging even when a material spans nodes. */
@@ -155,6 +221,45 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
     }
   }
   return next === total ? Result.succeed(split) : Result.fail(`No model part owns triangle ${next}`)
+}
+
+// A rigid glTF primitive is staged in node coordinates. Skinned vertices already
+// follow their joints, so only the model fit remains. Neither includes a copy's pose.
+export const surfacePlacement = (mesh: Mesh | undefined, run: Run | undefined, node: Posed | undefined) => {
+  const part = run?.part === undefined ? undefined : mesh?.scene?.parts[run.part]
+  if (mesh && node && part?.local) {
+    return { transform: localPlacement(mesh, node.matrix), node: mesh.scene?.nodes[part.node]?.name }
+  }
+  return { transform: mesh?.scene?.fit }
+}
+
+export const densityOf = (
+  override: Thing["material"],
+  material: Thing["material"],
+  run: Run | undefined,
+  placement: ReturnType<typeof surfacePlacement>,
+) => {
+  const grid = override?.volumeGrid ?? material?.volumeGrid ?? run?.volumeGrid
+  if (!grid) return undefined
+  if (grid.free) return { grid, coordinates: { boundary: "grid", frame: "object" } as const, toObject: M.identity }
+  if (run?.bakedNode) {
+    const { node, toObject } = run.bakedNode
+    return { grid, coordinates: { boundary: "mesh", frame: "node", node } as const, toObject }
+  }
+  // A named override and a part's own grid may come from different levels of nesting.
+  const part = override?.volumeGrid
+    ? (run?.namedTransform ?? (run?.part === undefined ? M.identity : undefined))
+    : material?.volumeGrid
+      ? run?.operandTransform
+      : run?.densityTransform
+  const { transform, node } = placement
+  const toObject = part && transform ? M.compose(transform, part) : (part ?? transform ?? M.identity)
+  const coordinates = part
+    ? { frame: "part" as const }
+    : node === undefined
+      ? { frame: "object" as const }
+      : { frame: "node" as const, node }
+  return { grid, coordinates: { boundary: "mesh" as const, ...coordinates }, toObject }
 }
 
 /** A named surface can replace the thing's shader, clear it with null, or just change its layer. */

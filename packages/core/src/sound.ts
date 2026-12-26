@@ -55,6 +55,7 @@ export type { Channels }
  * `Point` is the points it names. A sound that names more is one that names fewer, so `Sound.Sound`
  * alone, which names none, is any sound, and playing one lines up its `start` or its `end`.
  *
+ * @also audio clip
  * @category models
  */
 export interface Sound<in Point extends string = never> {
@@ -76,6 +77,7 @@ export const isSound = (u: unknown): u is Sound => Predicate.hasProperty(u, Type
 /**
  * A point of a sound: one it names, or its `start` or `end`, which every sound has.
  *
+ * @also cue marker, sync point
  * @category type-level
  */
 export type Point<P extends string> = P | "start" | "end"
@@ -143,6 +145,7 @@ const makeSound = <P extends string>(
  * heard. Sounds that differ by a value, a tick at each pitch, are `Sound.make`'s, which gives the
  * same args the same sound.
  *
+ * @also oscillator, procedural sfx, tone generator
  * @category constructors
  */
 export const synth = <const P extends Points = Record<never, never>>(
@@ -278,6 +281,7 @@ export type GenerateOptions<P extends Points> = {
  * })
  * ```
  *
+ * @also procedural audio
  * @category constructors
  */
 export const generate = <const P extends Points = Record<never, never>>(
@@ -330,6 +334,7 @@ export const generate = <const P extends Points = Record<never, never>>(
  * export const chord = Sound.fromSamples("chord", { sampleRate: rate, channels: [left, right], role: "music" })
  * ```
  *
+ * @also pcm buffer, raw audio
  * @category constructors
  */
 export const fromSamples = <const P extends Points = Record<never, never>>(
@@ -494,6 +499,7 @@ export interface Playing<in P extends string = never> {
  * })
  * ```
  *
+ * @also trim clip, in and out points
  * @category models
  */
 export type PlayOptions<P extends string> = PlayRange & { readonly length?: Moment.Span } & Routing.PlacementOptions<
@@ -581,6 +587,7 @@ const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
  * A gain, a point, a trim or a filter a film can't keep, or conflicting files with the same name,
  * fails it with `Film.InvalidValueError`, and nothing plays.
  *
+ * @also one shot
  * @category playing
  */
 export function play<

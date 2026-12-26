@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import * as Assets from "../assets/assets.ts"
+import { FrameLayoutError } from "../layout/diagnostics.ts"
 import * as Pixels from "../pixels.ts"
 
 // Why a component tree didn't become a scene frame.
@@ -100,8 +101,8 @@ export class InvalidSharedValueError extends Schema.TaggedError<InvalidSharedVal
 
 /**
  * A component couldn't be drawn to the scene IR: it failed, waited on something, issued a Command,
- * drew something the scene has no element for, or was given a value its key doesn't take. `reason`
- * says which.
+ * drew something the scene has no element for, needed a point layout couldn't resolve, or was given
+ * a value its key doesn't take. `reason` says which.
  *
  * Its reason names the view. A view that threw is a `ComponentFailedError`; one that drew a `NaN`,
  * often from dividing by a length that can be 0, an `InvalidTreeError`; two files under one name
@@ -119,6 +120,7 @@ export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/Vi
       ComponentDeferredError,
       CommandIssuedError,
       InvalidTreeError,
+      FrameLayoutError,
       PreviewUnavailableError,
       InvalidSharedValueError,
       Pixels.SourceError,

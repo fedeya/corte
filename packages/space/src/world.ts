@@ -1,5 +1,6 @@
 import { Layer } from "./pass.ts"
 import * as Detail from "./engine/detail.ts"
+import * as Groups from "./engine/groups.ts"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import * as Deform from "@corte/core/Deform"
@@ -15,6 +16,7 @@ import {
   placed,
   type Row,
   Share,
+  Forward,
   Hinge as Hinged,
   Slide as Sliding,
 } from "@corte/core/internal/space-engine"
@@ -35,16 +37,17 @@ const scatter = {
 }
 
 /**
- * Shadows from one light, evaluated at each shutter sample. Omit or use false to
- * disable, true or an empty object for automatic settings. A later shadow value
+ * Shadows from one light, evaluated at each shutter sample. Omit, use true or give an empty
+ * object for automatic settings. Use false to disable. A later shadow value
  * replaces the whole preset. Surfaces and fog share the depth maps.
  * A point defaults to 682 texels per face, a spot to 2048 and the sun adapts
  * to the picture. The sun softens edges by 0.05 world units on surfaces.
  * Lamps filter across a few texels unless you set a world-space radius.
  * Leave `bias` and `normalBias` to work themselves out unless a surface shows stripes or
  * shadows float off what casts them. `corte frame --json` lists each light under `lights`
- * with whether it's shadowed and its settings, and each thing's own choice under `shadowSurfaces`.
+ * with whether it's shadowed and its settings, and each surface's participation under `shadowSurfaces`.
  *
+ * @also cast shadows
  * @category worlds
  */
 export const Shadow = Schema.Union([
@@ -86,6 +89,7 @@ export type Participation = typeof Participation.Type
  * export const drawer = (travel: number): Space.Slide => ({ axis: [0, 0, 1], travel, min: 0, max: 0.45 })
  * ```
  *
+ * @also prismatic, linear travel
  * @category worlds
  */
 export const Slide: typeof Sliding = Sliding
@@ -106,6 +110,7 @@ export type Slide = typeof Sliding.Type
  * export const lid = (angle: number): Space.Hinge => ({ axis: [-1, 0, 0], angle, min: 0, max: 110 })
  * ```
  *
+ * @also revolute, rotate around pivot
  * @category worlds
  */
 export const Hinge: typeof Hinged = Hinged
@@ -137,7 +142,7 @@ export const Light = Schema.Struct({
   /** The color of the ambient light that comes from below: the sky's by default. */
   ground: Schema.optionalKey(Color),
   /**
-   * Things cast shadows where they block the sunlight. `softness` is how far a shadow's edge
+   * Things block sunlight by default. Set `shadow: false` to disable shadows. `softness` is how far a shadow's edge
    * spreads, in world units: 0.05 by default, 0 for a hard edge.
    */
   shadow: Schema.optionalKey(Shadow),
@@ -146,8 +151,18 @@ export const Light = Schema.Struct({
 export type Light = typeof Light.Type
 
 const Field = Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })
+// The captured grid carries its column key or producing run, never the samples.
+const VolumeGrid = Schema.Struct({
+  free: Schema.optionalKey(Schema.Literal(true)),
+  cells: IsosurfaceShape.fields.cells,
+  low: IsosurfaceShape.fields.low,
+  high: IsosurfaceShape.fields.high,
+  values: Schema.Union([Schema.String.check(Schema.isPattern(/^column\/[0-9a-f]{64}$/)), ComputedColumn]),
+})
+export type VolumeGrid = typeof VolumeGrid.Type
 const Applied = Schema.Struct({
   ...Material.fields,
+  volumeGrid: Schema.optionalKey(VolumeGrid.pipe(Schema.brand("CapturedVolumeGrid"), Schema.toType)),
   layer: Schema.optionalKey(Schema.NonEmptyString),
   shader: Schema.optionalKey(Schema.NullOr(BoundShader)),
 })
@@ -186,6 +201,7 @@ const EnvironmentReflection = Schema.Literals(["sky", "surroundings"])
  * ]
  * ```
  *
+ * @also indirect light, color bleeding
  * @category worlds
  */
 export const Ambient = Schema.Literals(["sky", "surroundings"])
@@ -232,6 +248,7 @@ export type Ambient = typeof Ambient.Type
  * })
  * ```
  *
+ * @also planar reflection
  * @category worlds
  */
 export const Reflections = Schema.Union([
@@ -465,6 +482,13 @@ export type Thing<Names extends string = string> =
  */
 export const Instance = Schema.Struct({
   ...placed,
+  /**
+   * Which copy this row is, whatever its place in the list: reorder the rows, or add one before it,
+   * and it's still the same copy. No other row of the batch has it, whichever variant it shows.
+   * Without one, a copy is known by its row's index. `Space.Hit` gives it in its `rows`. A shader's
+   * instance attributes go by index: make them from the same sorted list as the rows.
+   */
+  key: Schema.optionalKey(Schema.String),
   variant: Schema.optionalKey(Schema.NonEmptyString),
   tint: Schema.optionalKey(Tint),
   /** Additional degrees of camera-relative roll for every sprite in this copy. */
@@ -551,6 +575,7 @@ export type Group<Names extends string = string> = Placement &
  * without one, and is then drawn however small the part looks; with one, a view where the picture
  * is taller draws none. See `h.detail`.
  *
+ * @also lod
  * @category worlds
  */
 export interface DetailLevel<Names extends string = string> {
@@ -568,8 +593,12 @@ interface Reflecting {
 const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
 /** One version of a part in a group's `levels`. See `Space.DetailLevel`. @category worlds */
 export const DetailLevel = Schema.Struct({ pictureHeight: Schema.optionalKey(Positive), things: parts })
-const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
-const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
+const single = Schema.Array(Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })).check(
+  Groups.distinctKeys,
+)
+const selected = Schema.Array(Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })).check(
+  Groups.distinctKeys,
+)
 const reflecting = { reflections: Schema.optionalKey(Reflections), ambient: Schema.optionalKey(Ambient) }
 export const Group: Schema.Codec<Group> = Schema.Union([
   // Before rows, which would otherwise take copies as a group with excess fields.
@@ -584,14 +613,14 @@ export const Group: Schema.Codec<Group> = Schema.Union([
     ...placed,
     ...reflecting,
     things: parts,
-    placements: Schema.optionalKey(Schema.Array(single)),
+    placements: Schema.optionalKey(single),
     copies: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     ...placed,
     ...reflecting,
     variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
-    placements: Schema.Array(selected),
+    placements: selected,
     copies: Schema.optionalKey(Schema.Never),
   }).check(
     Schema.makeFilter(({ placements, variants }) =>
@@ -612,6 +641,7 @@ export const Group: Schema.Codec<Group> = Schema.Union([
 /**
  * A light that shines every way from a point, as a bulb does, as far as `range`.
  *
+ * @also lamp, omni
  * @category worlds
  */
 export const PointLight = Schema.Struct({
@@ -623,7 +653,7 @@ export const PointLight = Schema.Struct({
   /** How far it reaches, fading to nothing there. */
   range: Positive,
   /**
-   * Cast shadows in all directions on surfaces and in scattering fog. Off by default.
+   * Cast shadows in all directions on surfaces and in scattering fog. Use false to disable.
    * A point light draws casters from six directions, a spot from just one.
    */
   shadow: Schema.optionalKey(Shadow),
@@ -634,7 +664,7 @@ export type PointLight = typeof PointLight.Type
 
 /**
  * A light that shines from a point toward `target` in a cone `angle` degrees wide, as a stage
- * light does, its edge as soft as `softness`; it casts shadows when `shadow` says.
+ * light does, its edge as soft as `softness`; it casts shadows unless `shadow` is false.
  *
  * @category worlds
  */
@@ -649,7 +679,7 @@ export const SpotLight = Schema.Struct({
   angle: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 170 })),
   /** The share of the cone its edge fades over: 0.2 by default. */
   softness: Schema.optionalKey(Share),
-  /** Things in the cone cast shadows, on what's behind them and in a fog that scatters its light. */
+  /** Things in the cone cast shadows on surfaces and in scattering fog unless this is false. */
   shadow: Schema.optionalKey(Shadow),
   ...scatter,
 })
@@ -664,11 +694,11 @@ export type SpotLight = typeof SpotLight.Type
  * the square of the distance, and a shiny thing shows it as a highlight its shape and size, sharp
  * on a smooth one and spread on a rough one.
  *
- * - `intensity` is how bright it lights where it's aimed, 1 by default: a white matte card at its
- *   `target`, facing its middle, looks as bright as its `color`, whatever its size and distance. So
- *   making it bigger makes its light softer, not brighter there, and moving it keeps its target lit
- *   alike; what's nearer it than its target is brighter, what's farther darker.
- * - It shines from its front only, nothing in its way blocks it, and it isn't drawn: put a plane
+ * - `intensity` sets the brightness at `target` with a clear path from the whole panel. At the
+ *   default of 1, a white matte card there facing the panel's middle looks as bright as its
+ *   `color`, whatever its size and distance. A larger panel softens the light. An object between
+ *   the panel and the card can reduce the light that reaches it.
+ * - It shines from its front only, casts shadows by default, and it isn't drawn: put a plane
  *   there, `unlit`, to see the panel itself. It shows in a fog that scatters, as lamps do.
  * - `up` turns it round its aim: its height runs as near to `up` as it can, `[0, 1, 0]` by default.
  *   Aimed straight along `up`, as a top light aimed down is, its height runs along z: give it an
@@ -702,7 +732,9 @@ export const RectAreaLight = Schema.Struct({
   /** How tall it is, toward `up`. */
   height: Positive,
   color: Color,
-  /** How bright it lights its target: 1 by default, a white card there as bright as its color. */
+  /** Whether things can block this panel. Defaults to true. */
+  shadow: Schema.optionalKey(Schema.Boolean),
+  /** Brightness at the target with the whole panel unobstructed. Defaults to 1. */
   intensity: Schema.optionalKey(NonNegative),
   ...scatter,
 }).check(
@@ -792,6 +824,7 @@ const GradientSky = Schema.Struct({
  * })
  * ```
  *
+ * @also skybox
  * @category worlds
  */
 export const Sky = Schema.Union([PanoramaSky, GradientSky])
@@ -806,7 +839,9 @@ export type Sky<Panoramas extends string | Texture | Assets.ImageFile | Panorama
 const LampNodes = Schema.Struct({
   mesh: Schema.NonEmptyString,
   names: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  groups: Schema.Array(Schema.Struct({ ...placed, placements: Schema.optionalKey(Schema.Array(Instance)) })),
+  groups: Schema.Array(
+    Schema.Struct({ ...placed, placements: Schema.optionalKey(Schema.Array(Instance).check(Groups.distinctKeys)) }),
+  ),
   ...Pose.fields,
 })
 
@@ -818,7 +853,7 @@ const LampNodes = Schema.Struct({
  * Give it a `scatter` and the light of the lamps and the sun shows in it, as it does in real fog:
  * a lamp's beam, the sun's shafts between trees, headlights in rain, a projector's cone in a
  * cinema, with the lamp itself in the frame or out of it. Each light lights the fog it crosses as
- * it lights things. What casts shadows from a point light, a spot or the sun shadows the
+ * it lights things. What casts shadows from a panel, a point light, a spot or the sun shadows the
  * fog behind it too, and what's between the camera and the light hides the part behind it. The
  * fog is as thick there as it fades things there, so the air nearer the camera than `near` is
  * clear and shows no light: keep `near` short of the beams.
@@ -862,6 +897,7 @@ const LampNodes = Schema.Struct({
  * })
  * ```
  *
+ * @also mist, haze, volumetric light, volumetric fog
  * @category worlds
  */
 export const Fog = Schema.Struct({
@@ -870,10 +906,7 @@ export const Fog = Schema.Struct({
   far: Positive,
   height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
   scatter: Schema.optionalKey(
-    Schema.Struct({
-      strength: Schema.optionalKey(NonNegative),
-      forward: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.9 }))),
-    }),
+    Schema.Struct({ strength: Schema.optionalKey(NonNegative), forward: Schema.optionalKey(Forward) }),
   ),
 }).check(Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near"))
 export type Fog = typeof Fog.Type
@@ -882,6 +915,7 @@ export type Fog = typeof Fog.Type
  * What a 3D source draws each frame. A captured camera or light selection holds a model key,
  * the sampled pose and its enclosing placements, so each shutter sample can stand alone.
  *
+ * @also scene graph, 3d scene
  * @category worlds
  */
 export const World = Schema.Struct({
@@ -891,7 +925,11 @@ export const World = Schema.Struct({
   /** Set false to omit the default sun and ambient light even without an imported rig. */
   light: Schema.optionalKey(Schema.Union([Light, Schema.Literal(false)])),
   things: Schema.Array(Schema.Union([Thing, Group])),
-  /** Paints what no thing covers, where no sky is drawn; clear by default. */
+  /**
+   * Paints what no thing covers, where no sky is drawn; clear by default.
+   *
+   * @also clear color, transparent background
+   */
   background: Schema.optionalKey(Color),
   /**
    * Smooths the edges of things, with four samples a pixel: on by default. Turn it off for hard,
@@ -929,6 +967,8 @@ export const World = Schema.Struct({
   /**
    * What's brighter than `threshold` glows, `radius` pixels round, by `strength`. The threshold is
    * light, as `ambient` is: 1 is white, and `#808080` is 0.22.
+   *
+   * @also glow
    */
   bloom: Schema.optionalKey(
     Schema.Struct({
@@ -940,6 +980,8 @@ export const World = Schema.Struct({
   /**
    * Lines `width` pixels wide where things end, where depth jumps by more than a share `depth`
    * of itself, and where surfaces turn by more than `normal`: a drawn look, with `toon` materials.
+   *
+   * @also ink edges, edge detection
    */
   outline: Schema.optionalKey(
     Schema.Struct({
@@ -953,6 +995,8 @@ export const World = Schema.Struct({
    * Rays of sunlight through the gaps between things, as strong as `strength`, fading by `decay`:
    * streaks drawn over the picture from where the sun shows in it, in clear air too. For light
    * seen in the fog it crosses, wherever the sun is, give the fog a `scatter` (see `Space.Fog`).
+   *
+   * @also god rays, light shafts, crepuscular rays
    */
   rays: Schema.optionalKey(
     Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) }),
@@ -969,6 +1013,8 @@ export const World = Schema.Struct({
    *
    * Everything goes through it, the background and `unlit` things too. Draw the world clear over a
    * layer to keep a background exact under a curve.
+   *
+   * @also tonemapping, highlight rolloff
    */
   tone: Schema.optionalKey(Schema.Literals(["agx", "neutral"])),
   /**
@@ -1033,6 +1079,7 @@ export interface Exposures<Names extends string = string, Panoramas extends stri
 /**
  * Where something is in its group: moved, turned and sized, as a thing or a group is.
  *
+ * @also transform
  * @category worlds
  */
 export interface Placement {
@@ -1056,7 +1103,11 @@ export interface Placement {
   readonly up?: Vec3
 }
 
-/** Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds */
+/**
+ * Lighting, sky and camera effects supplied to a world. Pass a file or pixels for a panorama. @category worlds
+ *
+ * @also ibl, world settings
+ */
 export type Environment = Omit<World, "camera" | "things" | "lights" | "importedLights" | "sky" | "post"> & {
   readonly post?: never
   readonly sky?: Sky<Texture | Assets.ImageFile | Panorama>

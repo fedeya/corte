@@ -20,6 +20,7 @@ use crate::world::World;
 use crate::failure;
 
 pub(crate) mod area;
+pub(crate) mod visibility;
 mod bloom;
 mod camera;
 mod capture;
@@ -53,6 +54,7 @@ mod uniform;
 
 use post::Post;
 use scene::{Scene, Things, View};
+pub(crate) use scene::contact::{PathPlan, Paths};
 #[cfg(test)]
 pub(crate) use scene::scene_source;
 
@@ -313,7 +315,7 @@ fn steps<'a>(scene: &'a Scene, targets: &'a Targets, first: bool, exposures: u32
     // leaves to it. Otherwise the image is composited and outlined a pixel at a time.
     let clear_samples = targets.clear.as_ref().filter(|_| clears);
     let mut steps = Vec::with_capacity(10);
-    if world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
+    if !scene.panel_views.is_empty() || world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
         steps.push(Step::Shadows);
     }
     if world.occlusion.is_some() {
@@ -439,12 +441,23 @@ impl Stage {
         let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
         // Share the allocation across samples. Each view keeps its requested viewport.
+        let casters = {
+            let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
+            let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
+            let programs = self.programs.read().map_err(|_| failure("shader store unavailable"))?;
+            let capacity = visibility::capacity(device);
+            exposures.iter().map(|e| visibility::PanelCasters::new(capacity, e, &meshes, &materials, &programs)).collect::<Result<Vec<_>>>()?
+        };
+        let panel_maps = exposures.iter().zip(&casters).map(|(exposure, plan)| {
+            exposure.world.area_lights.iter().filter(|lamp| plan.maps(lamp)).count() as u32
+        }).collect::<Vec<_>>();
         let lamp_size = exposures.iter().flat_map(|e| &e.world.lights)
-            .filter_map(|lamp| lamp.shadow.as_ref().map(|s| s.preferred_side())).max().unwrap_or(1);
+            .filter_map(|lamp| lamp.shadow.as_ref().map(|s| s.preferred_side())).max().unwrap_or(1).max(if panel_maps.iter().any(|&n| n > 0) { 2048 } else { 1 });
         if shadow.max(lamp_size) > limit || lamp_size == 0 || shadow == 0 {
             return Err(failure(format!("Shadow resolution must fit the GPU's {limit} texel limit")));
         }
-        let lamp_maps = exposures.iter().map(|exposure| {
+        let lamp_maps = exposures.iter().zip(panel_maps).map(|(exposure, panels)| {
+            area::layers(panels, lamp_size) +
             exposure.world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).map(|s| s.layers(lamp_size)).sum::<u32>()
         }).max().unwrap_or(0);
         if lamp_maps > device.limits().max_texture_array_layers {
@@ -452,6 +465,7 @@ impl Stage {
         }
         let occlusion = exposures.iter().any(|exposure| exposure.world.occlusion.is_some()).then(|| LayerSize::new(width, height, limit));
         let scatter = exposures.iter().any(|exposure| exposure.world.scatters());
+        let fills = exposures.iter().any(|exposure| exposure.instances.iter().any(|row| row.flags as u32 & crate::layout::VOLUME != 0));
         let captures = exposures.iter().map(|exposure| exposure.world.captures.len()).max().unwrap_or(0);
         if captures > capture::MOST {
             return Err(failure(format!(
@@ -460,8 +474,12 @@ impl Stage {
             )));
         }
         let capture_size = if captures == 0 { 0 } else { exposures.iter().map(|exposure| exposure.world.capture_size).max().unwrap_or(0).clamp(1, 1024).next_power_of_two() };
-        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, captures: captures as u32, capture_size };
+        let mut size = Size { width, height, samples, shadow, lamp_maps, lamp_size, views: 0, depths: 0, occlusion, scatter, fills, captures: captures as u32, capture_size };
+        let mut paths = PathPlan::default();
         for exposure in exposures {
+            if fills {
+                paths.include(exposure)?;
+            }
             let (mut views, mut depths) = (0, 0);
             for output in exposure.world.passes.iter().flat_map(|pass| &pass.outputs) {
                 if output.channel == "depth" { depths += 1 } else { views += 1 }
@@ -470,10 +488,7 @@ impl Stage {
             size.depths = size.depths.max(depths);
         }
         timing::begin(gpu);
-        let mut targets = gpu.targets.take(device, size)?;
-        let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
-        gpu.targets.give(targets, drawn.is_ok());
-        drawn
+        gpu.targets.draw(device, size, paths, |targets| self.draw(gpu, targets, exposures, &casters, frame_textures, output))
     }
 
     fn draw<A>(
@@ -481,6 +496,7 @@ impl Stage {
         gpu: &'static Gpu,
         targets: &mut Targets,
         exposures: &[Exposure],
+        casters: &[visibility::PanelCasters],
         frame_textures: &[NativeTexture<'_>],
         output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
     ) -> Result<A> {
@@ -518,8 +534,8 @@ impl Stage {
             materials
         };
         let mut checks = compute::Checks::default();
-        for (index, exposure) in exposures.iter().enumerate() {
-            self.expose(gpu, targets, exposure, &frame_materials, index as u32, exposures.len() as u32, &mut checks)?;
+        for (index, (exposure, plan)) in exposures.iter().zip(casters).enumerate() {
+            self.expose(gpu, targets, exposure, plan, &frame_materials, index as u32, exposures.len() as u32, &mut checks)?;
         }
         timing::within("output");
         let drawn = output(gpu, targets, scope)?;
@@ -534,7 +550,7 @@ impl Stage {
     /// Draws one world into the picture, the exposure at `index` of `exposures`, added to it with
     /// the weight of one.
     #[allow(clippy::too_many_arguments)]
-    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[Material], index: u32, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, casters: &visibility::PanelCasters, frame_materials: &[Material], index: u32, exposures: u32, checks: &mut compute::Checks) -> Result<()> {
         let first = index == 0;
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
@@ -561,7 +577,7 @@ impl Stage {
                 checks.lists(buffer.clone(), call.program.name.clone(), lists.clone());
             }
         }
-        let mut scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky, &calls, targets)?;
+        let mut scene = Scene::new(gpu, exposure, casters, &meshes, &materials, frame_materials, sky, &calls, targets)?;
         let mut frame = uniform::frame(world, picture, targets.size.width, targets.size.height, exposures);
         frame.capture_base = scene::capture_base(exposure) as f32;
         frame.shutter_sample = index as f32;
@@ -605,7 +621,7 @@ impl Stage {
             // the output pass without copying it, including when an effect flipped the pair.
             std::mem::swap(&mut targets.picture, &mut targets.images[image]);
         }
-        gpu.queue.submit([encoder.finish()]);
+        targets.submitted = Some(gpu.queue.submit([encoder.finish()]));
         Ok(())
     }
 }

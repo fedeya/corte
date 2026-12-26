@@ -37,6 +37,7 @@ export type Key = ReadonlyArray<number> | Float32Array | Written
 export interface Work {
   /** The frame's columns, numbered in the order they were first named. */
   readonly attributes: Map<Key, number>
+  readonly densities: Set<number>
   readonly computes: Array<WorldSettings["computes"][number]>
   readonly isosurfaces: Map<string, { readonly index: number; readonly job: WorldSettings["isosurfaces"][number] }>
   readonly packs: Array<WorldSettings["packs"][number]>
@@ -50,6 +51,7 @@ export interface Work {
 
 export const work = (): Work => ({
   attributes: new Map(),
+  densities: new Set(),
   computes: [],
   isosurfaces: new Map(),
   packs: [],
@@ -347,6 +349,20 @@ const lanes = [
   ["opacities", 1],
 ] as const
 
+export const scalarColumn = (
+  frame: Work,
+  cells: readonly [number, number, number],
+  data: string | ComputedColumn,
+  sources: Sources,
+  usage: string,
+) => {
+  const samples = cells[0] * cells[1] * cells[2]
+  if (typeof data !== "string" && (data.run.count !== samples || data.run.outputs[data.output] !== 1)) {
+    throw sources.problem(`${usage} needs one scalar per sample, ${samples} in all. Check ${labelOf(data)}`)
+  }
+  return typeof data === "string" ? heldColumn(frame, data, samples, sources) : computedColumn(frame, data, sources)
+}
+
 /** One extraction per scalar column, grid and cut across all views and placements. */
 export const surfaceMesh = (
   frame: Work,
@@ -355,12 +371,7 @@ export const surfaceMesh = (
   sources: Sources,
 ) => {
   const { cells, data, low, high, level, at, inside } = shape
-  const samples = cells[0] * cells[1] * cells[2]
-  if (typeof data !== "string" && (data.run.count !== samples || data.run.outputs[data.output] !== 1)) {
-    throw sources.problem(`Space.isosurface needs one scalar per sample, ${samples} in all. Check ${labelOf(data)}`)
-  }
-  const column =
-    typeof data === "string" ? heldColumn(frame, data, samples, sources) : computedColumn(frame, data, sources)
+  const column = scalarColumn(frame, cells, data, sources, "Space.isosurface")
   const job = { template, column, cells, low, high, level, centers: at === "centers", above: inside === "above" }
   const key = JSON.stringify(job)
   const known = frame.isosurfaces.get(key)
@@ -495,12 +506,27 @@ export const summaries = () => {
     if (seen.has(key)) return
     seen.add(key)
     for (const { column } of Object.values(run.attributes)) if (typeof column !== "string") visit(column.run)
+    const lists: Array<{ name: string; count: number; from: string }> = []
+    for (const [name, input] of Object.entries(run.data)) {
+      if (input.kind === "list") {
+        lists.push({
+          name,
+          count: input.count,
+          from: typeof input.values === "string" ? "array" : labelOf(input.values),
+        })
+      }
+      if (input.kind === "picture") continue
+      for (const { values } of input.kind === "grids" ? input.grids : [input]) {
+        if (typeof values !== "string") visit(values.run)
+      }
+    }
     const bytes = (size: number) => run.count * size * Float32Array.BYTES_PER_ELEMENT
     const stepped = run.simulation
     list.push({
       program: run.name,
       count: run.count,
       params: run.params,
+      ...(lists.length > 0 && { lists }),
       ...(stepped === undefined
         ? {}
         : {

@@ -1,6 +1,9 @@
+import * as Presentation from "../../assets/presentation.ts"
+import { Clip, timeAt } from "../../film/footage-clip.ts"
+import { Now } from "../../time/clock.ts"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Renderer from "effect/ui/Renderer"
 import * as Files from "../../assets/files.ts"
@@ -41,6 +44,8 @@ const layerFields = (fields: object, composite: unknown) => {
     },
   }
 }
+
+const isClip = Schema.is(Schema.Struct({ clip: Clip, now: Now }))
 
 // The tag of the node each element that draws one shape draws.
 const leafTags = {
@@ -191,6 +196,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "image":
     case "video":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
+      if (node.tag === "video") {
+        const placed = node.props["corte/clip"]
+        if (isClip(placed)) {
+          const { clip, now } = placed
+          const video = (yield* Presentation.Videos).get(clip.video)
+          if (video?.kind === "vector") {
+            return { ...fieldsOf(node.props["paint"]), _tag: "Video", time: timeAt(clip, now, true) }
+          }
+        }
+      }
       return {
         ...fieldsOf(node.props["paint"]),
         ...(node.tag === "linked-path" ? { commands: node.props["pathCommands"] } : {}),
@@ -275,7 +290,9 @@ export const compile = Effect.fnUntraced(function* (
       "id" in raw ||
       "framing" in raw ||
       ("_tag" in raw && raw._tag === "LinkedPath") ||
-      ("at" in raw && Predicate.hasProperty(raw.at, "_tag") && raw.at._tag === "AnchorRef")
+      ("at" in raw &&
+        Predicate.hasProperty(raw.at, "_tag") &&
+        (raw.at._tag === "AnchorRef" || raw.at._tag === "PictureOffset"))
     return starts.get(raw)
   })
   const rootDrawer =

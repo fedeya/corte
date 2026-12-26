@@ -90,7 +90,7 @@ it.effect.skipIf(!spaceReady)("casts shadows where things block the light, softe
       things: [floor, { mesh: "cube", position: [0, 2, 0], color: "#FFFFFF" }],
     })
     // Seen from above, the floor around the cube; the cube floats over its own shadow.
-    const lit = yield* drawn(world(undefined))
+    const lit = yield* drawn(world(false))
     const hard = yield* drawn(world({ softness: 0 }))
     expect(hard.brightness(50, 50)).toBe(lit.brightness(50, 50))
     expect(hard.brightness(10, 10)).toBe(lit.brightness(10, 10))
@@ -100,7 +100,7 @@ it.effect.skipIf(!spaceReady)("casts shadows where things block the light, softe
       light: { direction: [1, 1, 0], ambient: 0.2, shadow: { softness } },
     })
     const sharp = yield* drawn(slanted(0))
-    const open = yield* drawn({ ...slanted(0), light: { direction: [1, 1, 0], ambient: 0.2 } })
+    const open = yield* drawn({ ...slanted(0), light: { direction: [1, 1, 0], ambient: 0.2, shadow: false } })
     // The shadow lands 2 units to -x: 25 pixels left of the middle, lit by less than half the light,
     // the sum of three channels encoded as sRGB, decoded.
     const light = (sum: number) => {
@@ -193,8 +193,7 @@ it.effect.skipIf(!spaceReady)("keeps what's in focus sharp and blurs what isn't"
 it.effect.skipIf(!spaceReady)("gathers foreground blur even from beyond the neighbouring tile", () =>
   Effect.gen(function* () {
     // One world unit per pixel. A sharp black card spans columns 64–95.
-    // The empty background on the left gives columns 64–79 a 30-pixel
-    // spiral, long enough to reach the white card two tiles to the right.
+    // The white card on the right reaches across the sharp edge only when closer.
     const camera: Space.Camera = {
       position: [0, 0, 5],
       projection: { kind: "orthographic", height: 501 },
@@ -222,10 +221,50 @@ it.effect.skipIf(!spaceReady)("gathers foreground blur even from beyond the neig
   }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("spreads a foreground highlight evenly across tile boundaries without a sharp core", () =>
+  Effect.gen(function* () {
+    // One unit per pixel. The 3x3 highlight casts a disc of radius 24 on a sharp black card.
+    // Its centre crosses x = 64, and the disc reaches two tiles away in either direction.
+    const camera: Space.Camera = {
+      position: [0, 0, 5],
+      projection: { kind: "orthographic", height: 400 },
+      focus: { distance: 5, blur: 0.06 },
+    }
+    const card = (x: number, z: number, size: number, color: string): Space.Thing => ({
+      mesh: "card",
+      position: [x, -0.5, z],
+      scale: [size, size, 1],
+      color,
+      material: { unlit: true },
+    })
+    for (const center of [62, 63, 64, 65]) {
+      const image = yield* drawn(
+        { camera, antialias: false, things: [card(0, 0, 220, "#000000"), card(center - 63.5, 2.5, 1.5, "#ffffff")] },
+        128,
+        400,
+      )
+      const row = Array.from({ length: 43 }, (_, i) => image.brightness(center + i - 21, 200))
+      // Linear intensity 9 / (pi * 24^2) is about 15 per channel in sRGB.
+      expect(Math.min(...row)).toBeGreaterThan(36)
+      expect(Math.max(...row)).toBeLessThan(54)
+      expect(image.brightness(center + 27, 200)).toBe(0)
+      // Integrate the whole footprint in linear light, allowing for byte quantization.
+      let energy = 0
+      for (let y = 168; y < 232; y++) {
+        for (let x = 32; x < 96; x++) {
+          const value = image.brightness(x, y) / 765
+          energy += value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+        }
+      }
+      expect(Math.abs(energy - 9)).toBeLessThan(0.6)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("shares a frame's focus and occlusion out between its shutter's samples", () =>
   Effect.gen(function* () {
-    // Each sample gathers its share of the blur's taps and the occlusion's rays, the shares
-    // together all of them: a shutter over a still world draws what one exposure of it does.
+    // Each sample integrates focus and takes its share of the occlusion rays.
+    // A shutter over a still world draws what one exposure of it does.
     const world: Space.World = {
       camera: {
         position: [3, 2.5, 3],

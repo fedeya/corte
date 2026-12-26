@@ -23,7 +23,7 @@ export {
   type SimulationRead,
 } from "./shader.ts"
 export { position as stepAt } from "../time/simulation.ts"
-export { Hinge, placed, Share, Slide } from "./pose.ts"
+export { Forward, Hinge, placed, Share, Slide } from "./pose.ts"
 export { CameraNode, perspectiveNear } from "./camera.ts"
 export {
   floatsOf,
@@ -36,8 +36,9 @@ export {
   slotsOf,
   wgslType,
 } from "../pixels/uniforms.ts"
-export { Color, Opaque, channels, parseOpaque } from "../scene/color.ts"
+export { Color, Opaque, channels, linearChannels, parseOpaque } from "../scene/color.ts"
 export { type Row, check as checkVariants, counts as variantCounts, byVariant } from "../scene/instances.ts"
 export { definition, type Registered } from "../scene/deformation.ts"
 export { Faces } from "../assets/faces.ts"
 export { checkInputs, picture as pixelsSource, type InputKeys } from "../pixels/sources.ts"
+export * from "./columns.ts"

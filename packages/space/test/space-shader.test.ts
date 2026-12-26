@@ -390,3 +390,53 @@ it.effect.skipIf(!spaceReady)(
       expect(image.at(8, 8)).toEqual([0, 0, 255])
     }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("casts onto a rigid receiver from the displaced, cut surface of a panel blocker", () =>
+  Effect.gen(function* () {
+    const slide = Space.shader("PanelSlide", {
+      params: Schema.Struct({ offset: Schema.Finite, cut: Schema.Finite }),
+      vertex: {
+        maxDisplacement: ({ offset }) => Math.abs(offset),
+        wgsl: Space.wgsl`vertex.position.x += params.offset;`,
+      },
+      cutout: Space.wgsl`if (input.uv.x < params.cut) { discard; }`,
+    })
+    const Stage = Space.view({
+      name: "PanelSlide",
+      reads: { time: Video.Time },
+      view: (h) => {
+        const t = h.reads.time.age
+        return h.world
+          .camera({ position: [0, 1, 5], target: [0, 0, 0], projection: { kind: "orthographic", height: 0.1 } })
+          .environment({ light: false })
+          .children(
+            h.rectAreaLight
+              .position([0, 4, 0])
+              .target({ world: [0, 0, 0] })
+              .up([0, 0, 1])
+              .style({ width: 2, height: 2, intensity: 0.9, color: "white" }),
+            h.plane.geometry({ width: 4, height: 4 }).rotation([-90, 0, 0]).material({ color: "white" }),
+            h.plane
+              .geometry({ width: 2, height: 2 })
+              .rotation([90, 0, 0])
+              .position([4, 2, 0])
+              .material(slide.with({ offset: t === 0 ? 0 : -4, cut: t > 0.6 ? 1 : 0 })),
+          )
+      },
+    })
+    const Shot = Video.view({ name: "PanelTest", view: (h) => h.space(Stage(h, {})) })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { ...viewport, fps: 24 },
+        defaultFont: Inter,
+        timeline: () => Film.shot(Shot, { length: "1 second" }),
+      }),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const draw = (index: number) => film.sceneAt(Film.FrameIndex.make(index)).pipe(Effect.flatMap(look))
+    const clear = (yield* draw(0)).at(48, 48)[0]
+    expect(clear).toBeGreaterThan(100)
+    expect((yield* draw(12)).at(48, 48)[0]).toBe(0)
+    expect((yield* draw(20)).at(48, 48)[0]).toBe(clear)
+  }).pipe(Effect.provide(services)),
+)

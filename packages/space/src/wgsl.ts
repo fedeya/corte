@@ -88,6 +88,7 @@ export class Read<R> implements Piece<R> {
  * `${field.load}(cell)` one cell, `${field.cells}()` the cells on each axis. Past its box it reads
  * as its `edge` says. Give it a `Space.grid` of its dimensions and size.
  *
+ * @also volume sampling
  * @category models
  */
 export class GridInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
@@ -113,8 +114,9 @@ export class GridInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
 
 /**
  * Grids of numbers of one shape a program reads by index: `${obstacles.sample}(i, p)` grid `i`
- * at a point of its own box, `${obstacles.count}()` how many. Past its box each reads as its `edge`
- * says. Give it a `Space.grids`.
+ * at a point of its own box, `${obstacles.load}(i, cell)` one cell of that grid and
+ * `${obstacles.count}()` how many grids. Outside a grid, `edge` applies. An invalid
+ * grid index fails the frame. Give it a `Space.grids`.
  *
  * @category models
  */
@@ -125,6 +127,7 @@ export class GridsInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
   readonly size: N
   readonly edge: Edge
   readonly sample: Read<GridsInput<K, D, N> | CountedRead>
+  readonly load: Read<GridsInput<K, D, N> | CountedRead>
   readonly count: Read<GridsInput<K, D, N>>
 
   constructor(name: K, dimensions: D, size: N, edge: Edge) {
@@ -133,6 +136,7 @@ export class GridsInput<K extends string, D extends 1 | 2 | 3, N extends Size> {
     this.size = size
     this.edge = edge
     this.sample = new Read(this, "sample")
+    this.load = new Read(this, "load")
     this.count = new Read(this, "count")
   }
 }
@@ -164,6 +168,7 @@ export class ListInput<K extends string, N extends Size> {
  * texel, `${photo.cells}()` its size in texels. Give it a picture: pixels, an image file or a
  * drawing.
  *
+ * @also texture sampler
  * @category models
  */
 export class PictureInput<K extends string> {
@@ -193,6 +198,7 @@ export type Channel = "color" | "depth" | "normal" | "mask"
  * `${feed.sample}(uv)` at a screen point, 0–1 from the top left. Give it the output of a
  * `Space.pass` of its channel: `pass.color`, `pass.depth`, `pass.normal` or `pass.mask(layer)`.
  *
+ * @also render texture, render target
  * @category models
  */
 export class PassInput<K extends string, C extends Channel> {
@@ -213,6 +219,7 @@ export class PassInput<K extends string, C extends Channel> {
  * `${hero.sample}(uv)` is 1 where the layer is the nearest solid, 0 elsewhere. Give it a
  * `Space.layer`.
  *
+ * @also object matte
  * @category models
  */
 export class LayerInput<K extends string> {
@@ -232,6 +239,8 @@ export class LayerInput<K extends string> {
  * the gradient gives no direction. On a valid sample, `distance` is negative
  * inside, `normal` points out, and `velocity` is the velocity at the queried
  * point in world units per second over the last step.
+ *
+ * @also sdf collision, sdf sampling
  * @category models
  */
 export class DistanceInput<K extends string> {
@@ -293,6 +302,7 @@ export const distanceKeys = (name: string) => ({
  * position minus the current position (vec3f), and `distanceSquared` is their
  * squared distance (f32). Use `break` or `continue` in the loop body as in WGSL.
  *
+ * @also flocking
  * @category models
  */
 export class NeighborsInput<K extends string> {
@@ -341,7 +351,7 @@ export type AnyInput =
 /** A grid of numbers of 1 to 3 dimensions, `size` floats a cell (1 by default), clamped past its box unless `edge` says. */
 function grid<const K extends string, const D extends 1 | 2 | 3>(
   name: K,
-  shape: { readonly dimensions: D; readonly edge?: Edge },
+  shape: { readonly dimensions: D; readonly size?: 1; readonly edge?: Edge },
 ): GridInput<K, D, 1>
 function grid<const K extends string, const D extends 1 | 2 | 3, const N extends Size>(
   name: K,
@@ -354,7 +364,7 @@ function grid(name: string, shape: { readonly dimensions: 1 | 2 | 3; readonly si
 /** Grids of numbers of one dimensionality and size, read by index. */
 function grids<const K extends string, const D extends 1 | 2 | 3>(
   name: K,
-  shape: { readonly dimensions: D; readonly edge?: Edge },
+  shape: { readonly dimensions: D; readonly size?: 1; readonly edge?: Edge },
 ): GridsInput<K, D, 1>
 function grids<const K extends string, const D extends 1 | 2 | 3, const N extends Size>(
   name: K,
@@ -409,6 +419,7 @@ function list(name: string, shape?: { readonly size?: Size }) {
  * })
  * ```
  *
+ * @also shader parameters
  * @category constructors
  */
 export const input = {

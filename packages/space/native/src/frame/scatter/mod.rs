@@ -17,9 +17,17 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
     alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::OneMinusDstAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
 };
 
+type Made = [std::sync::OnceLock<wgpu::RenderPipeline>; 2];
+
 pub(super) struct Scatter {
-    march: wgpu::RenderPipeline,
-    volume: wgpu::RenderPipeline,
+    /// Marches the fog, and slices it by depth: each without rays, then with them, which are made
+    /// the first time a panel's shadow is traced through a fog.
+    march: Made,
+    refracted: Made,
+    volume: Made,
+    device: wgpu::Device,
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
     /// Added a pixel at a time, then to each sample of a pixel.
     add: [wgpu::RenderPipeline; 2],
 }
@@ -28,35 +36,47 @@ impl Scatter {
     pub(super) fn new(kit: &Kit) -> Self {
         let source = format!("{}\n{}\n{}", scene_source(), include_str!("../post/post.wgsl"), include_str!("scatter.wgsl"));
         let device = kit.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scatter"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scatter"), source: wgpu::ShaderSource::Wgsl(super::visibility::shader(device, source).into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scatter"),
             bind_group_layouts: &[Some(&kit.layouts.transmission)],
             immediate_size: 0,
         });
-        let pipeline = |entry| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let add = include_str!("add.wgsl");
+        let textures = &kit.layouts.post[3];
+        Scatter {
+            refracted: Default::default(),
+            march: Default::default(),
+            volume: Default::default(),
+            device: device.clone(),
+            module,
+            layout,
+            add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, [COLOR], Some(ADD), samples, false)),
+        }
+    }
+
+    pub(super) fn refracted(&self, scene: &Scene) -> &wgpu::RenderPipeline {
+        self.pipeline(&self.refracted, "fs_refracted", scene, wgpu::TextureFormat::Rgba32Float)
+    }
+
+    /// The one of `made` that draws `scene`, which runs `entry`, made now if none has yet.
+    fn pipeline<'a>(&self, made: &'a Made, entry: &str, scene: &Scene, format: wgpu::TextureFormat) -> &'a wgpu::RenderPipeline {
+        made[usize::from(scene.traces)].get_or_init(|| self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("scatter"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: &self.module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module: &self.module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: wgpu::PipelineCompilationOptions { constants: &[super::area::rays(scene.traces)], ..Default::default() },
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
             multiview_mask: None,
             cache: None,
-        });
-        let add = include_str!("add.wgsl");
-        let textures = &kit.layouts.post[3];
-        Scatter {
-            march: pipeline("fs_scatter"),
-            volume: pipeline("fs_volume"),
-            add: [1, MSAA].map(|samples| kit.pipeline("scatter add", add, "fs_scatter_add", textures, [COLOR], Some(ADD), samples, false)),
-        }
+        }))
     }
 
     /// The foreground light up to each depth, shared by every transparent
@@ -79,7 +99,7 @@ impl Scatter {
         super::timing::within("fog volume");
         {
             let mut pass = super::pass(encoder, "fog volume", atlas, CLEARED);
-            pass.set_pipeline(&self.volume);
+            pass.set_pipeline(self.pipeline(&self.volume, "fs_volume", scene, COLOR));
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -96,7 +116,7 @@ impl Scatter {
         let group = scene.frame_group(post.frame, targets, Some((&targets.images[1 - current], &targets.normal)), None);
         {
             let mut pass = super::pass(encoder, "scatter", scattered, CLEARED);
-            pass.set_pipeline(&self.march);
+            pass.set_pipeline(self.pipeline(&self.march, "fs_scatter", scene, COLOR));
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
