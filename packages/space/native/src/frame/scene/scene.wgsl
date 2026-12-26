@@ -104,6 +104,10 @@ struct Lit {
   @location(9) local_position: vec3f,
   @location(10) tint: vec4f,
   // @film-fields
+  // Locations 11–14 hold the film's attributes. On an MSAA edge the center
+  // can be outside this triangle, behind its neighbor on a concave surface.
+  // Only the shadow ray needs a point inside the covered part of the pixel.
+  @location(15) @interpolate(perspective, centroid) receiver: vec3f,
 }
 
 // A row of a cloud draws its points from `extra.x` on, one card each, at the point placed as
@@ -255,6 +259,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
     out.clip = vec4f(2.0, 2.0, 0.5, 1.0);
   }
   out.world = placed.position;
+  out.receiver = placed.position;
   out.normal = placed.normal;
   out.uv = placed.uv;
   out.local_position = placed.local_position;
@@ -786,7 +791,7 @@ fn illuminate(in: Lit, front: bool, open: f32) -> Shaded {
     }
   }
   // The rectangle lights (area/area.wgsl).
-  let area = area_lighting(in.clip.xy, receives, in.world, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
+  let area = area_lighting(in.clip.xy, receives, in.world, in.receiver, normal, surface, toward_eye, roughness, f0, shiny, coat, coat_roughness, bands, response);
   incident += area.incident;
   blocked += area.blocked;
   light += area.light;

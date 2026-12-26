@@ -176,7 +176,7 @@ fn area_unstretch(t: vec3f, wider: f32) -> mat3x3f {
 // covers of the round lobe what it covers of the stretched one. A film colors what the lobe
 // reflects as it colors the reflections of what's round it, and the sheen's fibres send the light
 // of the face's middle, as much as the face covers.
-fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness: f32, f0: vec3f, shiny: bool, coat: f32, coat_roughness: f32, bands: f32, response: Response) -> AreaLit {
+fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, receiver: vec3f, normal: vec3f, surface: vec3f, eye: vec3f, roughness: f32, f0: vec3f, shiny: bool, coat: f32, coat_roughness: f32, bands: f32, response: Response) -> AreaLit {
   var out: AreaLit;
   let count = u32(frame.area_lights);
   if (count == 0u) {
@@ -224,7 +224,7 @@ fn area_lighting(pixel: vec2f, receives: bool, at: vec3f, normal: vec3f, surface
     if (shiny) { specular_share = area_covered_by(gloss, a, b, c, d); }
     if (coat > 0.0) { coat_share = area_covered_by(lacquer, a, b, c, d); }
     if (receives && lamp.shadow > 0.0 && matte + specular_share + coat_share > 0.0) {
-      let origin = at + surface * (0.000005 * max(length(at), length(middle)));
+      let origin = receiver + surface * (0.000005 * max(length(receiver), length(middle)));
       visibility = panel_visibility(pixel, lamp, at, origin, surface, axes, gloss, lacquer);
       // When the lobe is narrower than the panel, uniform samples can all
       // miss its peak. Concentrate a second set on just that reflection.

@@ -736,6 +736,52 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(services)),
 )
 
+it.effect.skipIf(!spaceReady)("keeps a concave sweep free of self-shadow at partially covered triangle edges", () =>
+  Effect.gen(function* () {
+    // A quarter circle facing the light. Each strip sees the entire panel,
+    // even where two strips share a pixel but only one covers its center.
+    const sweep = Space.loft({
+      caps: false,
+      sections: [-8, 8].map((x): Array<Vec> => [
+        ...Array.from({ length: 25 }, (_, i): Vec => {
+          const angle = (Math.PI * i) / 48
+          return [x, 2 * (1 - Math.cos(angle)), -2 * Math.sin(angle)]
+        }),
+        [x, -1, -3],
+      ]),
+    })
+    const { fill } = yield* spaceSource("Sweep", { meshes: { sweep }, textures: {} })[PrepareId]
+    const draw = Effect.fnUntraced(function* (shadow: boolean) {
+      const width = 128
+      const height = 96
+      const rgba = new Uint8Array(width * height * 4)
+      yield* fill({ width, height, rgba }, {
+        camera: { position: [2, 3, 5], target: [0, 0.6, -1.4], projection: { kind: "perspective", fov: 12 } },
+        light: dark,
+        lights: [{ ...overhead, position: [-2, 3, 2], target: [0, 0.6, -1.4], intensity: 0.4, shadow }],
+        things: [{ mesh: "sweep", color: "#FFFFFF" }],
+        antialias: true,
+      })
+      return rgba.filter((_, i) => i % 4 === 1)
+    })
+    const clear = yield* draw(false)
+    const lit = yield* draw(true)
+    expect(Math.min(...clear)).toBeGreaterThan(70)
+    expect(lit.filter((value, i) => value + 2 < (clear[i] ?? 0)).length).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps a close blocker between the receiver and the panel", () =>
+  Effect.gen(function* () {
+    const draw = yield* prepareFlag
+    // At this height the camera ray passes outside the flag, but all the
+    // rays to the panel cross it. A large uniform bias would skip it.
+    const close = { x: 0, rotation: [-90, 0, 0], height: 0.001, flag: { scale: 0.001 } } as const
+    expect((yield* draw({ ...close, flag: { ...close.flag, shadow: { cast: false } } })).value).toBeGreaterThan(0.01)
+    expect((yield* draw(close)).value).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect.skipIf(!spaceReady)("a curved part loses its metal or clear-coat stripe on the reflected side", () =>
   Effect.gen(function* () {
     const draw = yield* prepareFlag
