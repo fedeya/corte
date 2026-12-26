@@ -173,9 +173,14 @@ impl Builder {
         });
         pass.set_pipeline(&self.0);
         let layout = self.0.get_bind_group_layout(0);
+        // How this draw's triangles are wound, whether both their sides are drawn, and whether
+        // the picture behind them blends surfaces along their edges.
+        let flags = u32::from(batch.mirrored)
+            | u32::from(batch.double_sided) << 1
+            | u32::from(targets.size.samples > 1) << 2;
         for level in (0..=tree.leaves.ilog2()).rev() {
             let nodes = 1 << level;
-            let params = uniform([nodes, tree.leaves, triangles, u32::from(batch.mirrored)]);
+            let params = uniform([nodes, tree.leaves, triangles, flags]);
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label,
                 layout: &layout,

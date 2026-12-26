@@ -704,7 +704,8 @@ export const Material = Schema.Struct({
    * the ray through the placed triangles, stopping at an opaque surface it finds in the camera
    * image. Use a closed shell wound outward in one material draw, or a single open surface
    * like a sea over its bed. With no exit, the search for a visible bed covers 1,000 world
-   * units and the medium extends indefinitely if none is found. Seen from inside, as under
+   * units. A bed the bent view loses past the picture's edge or behind an object goes on as a plane,
+   * and with nothing behind it the medium has no end. Seen from inside, as under
    * the sea, it doesn't fill the view: give the world a fog there. Like a layer, it's merged field
    * by field over the volume before it. `corte frame --json` lists it under `optics`, with
    * `effectiveVolume` false where nothing lets light through to it.

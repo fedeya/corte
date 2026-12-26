@@ -167,16 +167,23 @@ it.effect.skipIf(!spaceReady)("is darker where a ball is thick than at its rim",
 // The odd image size places the center sample exactly on the optical axis.
 const ior = 1.35
 const dye = { color: "#AAAAFF", distance: 1 }
-const measured = Effect.fnUntraced(function* (thing: Space.Thing, behind = 3, height = 2.4) {
+const square = (height: number) => ({ kind: "orthographic", height }) as const
+const lenses = [square(2.4), square(1), { kind: "perspective", fov: 30 }, { kind: "perspective", fov: 12 }] as const
+const absorbed = ([red = 0, , blue = 0]: ReadonlyArray<number>) =>
+  Math.log(linear(red) / linear(blue)) / Math.log(linear(170))
+const measured = Effect.fnUntraced(function* (
+  thing: Space.Thing,
+  behind = 3,
+  projection: Space.Camera["projection"] = square(2.4),
+) {
   const shot = through("slab", {}, behind)
   const { at } = yield* drawn({
     ...shot,
-    camera: { ...front, projection: { kind: "orthographic", height } } satisfies Space.Camera,
+    camera: { ...front, projection },
     antialias: false,
     things: [shot.things[0]!, { material: { ior, roughness: 0, volume: dye }, ...thing }],
   })
-  const [red = 0, , blue = 0] = at(32, 32)
-  return Math.log(linear(red) / linear(blue)) / Math.log(linear(170))
+  return absorbed(at(32, 32))
 })
 
 it.effect.skipIf(!spaceReady)("measures the refracted chord of a unit sphere, including exits outside the view", () =>
@@ -185,7 +192,7 @@ it.effect.skipIf(!spaceReady)("measures the refracted chord of a unit sphere, in
       const offset = Math.sin((angle * Math.PI) / 180)
       const chord = 2 * Math.sqrt(1 - (offset / ior) ** 2)
       // Crop the 60 degree shot to put the exit outside the image.
-      const length = yield* measured({ mesh: "ball", position: [-offset, 0, 0] }, 3, angle === 60 ? 0.6 : 2.4)
+      const length = yield* measured({ mesh: "ball", position: [-offset, 0, 0] }, 3, square(angle === 60 ? 0.6 : 2.4))
       expect(Math.abs(length - chord)).toBeLessThan(0.03)
     }
   }).pipe(Effect.provide(services)),
@@ -338,8 +345,197 @@ it.effect.skipIf(!spaceReady)("finds the bed in the last visible part of a refra
     const path = 1.06
     const depth = path * Math.cos(tilt)
     const height = 2 * 1.14 * Math.sin(tilt)
-    const length = yield* measured({ mesh: "sheet", rotation: [0, 60, 0] }, depth, height)
+    const length = yield* measured({ mesh: "sheet", rotation: [0, 60, 0] }, depth, square(height))
     expect(Math.abs(length - path)).toBeLessThan(0.02)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("counts what the light crosses outside the picture, in both projections", () =>
+  Effect.gen(function* () {
+    const angle = 25
+    const cosine = Math.sqrt(1 - (Math.sin((angle * Math.PI) / 180) / ior) ** 2)
+    // The bent ray leaves the closest shots before the first slab ends.
+    for (const projection of [
+      ...[2.4, 0.3, 0.04].map(square),
+      ...[30, 3, 0.5].map((fov) => ({ kind: "perspective", fov }) as const),
+    ]) {
+      const length = yield* measured({ mesh: "pair", rotation: [0, angle, 0] }, 3, projection)
+      expect(Math.abs(length - 1 / cosine)).toBeLessThan(0.02)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("fills what's in view whatever the near plane leaves out", () =>
+  Effect.gen(function* () {
+    const once = [170, 170, 255, 255]
+    // The near plane is at z = 3: a second slab wholly before it, then one it cuts through.
+    for (const z of [4, 3]) {
+      const pair = Space.combine([{ mesh: slab }, { mesh: slab, position: [0, 0, z] }])
+      const source = spaceSource("Near plane", { meshes: { ...meshes, pair } })
+      for (const lens of lenses) {
+        const shot = through("pair", { volume: { ...dye, distance: 0.5 } })
+        const seen = (near: number) =>
+          Effect.map(drawn({ ...shot, camera: { ...front, projection: { ...lens, near } } }, source), ({ at }) =>
+            at(32, 32),
+          )
+        const cut = yield* seen(2)
+        expect(cut).toEqual(once)
+        // With both in view, the light crosses both.
+        const whole = yield* seen(0.1)
+        expect(Math.abs(absorbed(whole) - 2)).toBeLessThan(0.02)
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+// Where the view bent into a sheet turned 60 degrees lands `pixels` to the left of the middle one.
+const tilt = Math.PI / 3 - Math.asin(Math.sin(Math.PI / 3) / ior)
+const landing = (projection: Space.Camera["projection"], pixels: number) => {
+  if (projection.kind === "orthographic") {
+    const pixel = projection.height / size
+    return { x: -pixels * pixel, z: (-pixels * pixel) / Math.tan(tilt), pixel }
+  }
+  const wide = (2 * Math.tan((projection.fov * Math.PI) / 360)) / size
+  const x = (-5 * pixels * wide) / (1 - (pixels * wide) / Math.tan(tilt))
+  const z = x / Math.tan(tilt)
+  return { x, z, pixel: wide * (5 - z) }
+}
+const water: Space.Thing = { mesh: "sheet", rotation: [0, 60, 0], material: { ior, roughness: 0, volume: {} } }
+
+it.effect.skipIf(!spaceReady)("reads the color of what the view lands on, not of what's beside it", () =>
+  Effect.gen(function* () {
+    for (const projection of lenses) {
+      // A stripe under a pixel wide on a white wall, up to the picture's last pixel.
+      for (const pixels of [3, 12, 31, 32]) {
+        for (const antialias of [false, true]) {
+          const { x, z, pixel } = landing(projection, pixels)
+          const shot = through("sheet", {}, 30)
+          const image = yield* drawn({
+            ...shot,
+            camera: { ...front, projection },
+            antialias,
+            things: [
+              { ...shot.things[0]!, scale: 4 },
+              {
+                mesh: "blocker",
+                position: [x, 0, z],
+                scale: [(0.97 * pixel) / 0.24, 1, 1],
+                color: "#00FF00",
+                material: { unlit: true },
+              },
+              water,
+            ],
+          })
+          const [red = 255, green = 0, blue = 255] = image.at(32, 32)
+          expect(red + blue).toBeLessThan(10)
+          expect(green).toBeGreaterThan(235)
+        }
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("reads past an edge antialiasing blended, and right at one it didn't", () =>
+  Effect.gen(function* () {
+    for (const projection of lenses) {
+      const { x, z, pixel } = landing(projection, 12)
+      // A card whose right edge covers three quarters of the pixel the view comes in by, just
+      // before the card's face. Its first pixel is `edge`, the rest green.
+      const card = (edge: string, antialias: boolean) => {
+        const strip = (color: string, start: number, end: number): Space.Thing => ({
+          mesh: "blocker",
+          position: [x + (0.25 - (start + end) / 2) * pixel, 0, z + 0.5 * pixel],
+          scale: [((end - start) * pixel) / 0.24, 1, 1],
+          color,
+          material: { unlit: true },
+        })
+        const far: Space.Thing = {
+          mesh: "wall",
+          position: [0, 0, -30],
+          scale: 4,
+          color: "#FFFFFF",
+          material: { unlit: true },
+        }
+        return drawn({
+          ...through("sheet", {}),
+          camera: { ...front, projection },
+          antialias,
+          things: [far, strip(edge, 0, 1), strip("#00FF00", 1, 12), water],
+        })
+      }
+      const [red = 255, green = 0, blue = 255] = (yield* card("#00FF00", true)).at(32, 32)
+      expect([red, blue]).toEqual([0, 0])
+      expect(green).toBeGreaterThan(235)
+      const hard = (yield* card("#FF0000", false)).at(32, 32)
+      expect(hard[0]).toBeGreaterThan(235)
+      expect(hard.slice(1, 3)).toEqual([0, 0])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+// Water 0.3 deep over a bed, seen from `angle` degrees above it: how far the light goes through
+// it at each row down the middle of the picture, and how far it should.
+const pool = Effect.fnUntraced(function* (
+  angle: number,
+  projection: Space.Camera["projection"],
+  within: ReadonlyArray<Space.Thing> = [],
+) {
+  const lift = (angle * Math.PI) / 180
+  const flat = (y: number, more: Omit<Space.Thing, "mesh">): Space.Thing => ({
+    mesh: "wall",
+    position: [0, y, 0],
+    rotation: [-90, 0, 0],
+    scale: 4,
+    ...more,
+  })
+  const { at } = yield* drawn({
+    ...through("sheet", {}, "nothing"),
+    camera: { position: [0, 4 * Math.sin(lift), 4 * Math.cos(lift)], projection },
+    antialias: false,
+    things: [
+      flat(-0.3, { color: "#FFFFFF", material: { unlit: true } }),
+      ...within,
+      flat(0, { material: { ior, roughness: 0, volume: dye } }),
+    ],
+  })
+  const up = projection.kind === "orthographic" ? 0 : Math.tan((projection.fov * Math.PI) / 360)
+  return Array.from({ length: size - 2 }, (_, i) => {
+    const y = i + 1
+    const down = lift - Math.atan(up * (1 - (2 * y + 1) / size))
+    return { length: absorbed(at(32, y)), path: 0.3 / Math.sqrt(1 - (Math.cos(down) / ior) ** 2) }
+  })
+})
+const slants = [
+  [30, { kind: "perspective", fov: 40 }],
+  [12, { kind: "perspective", fov: 14 }],
+  [30, square(2)],
+  [12, square(1)],
+] as const
+
+it.effect.skipIf(!spaceReady)("measures down to a bed seen at a slant, past the picture's edge as well", () =>
+  Effect.gen(function* () {
+    // At the lowest rows the bent view leaves the picture before it gets to the bed.
+    for (const [angle, projection] of slants) {
+      for (const { length, path } of yield* pool(angle, projection)) expect(Math.abs(length - path)).toBeLessThan(0.02)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps the bed's depth where something in the water hides it from the bent view", () =>
+  Effect.gen(function* () {
+    const card: Space.Thing = {
+      mesh: "blocker",
+      position: [0, -0.2, 0],
+      scale: [1, 0.15, 1],
+      color: "#FFFFFF",
+      material: { unlit: true },
+    }
+    for (const [angle, projection] of slants) {
+      const rows = yield* pool(angle, projection, [card])
+      // The card stops some of the views short. No other goes on without end.
+      expect(rows.some(({ length, path }) => length < path - 0.03)).toBe(true)
+      for (const { length, path } of rows) expect(length).toBeLessThan(path + 0.02)
+    }
   }).pipe(Effect.provide(services)),
 )
 

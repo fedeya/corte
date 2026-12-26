@@ -35,14 +35,54 @@ fn behind_at(pixel: vec2f, z: f32, fallback: vec4f, foreground: vec3f) -> vec4f 
   return mix(top, bottom, f.y);
 }
 
-fn transmitted(in: Lit, shaded: Shaded, ray: vec3f, original: vec4f) -> vec4f {
-  let clip = frame.view_proj * vec4f(in.world + ray, 1.0);
-  if (clip.w <= 0.0) { return original; }
-  let pixel = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size;
+// Where the view through a pane lands in the picture, and whether it's on something solid there.
+struct Landing {
+  pixel: vec2f,
+  solid: bool,
+}
+
+// Where a point lands in the picture, in pixels: far out of it when it's behind the camera.
+fn picture_at(p: vec3f) -> vec2f {
+  let clip = frame.view_proj * vec4f(p, 1.0);
+  if (clip.w <= 0.0) { return vec2f(-1e6); }
+  return clamp((clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size, vec2f(-1e6), vec2f(1e6));
+}
+
+// The color of the solid surface at `pixel`, filtered over that surface only: a neighbor on
+// another one, or out of the picture, leaves its share to the pixel itself.
+fn solid_color(pixel: vec2f, center: vec4f, foreground: vec3f) -> vec4f {
+  let solid = patch_at(vec2i(pixel));
+  let base = pixel - 0.5;
+  let p = vec2i(floor(base));
+  let f = fract(base);
+  var sum = vec4f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let at = vec2i(i & 1, i >> 1u);
+    let share = select(1.0 - f, f, at == vec2i(1));
+    let tap = p + at;
+    var color = center;
+    if (all(tap >= vec2i(0)) && all(tap < vec2i(frame.size)) && on_patch(solid, tap)) {
+      color = beyond_pane(textureLoad(behind, tap, 0), foreground);
+    }
+    sum += color * share.x * share.y;
+  }
+  return sum;
+}
+
+fn transmitted(in: Lit, shaded: Shaded, landing: Landing, pane: vec4f) -> vec4f {
+  let pixel = landing.pixel;
+  var original = pane;
+  if (landing.solid) {
+    // What's solid there is what the view shows, wherever a tap round it can't be read.
+    let here = vec2i(pixel);
+    original = beyond_pane(textureLoad(behind, here, 0), volume_light(scene_aux, vec2f(here) + 0.5, in.depth));
+  }
   let radius = shaded.blur * frame.size.y * 0.06 - 0.5;
   if (radius <= 0.0) {
     if (frame.scatter > 0.0 && all(abs(pixel - in.clip.xy) < vec2f(1e-4))) { return original; }
-    return behind_at(pixel, in.depth, original, volume_light(scene_aux, pixel, in.depth));
+    let air = volume_light(scene_aux, pixel, in.depth);
+    if (landing.solid) { return solid_color(pixel, original, air); }
+    return behind_at(pixel, in.depth, original, air);
   }
   // A golden-angle disk, rotated per pixel to break up repeated edges. Keep
   // the pattern fixed across frames, even when the camera moves.
@@ -74,17 +114,24 @@ fn pane_at(in: Lit, front: bool) -> Pane {
   return Pane(shaded, layer);
 }
 
-fn transmission_color(in: Lit, pane: Pane, crossed: Medium) -> vec4f {
+// Where the view lands in each color: one place, or three through glass that parts them.
+struct Landings {
+  red: Landing,
+  green: Landing,
+  blue: Landing,
+}
+
+fn transmission_color(in: Lit, pane: Pane, crossed: Medium, landings: Landings) -> vec4f {
   let shaded = pane.shaded;
   let layer = pane.layer;
   let original = textureLoad(behind, vec2i(in.clip.xy), 0);
   let foreground = volume_light(scene_aux, in.clip.xy, in.depth);
   let behind_pane = beyond_pane(original, foreground);
-  var back = transmitted(in, shaded, shaded.ray, behind_pane);
+  var back = transmitted(in, shaded, landings.green, behind_pane);
   if (shaded.dispersed) {
     // Each color seen where its own ray lands, as through a prism.
-    let red = transmitted(in, shaded, shaded.ray_red, behind_pane);
-    let blue = transmitted(in, shaded, shaded.ray_blue, behind_pane);
+    let red = transmitted(in, shaded, landings.red, behind_pane);
+    let blue = transmitted(in, shaded, landings.blue, behind_pane);
     // One alpha must cover all three premultiplied channels, even at a clear edge.
     back = vec4f(red.r, back.g, blue.b, max(red.a, max(back.a, blue.a)));
   }
@@ -102,42 +149,43 @@ fn transmission_color(in: Lit, pane: Pane, crossed: Medium) -> vec4f {
   return mix(original, vec4f(color, max(coverage, air)), layer.a);
 }
 
+// A pane bends the view as its thickness says.
+fn bent(in: Lit, shaded: Shaded) -> Landings {
+  return Landings(
+    Landing(picture_at(in.world + shaded.ray_red), false),
+    Landing(picture_at(in.world + shaded.ray), false),
+    Landing(picture_at(in.world + shaded.ray_blue), false),
+  );
+}
+
 fn plain_glass(in: Lit, front: bool) -> vec4f {
   var empty: Medium;
   empty.through = vec3f(1.0);
-  return transmission_color(in, pane_at(in, front), empty);
+  let pane = pane_at(in, front);
+  return transmission_color(in, pane, empty, bent(in, pane.shaded));
 }
 
 fn filled_glass(in: Lit, front: bool) -> vec4f {
   var pane = pane_at(in, front);
-  // One snapshot per pane. Only the first entry shades it, even when
-  // another front face of a disconnected part is drawn later.
-  let eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
-  let to_eye = select(NO_HIT, length(frame.eye - in.world), frame.projection.z > 0.5);
-  if (crossing(in.world, eye, 0.0, !front) < to_eye) {
-    // An earlier surface faces the other way, including the front of a double-sided shell.
-    discard;
-  }
+  if (shaded_before(in, front)) { discard; }
   var crossed: Medium;
   crossed.through = vec3f(1.0);
+  var landings = bent(in, pane.shaded);
   if (front && pane.shaded.filled && pane.shaded.through > 0.0) {
     let volume = volume_of(in);
-    let ray = normalize(pane.shaded.ray_way);
-    crossed = traverse(in, volume, pane.shaded.normal, ray, true);
+    crossed = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_way), true);
     pane.shaded.tint = vec3f(1.0);
-    pane.shaded.ray = ray * crossed.seen;
+    landings.green = crossed.landing;
     if (pane.shaded.dispersed) {
-      let red = normalize(pane.shaded.ray_red_way);
-      let blue = normalize(pane.shaded.ray_blue_way);
-      let r = traverse(in, volume, pane.shaded.normal, red, false);
-      let b = traverse(in, volume, pane.shaded.normal, blue, false);
-      pane.shaded.ray_red = red * r.seen;
-      pane.shaded.ray_blue = blue * b.seen;
+      let r = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_red_way), false);
+      let b = traverse(in, volume, pane.shaded.normal, normalize(pane.shaded.ray_blue_way), false);
+      landings.red = r.landing;
+      landings.blue = b.landing;
       crossed.through.r = r.through.r;
       crossed.through.b = b.through.b;
     }
   }
-  return transmission_color(in, pane, crossed);
+  return transmission_color(in, pane, crossed, landings);
 }
 
 @fragment

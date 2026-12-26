@@ -26,9 +26,8 @@ fn volume_of(in: Lit) -> Volume {
 struct Medium {
   through: vec3f,
   light: vec3f,
-  // How far along the view to read the picture of what it meets: a pixel and a half past where it
-  // first meets it, inside its edge, whose pixels the camera blended with what's beside it.
-  seen: f32,
+  // Where the view through it lands in the picture.
+  landing: Landing,
 }
 
 // Steps along the eye's ray in it, closer together near the surface, where most light is.
@@ -94,67 +93,206 @@ fn sent_all_round(volume: Volume, fill: vec3f, under: f32) -> vec3f {
   return fill * light;
 }
 
-// Steps along the view bent into a volume, looking for what's solid it reaches.
-const SOLID_STEPS = 48;
-
-// How far a point `p` is behind what's solid drawn where it lands in the picture, negative in
-// front of it, and -1e30 where nothing solid is; or nothing (`y` 0) out of the picture.
-fn behind_solid(p: vec3f, entry_depth: f32) -> vec2f {
-  let clip = frame.view_proj * vec4f(p, 1.0);
-  if (clip.w <= 0.0) { return vec2f(0.0); }
-  let pixel = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.size;
-  if (any(pixel < vec2f(0.0)) || any(pixel >= frame.size)) { return vec2f(0.0); }
-  let solid = textureLoad(scene_depth, vec2i(pixel), 0).r;
-  let z = (frame.view * vec4f(p, 1.0)).z;
-  return vec2f(select(-1e30, z - solid, solid >= entry_depth), 1.0);
-}
-
-// How far the view, bent into a volume at `in.world` along `way`, goes before it meets what's solid in
-// the picture, within `limit`: closer steps near the surface, then halved down to the crossing. A
-// crossing where it only passes behind something, well behind it at once, isn't one. -1 when it
-// leaves the picture or reaches `limit` first.
-fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32) -> f32 {
-  var before = start_at;
-  for (var k = 1; k <= SOLID_STEPS; k++) {
-    let f = f32(k) / f32(SOLID_STEPS);
-    var t = mix(start_at, limit, f * f * f * f);
-    var seen = behind_solid(in.world + way * t, in.depth);
-    let clipped = seen.y == 0.0;
-    if (clipped) {
-      // The bed can be visible between the last sample and the viewport edge.
-      var inside = before;
-      var outside = t;
-      for (var i = 0; i < 16; i++) {
-        let middle = 0.5 * (inside + outside);
-        if (behind_solid(in.world + way * middle, in.depth).y > 0.0) { inside = middle; } else { outside = middle; }
-      }
-      t = inside;
-      seen = behind_solid(in.world + way * t, in.depth);
+// The part of a ray, from `x` to `y` along it, inside what the camera draws: between its near and
+// far planes and the picture's four edges. Empty where `y` is less than `x`. Clip space is linear
+// along a ray in both projections, so each plane cuts it once, at a distance found directly.
+fn camera_span(origin: vec3f, ray: vec3f) -> vec2f {
+  let start = frame.view_proj * vec4f(origin, 1.0);
+  let step = frame.view_proj * vec4f(ray, 0.0);
+  // Depth is reversed: w at the near plane, 0 at the far one.
+  let inside = array<vec2f, 6>(
+    vec2f(start.w + start.x, step.w + step.x),
+    vec2f(start.w - start.x, step.w - step.x),
+    vec2f(start.w + start.y, step.w + step.y),
+    vec2f(start.w - start.y, step.w - step.y),
+    vec2f(start.w - start.z, step.w - step.z),
+    vec2f(start.z, step.z),
+  );
+  var span = vec2f(0.0, NO_HIT);
+  for (var i = 0; i < 6; i++) {
+    let plane = inside[i];
+    if (plane.y > 0.0) {
+      span.x = max(span.x, -plane.x / plane.y);
+    } else if (plane.y < 0.0) {
+      span.y = min(span.y, -plane.x / plane.y);
+    } else if (plane.x < 0.0) {
+      return vec2f(0.0, -1.0);
     }
-    if (seen.x >= 0.0) {
-      var low = before;
-      var high = t;
-      for (var i = 0; i < 12; i++) {
-        let middle = 0.5 * (low + high);
-        if (behind_solid(in.world + way * middle, in.depth).x >= 0.0) { high = middle; } else { low = middle; }
-      }
-      // Reject jumps at a silhouette where we passed behind a foreground
-      // object. Allow a pixel of depth uncertainty on a sloping surface.
-      let p = in.world + way * high;
-      let clip = frame.view_proj * vec4f(p, 1.0);
-      let pixel = 2.0 * clip.w / (frame.size.y * abs(frame.projection.y));
-      if (behind_solid(p, in.depth).x <= pixel + (high - low)) {
-        return high;
-      }
-    }
-    if (clipped) { break; }
-    before = t;
   }
-  return -1.0;
+  return span;
 }
 
-// An open surface has no exit. Look for a visible bed along its refracted
-// ray, then treat the medium as unbounded if no contact is visible.
+// The solid depth drawn at a pixel, the nearest pixel's past the picture's edge.
+fn solid_at(pixel: vec2i) -> f32 {
+  return textureLoad(scene_depth, clamp(pixel, vec2i(0), vec2i(frame.size) - 1), 0).r;
+}
+
+// How much the surface's depth at a pixel, `at`, changes in a pixel along one axis, from its
+// neighbors' on both sides, or on one at the picture's edge: 0 where it's at an edge of what's
+// drawn, or a strip a pixel wide.
+fn steady(pixel: vec2i, axis: vec2i, at: f32) -> f32 {
+  let index = dot(pixel, axis);
+  let last = dot(vec2i(frame.size), axis) - 1;
+  var a = at - solid_at(pixel - axis);
+  var b = solid_at(pixel + axis) - at;
+  if (index <= 0) { a = b; }
+  if (index >= last) { b = a; }
+  return select(0.0, select(b, a, abs(a) < abs(b)), (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0));
+}
+
+// A solid surface as the picture has it round one of its pixels: a plane through that pixel.
+struct Patch {
+  pixel: vec2i,
+  depth: f32,
+  slope: vec2f,
+  // How far off the plane still counts as the same surface: a pixel's width there, and half of
+  // what the depth changes in one.
+  slack: f32,
+}
+
+fn patch_at(pixel: vec2i) -> Patch {
+  var out: Patch;
+  out.pixel = pixel;
+  out.depth = solid_at(pixel);
+  out.slope = vec2f(steady(pixel, vec2i(1, 0), out.depth), steady(pixel, vec2i(0, 1), out.depth));
+  let away = select(1.0, out.depth, frame.projection.z > 0.5);
+  out.slack = 2.0 * abs(away) / (frame.size.y * abs(frame.projection.y)) + 0.5 * (abs(out.slope.x) + abs(out.slope.y));
+  return out;
+}
+
+fn on_patch(solid: Patch, pixel: vec2i) -> bool {
+  let expected = solid.depth + dot(solid.slope, vec2f(pixel - solid.pixel));
+  return abs(solid_at(pixel) - expected) <= solid.slack;
+}
+
+// A ray is followed across the picture a column of pixels at a time, or a row if it's steeper, for
+// this many, then this many two at a time, then four: a long one takes few more steps than a
+// short one. The rounds together are longer than the largest picture.
+const SOLID_STEPS = 64;
+const SOLID_ROUNDS = 8;
+
+// Where the view meets what's solid in the picture: how far along it, or -1, and the pixel it's
+// seen at. `lost` where the picture can't say. The pixel is then one of the surface to expect
+// farther on, `short` how far the view got without meeting it: the last still ahead where it left
+// the picture, and the one seen straight through where it ended up behind something else.
+struct Contact {
+  along: f32,
+  pixel: vec2f,
+  lost: bool,
+  short: f32,
+}
+
+// The first of what's solid that the view, bent into a volume at `in.world` along `way`, meets from
+// `start_at` to `limit`, which the camera sees all of. It's followed step by step across the
+// picture, all its depths in each compared with the surface drawn there, so it can't pass over
+// one as wide as a step. Where it goes in behind something nearer, it passes behind it and goes
+// on. `leaves_view` where the picture ends at `limit`.
+fn solid_along(in: Lit, way: vec3f, start_at: f32, limit: f32, leaves_view: bool) -> Contact {
+  if (limit <= start_at) { return Contact(-1.0, in.clip.xy, true, 0.0); }
+  let first = frame.view_proj * vec4f(in.world + way * start_at, 1.0);
+  let last = frame.view_proj * vec4f(in.world + way * limit, 1.0);
+  let origin = picture_at(in.world + way * start_at);
+  let travel = picture_at(in.world + way * limit) - origin;
+  let steeper = abs(travel.y) > abs(travel.x);
+  let across = select(travel.x, travel.y, steeper);
+  let offset = fract(select(origin.x, origin.y, steeper));
+  // Where it leaves its first pixel, then each step's, in pixels from where it starts.
+  var edge = select(offset, 1.0 - offset, across > 0.0);
+  let inverse = 1.0 / max(abs(across), 1e-6);
+  let depth = (frame.view * vec4f(in.world, 1.0)).z;
+  let deeper = (frame.view * vec4f(way, 0.0)).z;
+  var share = 0.0;
+  var near = start_at;
+  var beyond = 0.0;
+  var ahead = in.clip.xy;
+  var short = 0.0;
+  for (var k = 0; k < SOLID_STEPS * SOLID_ROUNDS; k++) {
+    let to = min(1.0, edge * inverse);
+    edge += f32(1 << u32(k / SOLID_STEPS));
+    // Even steps across the picture aren't even along a ray in perspective.
+    let far = start_at + (limit - start_at) * to * first.w / mix(last.w, first.w, to);
+    // It ends right on the picture's edge where it leaves the view.
+    let pixel = clamp(vec2i(floor(origin + travel * 0.5 * (share + to))), vec2i(0), vec2i(frame.size) - 1);
+    let solid = solid_at(pixel);
+    if (solid >= in.depth && solid <= depth + deeper * select(near, far, deeper > 0.0)) {
+      // The surface as a plane through that pixel, and how far behind it the ray comes in and goes out.
+      let surface = patch_at(pixel);
+      let middle = vec2f(pixel) + 0.5;
+      let enters = depth + deeper * near - surface.depth - dot(surface.slope, origin + travel * share - middle);
+      let leaves = depth + deeper * far - surface.depth - dot(surface.slope, origin + travel * to - middle);
+      if (enters <= surface.slack && leaves >= 0.0) {
+        var along = near;
+        if (enters < 0.0) {
+          along = mix(near, far, enters / (enters - leaves));
+        } else if (any(surface.slope != vec2f(0.0)) && leaves > enters) {
+          // It crossed the plane just before it came into this pixel.
+          along = max(start_at, near - (far - near) * min(enters / (leaves - enters), 1.0));
+        }
+        let at = picture_at(in.world + way * along);
+        return Contact(along, select(vec2f(middle), at, on_patch(surface, vec2i(floor(at)))), false, 0.0);
+      }
+    }
+    beyond = solid;
+    if (solid < NO_HIT && solid > depth + deeper * far) {
+      ahead = vec2f(pixel) + 0.5;
+      short = far;
+    }
+    if (to >= 1.0) { break; }
+    share = to;
+    near = far;
+  }
+  if (beyond < depth + deeper * limit) { return Contact(-1.0, in.clip.xy, true, 0.0); }
+  return Contact(-1.0, ahead, leaves_view && beyond < NO_HIT, short);
+}
+
+// The way a surface goes in the world along one axis of the picture, toward the neighbor of its
+// pixel its slope was read from: a point of the surface itself, as depth isn't even in perspective.
+fn tangent(surface: Patch, axis: vec2i, slope: f32, at: vec3f) -> vec3f {
+  let after = abs(solid_at(surface.pixel + axis) - surface.depth - slope);
+  let before = abs(surface.depth - slope - solid_at(surface.pixel - axis));
+  let last = dot(surface.pixel, axis) >= dot(vec2i(frame.size), axis) - 1;
+  let side = select(1.0, -1.0, last || before < after);
+  let beside = vec2f(surface.pixel) + 0.5 + side * vec2f(axis);
+  return side * (world_of(view_at(beside, surface.depth + side * slope)) - at);
+}
+
+// How far the bent view goes to the surface to expect where the picture lost it, taken as a plane
+// that goes on where the picture can't show it: -1 with nothing there.
+fn onto_plane(in: Lit, way: vec3f, met: Contact) -> f32 {
+  let surface = patch_at(vec2i(met.pixel));
+  if (surface.depth >= NO_HIT || surface.depth < in.depth) { return -1.0; }
+  let at = world_of(view_at(vec2f(surface.pixel) + 0.5, surface.depth));
+  let normal = cross(
+    tangent(surface, vec2i(1, 0), surface.slope.x, at),
+    tangent(surface, vec2i(0, 1), surface.slope.y, at),
+  );
+  let direct = length(at - in.world);
+  let along = dot(at - in.world, normal) / dot(way, normal);
+  // At the rim of something round the plane can be anyhow: as far as the surface is, then.
+  return select(max(direct, met.short), along, along > met.short && along < 2.0 * direct);
+}
+
+// Where to read the color of a contact the view reaches from `in`: right there. Only where
+// antialiasing has blended the edge the view comes in by with what's beside it, a pixel and a
+// half farther on, if that's still the same surface.
+fn landed(in: Lit, contact: Contact) -> Landing {
+  let pixel = clamp(contact.pixel, vec2f(0.0), frame.size - 0.01);
+  let travel = pixel - in.clip.xy;
+  let far = length(travel);
+  if (!drawn_with(BLENDED_EDGES) || far < 1.0) { return Landing(pixel, true); }
+  let along = travel / far;
+  let inner = pixel + along * 1.5;
+  if (any(inner < vec2f(0.0)) || any(inner >= frame.size)) { return Landing(pixel, true); }
+  let here = patch_at(vec2i(pixel));
+  let beside = solid_at(vec2i(floor(pixel - along))) - here.depth;
+  let onward = solid_at(vec2i(inner)) - here.depth;
+  // Something round comes nearer fast in from its rim. A strip a pixel wide has no inside.
+  let edge = beside > here.slack && onward <= here.slack && -onward < beside;
+  return Landing(select(pixel, inner, edge), true);
+}
+
+// An open surface has no exit. How far to look for a bed along its refracted ray: with none, the
+// medium has no end.
 const OPEN_REACH = 1000.0;
 
 // Scattered light for one occupied span. Approximate paths from the
@@ -210,35 +348,57 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
   return light;
 }
 
-// Follow the ray through all disjoint spans of this mesh. Air gaps move the
-// projected endpoint but contribute no optical depth. Only the first surface
-// changes direction. The scene's opaque depth can truncate any span.
+// Follow the ray through all disjoint spans of this mesh, wherever they are: what the light
+// crosses doesn't depend on the camera. Air gaps move the projected endpoint but contribute no
+// optical depth. Only the first surface changes direction. What's solid can truncate any span,
+// looked for only along the part of the ray the camera sees, where its picture can say.
 fn traverse(in: Lit, volume: Volume, normal: vec3f, ray: vec3f, scatter: bool) -> Medium {
   var out: Medium;
   out.through = vec3f(1.0);
+  let seen = camera_span(in.world, ray);
+  // Past here no color comes through, whatever it meets.
+  let faint = 16.0 / max(min(volume.extinction.x, min(volume.extinction.y, volume.extinction.z)), 1e-12);
   var entry = 0.0;
+  var searched = 0.0;
   loop {
     let exit = crossing(in.world, ray, entry, true);
     let open = exit == NO_HIT;
     let end = select(exit, entry + OPEN_REACH, open);
-    let reached = solid_along(in, ray, out.seen, end);
-    let span = max(0.0, select(exit, reached, reached >= 0.0) - entry);
+    let far = min(end, entry + faint);
+    let met = solid_along(in, ray, max(searched, seen.x), min(far, seen.y), seen.y < far);
+    var stops = met.along;
+    if (stops >= 0.0) {
+      out.landing = landed(in, met);
+    } else if (open && met.lost) {
+      // An open surface has no far side to measure to. Where the picture loses the view, its bed
+      // goes on, past the edge or behind a stone.
+      stops = onto_plane(in, ray, met);
+      out.landing = Landing(in.clip.xy, false);
+    } else {
+      out.landing = Landing(picture_at(in.world + ray * end), false);
+    }
+    let span = max(0.0, select(exit, stops, stops >= 0.0) - entry);
     if (scatter && any(volume.scattering > vec3f(0.0)) && span > 0.0) {
       out.light += out.through * scattered(in, volume, normal, ray, entry, span);
     }
     out.through *= left_after(volume.extinction, span);
-    if (reached >= 0.0) {
-      // Read just inside the hit, past the antialiased edge.
-      let here = frame.view_proj * vec4f(in.world + ray * reached, 1.0);
-      let on = frame.view_proj * vec4f(in.world + ray * reached * 1.01, 1.0);
-      let moved = length((on.xy / on.w - here.xy / here.w) * 0.5 * frame.size);
-      out.seen = reached * (1.0 + min(0.015 / max(moved, 1e-6), 0.1));
-      break;
-    }
-    out.seen = end;
-    if (open) { break; }
+    if (open || stops >= 0.0) { break; }
+    searched = end;
     entry = crossing(in.world, ray, exit, false);
     if (entry == NO_HIT) { break; }
   }
   return out;
+}
+
+// Whether another surface of the mesh already stands for it at this pixel: one snapshot a pane,
+// so only the first surface drawn there shades it, whatever the order of its triangles. What's
+// before the near plane isn't drawn, so it doesn't count.
+fn shaded_before(in: Lit, front: bool) -> bool {
+  let eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
+  let near = camera_span(in.world, eye).y;
+  // An earlier surface faces the other way, including the front of a double-sided shell.
+  let earlier = crossing(in.world, eye, 0.0, !front);
+  if (earlier >= near) { return false; }
+  // The far side of a shell the near plane opens is drawn only when both sides are.
+  return !front || drawn_with(TWO_SIDED) || crossing(in.world, eye, earlier * 0.9999, true) < near;
 }

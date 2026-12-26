@@ -25,6 +25,14 @@ fn fs_boundary(point: BoundaryPoint) -> @location(0) vec4f {
 
 const NO_HIT = 1e30;
 
+// How the volume was drawn, as boundary.rs tells it.
+const TWO_SIDED = 1u;
+const BLENDED_EDGES = 2u;
+
+fn drawn_with(flag: u32) -> bool {
+  return (u32(boundary[0].w) & flag) != 0u;
+}
+
 // Distance to the nearest crossing of the requested orientation along a unit
 // ray. Test both triangles on shared edges inclusively. Taking the nearest
 // distance once keeps a seam from counting twice.
