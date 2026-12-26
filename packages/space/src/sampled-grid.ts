@@ -1,54 +1,15 @@
 import * as Schema from "effect/Schema"
-import * as Data from "@corte/core/internal/shader"
+import type * as Data from "@corte/core/internal/shader"
 import type { Vec3 } from "@corte/core/Space"
-import { maxPoints } from "@corte/core/internal/space-engine"
+import { type Lattice, maxPoints, SampledGrid } from "@corte/core/internal/space-engine"
 import { list } from "./data.ts"
-import { type Computed, isComputed } from "./computed.ts"
+import type { Computed } from "./computed.ts"
+export { type Lattice, SampledGrid } from "@corte/core/internal/space-engine"
 
 export type Box = { readonly low: Vec3; readonly high: Vec3 }
 export const axes = (f: (i: 0 | 1 | 2) => number): Vec3 => [f(0), f(1), f(2)]
 export const positive = (n: number) => Number.isFinite(n) && n >= 2 ** -126
 const zero: Vec3 = [0, 0, 0]
-
-// Evaluate each axis in author precision, then round once for both CPU
-// alignment and GPU sampling. Indices can extend beyond a crop when
-// checking whether a larger source shares the same lattice.
-export interface Lattice extends Box {
-  readonly origin: Vec3
-  readonly point: (axis: 0 | 1 | 2, index: number) => number
-  readonly cells: Vec3
-  readonly cellSize: number
-  readonly count: number
-}
-
-/**
- * A 3D scalar grid sampled at corners with uniform spacing. Reuse this grid as
- * the second argument of `Space.field.toGrid` to keep its exact sampling box.
- *
- * @category models
- */
-export class SampledGrid extends Data.Grid<3, 1, Computed<1>> {
-  declare readonly at: "corners"
-  declare readonly cells: Vec3
-  declare readonly low: Vec3
-  declare readonly high: Vec3
-  readonly cellSize: number
-  readonly #layout: Lattice
-
-  static layout(grid: SampledGrid) {
-    return grid.#layout
-  }
-
-  constructor(box: Lattice, values: Float32Array | Computed<1>, issue?: string) {
-    super(3, 1, "corners", { ...box, values }, issue ?? (isComputed(values) ? values.issue : undefined))
-    this.cellSize = box.cellSize
-    this.#layout = Object.freeze(box)
-    Object.freeze(this.cells)
-    Object.freeze(this.low)
-    Object.freeze(this.high)
-    Object.freeze(this)
-  }
-}
 
 export const empty = (cellSize: number, issue?: string) =>
   new SampledGrid(

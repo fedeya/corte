@@ -2,6 +2,8 @@ import * as Data from "@corte/core/internal/shader"
 import type { At, Axes } from "@corte/core/internal/shader"
 export type { At, Edge } from "@corte/core/internal/shader"
 import * as Schema from "effect/Schema"
+import { Grids } from "@corte/core/internal/space-engine"
+export { Grids }
 import type { Paint } from "./vocabulary.ts"
 import { type Computed, isComputed, type Size } from "./computed.ts"
 
@@ -23,24 +25,6 @@ export type Grid<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> = Data.
  * @category models
  */
 export type List<N extends Size = Size, Bounded extends boolean = boolean> = Data.List<N, Computed<N, Bounded>>
-
-/**
- * Grids of one dimensionality and size, each over a box of its own, which a program reads by
- * index: obstacles, the frames of a field that changes. Make one with `Space.grids` and give it to
- * a `Space.input.grids`.
- *
- * @category models
- */
-export class Grids<D extends 1 | 2 | 3 = 1 | 2 | 3, N extends Size = Size> {
-  declare private readonly brand: readonly [D, N]
-  readonly grids: ReadonlyArray<Grid<D, N>>
-  readonly issue: string | undefined
-
-  constructor(grids: ReadonlyArray<Grid<D, N>>, issue: string | undefined) {
-    this.grids = grids
-    this.issue = issue
-  }
-}
 
 /** A picture as the surface that reads it mounts it: a drawing, or a stored picture's resource. */
 export class Mounted {
