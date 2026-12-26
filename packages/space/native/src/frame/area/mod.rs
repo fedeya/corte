@@ -86,7 +86,8 @@ fn cube(center: [f32; 3], near: f32) -> [crate::world::Matrix; 6] {
 
 /// After the ordinary lights' matrices come the boxes of the traced casters, the
 /// boxes of the mapped casters (when known), then the panels' depth views.
-pub(super) fn lights(world: &World, plan: &super::visibility::PanelCasters, side: u32, first: usize, boxes: &[crate::world::Matrix]) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
+pub(super) fn lights(world: &World, plan: &super::visibility::PanelCasters, side: u32, first: usize) -> (Vec<AreaUniform>, Vec<crate::world::Matrix>) {
+    let boxes = &plan.ray_bounds;
     let first_map = first + boxes.len();
     let map_count = plan.bounds.as_ref().map_or(0, Vec::len);
     let layer: u32 = world.lights.iter().filter_map(|l| l.shadow.as_ref()).map(|s| s.layers(side)).sum();

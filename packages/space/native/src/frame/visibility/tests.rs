@@ -107,8 +107,12 @@ fn overflow_cannot_wrap_a_group_or_a_tie_into_the_budget() {
 }
 
 fn fixture() -> (Stage, Exposure) {
+    fixture_with_cutoff(0.)
+}
+
+fn fixture_with_cutoff(cutoff: f32) -> (Stage, Exposure) {
     let stage = Stage::new(Arc::new(Lease::new()));
-    for _ in 0..2 {
+    for cutoff in [cutoff, 0.] {
         stage
             .add_mesh(
                 bytemuck::cast_slice(&vertices(1.)),
@@ -118,7 +122,7 @@ fn fixture() -> (Stage, Exposure) {
                     glow_map: -1,
                     layers: -1,
                     glow: None,
-                    cutoff: 0.,
+                    cutoff,
                     blend: false,
                 },
                 false,
@@ -220,8 +224,8 @@ fn mixed_plans_share_the_budget_across_copies_and_preserve_row_identity() {
                     let buffer = portable::build(&gpu.device, &traced).unwrap();
                     assert_eq!(buffer.size(), (2 * traced.len() as u64 - 1) * 48);
                 }
-                let b = boxes(&traced);
-                let (lights, views) = area::lights(&e.world, &plan, 2048, 1, &b);
+                let b = &plan.ray_bounds;
+                let (lights, views) = area::lights(&e.world, &plan, 2048, 1);
                 assert_eq!(lights[0].ray_count, b.len() as f32);
                 assert_eq!(lights[0].first_view, (1 + b.len()) as f32);
                 assert_eq!(lights[0].layer, 64.);
@@ -285,7 +289,10 @@ fn overflow_extends_fixed_map_bounds_before_sizing_the_atlas() {
     let Ok(_) = crate::gpu() else { return };
     let (stage, mut e) = fixture();
     let mut meshes = stage.meshes.write().unwrap();
-    // The cutout is behind the panel. Only the rigid caster can reach it.
+    // The cutout is behind the first panel. Only the rigid caster can reach it.
+    let mut second = opposite_panel();
+    second.center[2] = 2.;
+    e.world.area_lights.push(second);
     e.instances[1].skin = -1.;
     e.instances[1].mesh = 1.;
     e.instances[1].model_z[3] = 3.;
@@ -303,11 +310,202 @@ fn overflow_extends_fixed_map_bounds_before_sizing_the_atlas() {
                 plan.bounds.as_ref().unwrap().len(),
                 if fits { 1 } else { 2 }
             );
-            let b = boxes(&plan.traced(&e, &meshes).unwrap());
-            let (lights, views) = area::lights(&e.world, &plan, 2048, 1, &b);
-            assert_eq!(views.is_empty(), fits);
+            let (lights, views) = area::lights(&e.world, &plan, 2048, 1);
+            assert!(plan.maps(&e.world.area_lights[1]));
+            assert_eq!(
+                views.len().div_ceil(64),
+                area::layers(if fits { 1 } else { 2 }, 2048) as usize
+            );
             assert_eq!(lights[0].first_view, if fits { -1. } else { 3. });
             assert_eq!(lights[0].ray_count > 0., fits);
+            // Without that second panel, the cutout cannot change the
+            // outcome for the lone rigid caster, even on overflow.
+            e.world.area_lights[1].shadow = false;
+            let single = PanelCasters::new(cap, &e, &meshes, &[], &[]);
+            assert_eq!(single.is_ok(), fits);
+            if let Ok(plan) = single {
+                assert!(plan.mapped.is_empty());
+            }
+            e.world.area_lights[1].shadow = true;
         }
     }
+}
+
+fn opposite_panel() -> crate::world::AreaLamp {
+    crate::world::AreaLamp {
+        shadow: true,
+        center: [0., 0., 4.],
+        right: [0.25, 0., 0.],
+        top: [0., 0.25, 0.],
+        color: [12.; 3],
+        scatter: 1.,
+    }
+}
+
+#[test]
+fn opaque_texture_retains_map_coverage_portable() {
+    surface_budget(false, false);
+}
+
+#[test]
+fn opaque_texture_retains_map_coverage_hardware() {
+    surface_budget(false, true);
+}
+
+#[test]
+fn paint_shader_retains_map_coverage_portable() {
+    surface_budget(true, false);
+}
+
+#[test]
+fn paint_shader_retains_map_coverage_hardware() {
+    surface_budget(true, true);
+}
+
+fn surface_budget(shader: bool, queries: bool) {
+    let Ok(gpu) = crate::gpu() else { return };
+    eprintln!(
+        "Surface budget on {}, queries={}",
+        gpu.adapter,
+        hardware(&gpu.device)
+    );
+    let cutoff = if shader { 0. } else { 0.5 };
+    let (stage, mut e) = fixture_with_cutoff(cutoff);
+    let mut row = e.instances[2];
+    if shader {
+        let program = stage
+            .add_shader(
+                &json!({
+                    "name": "Paint", "params": [], "surface": "surface.roughness = 0.4;"
+                })
+                .to_string(),
+            )
+            .unwrap();
+        e.world.shaders.push(
+            serde_json::from_value(json!({
+                "program": program, "params": [], "inputs": [], "texture": -1, "data": []
+            }))
+            .unwrap(),
+        );
+        row.shader = 1.;
+    } else {
+        row.texture = stage
+            .add_texture(1, 1, &[25, 80, 200, 255], false, true)
+            .unwrap() as f32;
+    }
+    let materials = stage.materials.read().unwrap();
+    let programs = stage.programs.read().unwrap();
+    let mut meshes = stage.meshes.write().unwrap();
+    let cap = Capacity::new(queries, &limits(48, 3, 1));
+    meshes[0].geometry = Some(Geometry::prepare(cap, &vertices(1.), &[0, 1, 2], cutoff));
+    e.instances = vec![row];
+    let single = PanelCasters::new(cap, &e, &meshes, &materials, &programs).unwrap();
+    assert_eq!(single.traced, [0]);
+    assert!(single.mapped.is_empty());
+    e.instances.push(row);
+    let copies = PanelCasters::new(cap, &e, &meshes, &materials, &programs).unwrap();
+    assert!(copies.traced.is_empty());
+    assert_eq!(copies.mapped, [0, 1]);
+    assert!(copies.maps(&e.world.area_lights[0]));
+
+    let cap = Capacity::new(queries, &limits(47, 2, 1));
+    meshes[0].geometry = Some(Geometry::prepare(cap, &vertices(1.), &[0, 1, 2], cutoff));
+    e.instances.pop();
+    let large = PanelCasters::new(cap, &e, &meshes, &materials, &programs).unwrap();
+    assert_eq!(large.mapped, [0]);
+    assert!(large.traced.is_empty());
+
+    // An oversized surface can use maps while a plain mesh still fits.
+    let cap = Capacity::new(queries, &limits(48, 3, 1));
+    meshes[0].geometry = Some(Geometry::prepare(
+        cap,
+        &vertices(1.),
+        &[0, 1, 2].repeat(4),
+        cutoff,
+    ));
+    meshes[1].geometry = Some(Geometry::prepare(cap, &vertices(1.), &[0, 1, 2], 0.));
+    e.instances.push(Instance {
+        mesh: 1.,
+        texture: -1.,
+        shader: 0.,
+        ..row
+    });
+    for _ in 0..2 {
+        let mixed = PanelCasters::new(cap, &e, &meshes, &materials, &programs).unwrap();
+        assert_eq!(mixed.traced.len(), 1);
+        assert_eq!(mixed.mapped.len(), 1);
+        assert_eq!(e.instances[mixed.traced[0]].mesh, 1.);
+        assert_eq!(e.instances[mixed.mapped[0]].mesh, 0.);
+        e.instances.reverse();
+    }
+    // A picture whose alpha is never sampled cannot enable an atlas.
+    if !shader {
+        e.instances[0] = Instance { mesh: 1., ..row };
+        assert!(PanelCasters::new(cap, &e, &meshes, &materials, &programs).is_err());
+    }
+}
+
+#[test]
+fn only_reachable_rigid_rows_spend_the_panel_budget_portable() {
+    reach_budget(false);
+}
+
+#[test]
+fn only_reachable_rigid_rows_spend_the_panel_budget_hardware() {
+    reach_budget(true);
+}
+
+fn reach_budget(hardware: bool) {
+    let Ok(_) = crate::gpu() else { return };
+    let (stage, mut e) = fixture();
+    let mut meshes = stage.meshes.write().unwrap();
+    let front = e.instances[2];
+    let mut behind = Instance { mesh: 1., ..front };
+    behind.model_z[3] = 3.;
+    let mut skin = e.instances[1];
+    skin.model_z[3] = 3.;
+    e.world.area_lights.push(opposite_panel());
+    let cap = Capacity::new(hardware, &limits(48, 3, 1));
+    meshes[0].geometry = Some(Geometry::prepare(cap, &vertices(1.), &[0, 1, 2], 0.));
+    meshes[1].geometry = Some(Geometry::prepare(
+        cap,
+        &vertices(1.),
+        &[0, 1, 2].repeat(4),
+        0.,
+    ));
+    for mixed in [false, true] {
+        e.instances = vec![front, behind];
+        if mixed {
+            e.instances.push(skin);
+        }
+        for _ in 0..2 {
+            let plan = PanelCasters::new(cap, &e, &meshes, &[], &[]).unwrap();
+            assert_eq!(plan.traced.len(), 1);
+            assert_eq!(e.instances[plan.traced[0]].model_z, front.model_z);
+            assert_eq!(plan.mapped.len(), usize::from(mixed));
+            if mixed {
+                assert_eq!(e.instances[plan.mapped[0]].skin, 0.);
+                assert!(plan.bounds.is_none());
+            }
+            e.instances.reverse();
+            e.world.area_lights.reverse();
+        }
+    }
+    // Exclude copies before charging the mesh or combining more than 64 boxes.
+    let mut copy = front;
+    copy.model_z[3] = 3.;
+    e.instances = vec![copy; 70];
+    e.instances.push(front);
+    let plan = PanelCasters::new(cap, &e, &meshes, &[], &[]).unwrap();
+    assert_eq!(plan.traced, [70]);
+    assert_eq!(plan.ray_bounds.len(), 1);
+
+    // A placement behind the first panel can block the second panel alone.
+    e.instances = vec![front, behind];
+    // Its center is still behind both. One edge touches the second panel.
+    e.instances[1].model_z[0] = 1.;
+    assert!(PanelCasters::new(cap, &e, &meshes, &[], &[]).is_err());
+    e.world.area_lights[1].shadow = false;
+    let plan = PanelCasters::new(cap, &e, &meshes, &[], &[]).unwrap();
+    assert_eq!(plan.traced, [0]);
 }

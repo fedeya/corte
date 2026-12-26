@@ -24,8 +24,6 @@ pub(super) fn capacity(device: &wgpu::Device) -> Capacity {
     Capacity::new(hardware(device), &device.limits())
 }
 
-pub(super) use boxes::boxes;
-
 const BINDING: u32 = 18;
 pub(super) const PORTABLE: &str = include_str!("portable.wgsl");
 
@@ -212,6 +210,7 @@ pub(super) struct Caster<'a> {
 #[derive(Default)]
 pub(super) struct PanelCasters {
     traced: Vec<usize>,
+    pub(super) ray_bounds: Vec<crate::world::Matrix>,
     pub(super) mapped: Vec<usize>,
     /// None if even one mapped object has no conservative world bounds.
     pub(super) bounds: Option<Vec<crate::world::Matrix>>,
@@ -230,14 +229,16 @@ impl PanelCasters {
         if !exposure.world.area_lights.iter().any(|light| light.shadow) {
             return Ok(plan);
         }
-        let mut fixed = true;
+        let mut mapped_bounds = Some(Vec::new());
+        let mut surface_fallback = false;
+        let mut ray_bounds = Vec::new();
         let mut exceeded = None;
         for (i, row) in exposure.instances.iter().enumerate() {
             if row.flags as u32 & CASTS_SHADOW == 0 {
                 continue;
             }
             if row.mesh < 0.0 || row.skin != -1.0 || row.points >= 0.0 || row.copies >= 0.0 {
-                fixed = false;
+                mapped_bounds = None;
                 plan.mapped.push(i);
                 continue;
             }
@@ -245,30 +246,30 @@ impl PanelCasters {
             if caster.mesh.count == 0 {
                 continue;
             }
-            // A surface-only program cannot change what the shadow pass draws.
-            // Use the texture actually bound to that pass, including for a shader.
-            let (cut, texture) = if let Some(index) = (row.shader as usize).checked_sub(1) {
-                let call = exposure.world.shaders.get(index).ok_or_else(|| failure("missing shader call"))?;
-                let Some(super::program::Pipeline::Surface(surface)) =
-                    programs.get(call.program as usize).map(|p| &p.pipeline)
-                else {
-                    return Err(failure("expected a surface shader on a panel caster"));
-                };
-                if surface.moves {
-                    fixed = false;
-                    plan.mapped.push(i);
-                    continue;
-                }
-                (surface.cuts, call.texture)
-            } else {
-                (false, row.texture as i32)
-            };
-            // Only uploaded pictures have a proof of opacity. Frame textures may change.
-            let alpha = caster.geometry.reads_alpha && texture >= 0
-                && !materials.get(texture as usize).is_some_and(|m| m.opaque);
-            if cut || caster.geometry.cutout || alpha {
+            let coverage = caster.coverage(exposure, materials, programs)?;
+            if matches!(coverage, Coverage::Deformed) {
+                mapped_bounds = None;
                 plan.mapped.push(i);
+                continue;
+            }
+            // Test each placement before grouping boxes or charging a mesh for its copies.
+            // Rest bounds cannot exclude deformed rows, handled above.
+            let bounds = boxes::placed(&caster);
+            if !exposure.world.area_lights.iter().any(|lamp| {
+                lamp.shadow && super::area::reaches(lamp, &bounds)
+            }) {
+                continue;
+            }
+            if matches!(coverage, Coverage::Masked) {
+                plan.mapped.push(i);
+                if let Some(boxes) = &mut mapped_bounds {
+                    boxes.push(bounds);
+                }
             } else {
+                // Proving a surface opaque adds a ray path. Its shadow pass
+                // remains available if the device cannot trace the whole scene.
+                surface_fallback |= matches!(coverage, Coverage::OpaqueSurface);
+                ray_bounds.push(bounds);
                 match caster.geometry.input.cost() {
                     Ok(cost) if cost <= remaining => remaining -= cost,
                     Ok(_) => exceeded = Some(full),
@@ -278,37 +279,31 @@ impl PanelCasters {
             }
         }
         if let Some(reason) = exceeded {
-            if plan.mapped.is_empty() {
-                // Ray-only scenes never paid for an atlas. As before, no
-                // index is needed if all panels face away from the casters.
-                let bounds = boxes(&plan.traced(exposure, meshes)?);
-                if exposure.world.area_lights.iter().any(|lamp| lamp.shadow
-                    && bounds.iter().any(|b| super::area::reaches(lamp, b))) {
-                    return Err(failure(format!("{reason}. Reduce caster detail or turn off shadow on the panel")));
-                }
-                plan.traced.clear();
-            } else {
-                let mesh = |i: usize| exposure.instances[i].mesh as usize;
-                let keep = capacity.admit(plan.traced.iter().map(|&i| {
-                    let caster = Caster::new(&exposure.instances[i], meshes)?;
-                    Ok((mesh(i), caster.geometry.input))
-                }))?;
-                plan.traced.retain(|&i| {
-                    if keep.contains(&mesh(i)) {
-                        true
-                    } else {
-                        plan.mapped.push(i);
-                        false
-                    }
-                });
-                plan.mapped.sort_unstable();
+            if !surface_fallback && plan.mapped.is_empty() {
+                return Err(failure(format!("{reason}. Reduce caster detail or turn off shadow on the panel")));
             }
+            let mesh = |i: usize| exposure.instances[i].mesh as usize;
+            let keep = capacity.admit(plan.traced.iter().map(|&i| {
+                let caster = Caster::new(&exposure.instances[i], meshes)?;
+                Ok((mesh(i), caster.geometry.input))
+            }))?;
+            let rows = std::mem::take(&mut plan.traced);
+            let bounds = std::mem::take(&mut ray_bounds);
+            for (i, placed) in rows.into_iter().zip(bounds) {
+                if keep.contains(&mesh(i)) {
+                    plan.traced.push(i);
+                    ray_bounds.push(placed);
+                } else {
+                    plan.mapped.push(i);
+                    if let Some(boxes) = &mut mapped_bounds {
+                        boxes.push(placed);
+                    }
+                }
+            }
+            plan.mapped.sort_unstable();
         }
-        if fixed {
-            let mapped = plan.mapped.iter().map(|&i| Caster::new(&exposure.instances[i], meshes))
-                .collect::<Result<Vec<_>>>()?;
-            plan.bounds = Some(boxes(&mapped));
-        }
+        plan.ray_bounds = boxes::grouped(ray_bounds);
+        plan.bounds = mapped_bounds.map(boxes::grouped);
         Ok(plan)
     }
 
@@ -322,7 +317,51 @@ impl PanelCasters {
     }
 }
 
+/// What defines the shadow, independent of the device's tracing limits.
+enum Coverage {
+    Geometry,
+    OpaqueSurface,
+    Masked,
+    Deformed,
+}
+
 impl<'a> Caster<'a> {
+    fn coverage(
+        &self,
+        exposure: &Exposure,
+        materials: &[crate::store::Material],
+        programs: &[std::sync::Arc<super::program::Program>],
+    ) -> Result<Coverage> {
+        // Use the picture actually bound to the shadow pass, including for a shader.
+        let shader = (self.row.shader as usize).checked_sub(1);
+        let texture = if let Some(index) = shader {
+            let call = exposure.world.shaders.get(index).ok_or_else(|| failure("missing shader call"))?;
+            let Some(super::program::Pipeline::Surface(surface)) =
+                programs.get(call.program as usize).map(|p| &p.pipeline)
+            else {
+                return Err(failure("expected a surface shader on a panel caster"));
+            };
+            if surface.moves {
+                return Ok(Coverage::Deformed);
+            }
+            if surface.cuts {
+                return Ok(Coverage::Masked);
+            }
+            call.texture
+        } else {
+            self.row.texture as i32
+        };
+        let reads_texture = self.geometry.reads_alpha && texture >= 0;
+        // Only uploaded pictures have a proof of opacity. Frame textures may change.
+        if self.geometry.cutout || (reads_texture && !materials.get(texture as usize).is_some_and(|m| m.opaque)) {
+            Ok(Coverage::Masked)
+        } else if reads_texture || shader.is_some() {
+            Ok(Coverage::OpaqueSurface)
+        } else {
+            Ok(Coverage::Geometry)
+        }
+    }
+
     fn new(row: &'a crate::layout::Instance, meshes: &'a [Mesh]) -> Result<Self> {
         let mesh = meshes.get(row.mesh as usize).ok_or_else(|| failure("missing panel caster mesh"))?;
         let geometry = mesh.geometry.as_ref().ok_or_else(|| failure("missing panel geometry"))?;

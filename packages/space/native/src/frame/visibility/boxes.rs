@@ -16,27 +16,29 @@ pub(super) fn bounds(points: impl Iterator<Item = Vec3>) -> [Vec3; 2] {
     })
 }
 
-/// The casters' boxes in the world, each a matrix from a cube of side 2 to the box: its columns
-/// are its half sides and its middle, with the radius of the ball round it under the middle.
-pub(in crate::frame) fn boxes(casters: &[Caster]) -> Vec<Matrix> {
-    let placed = casters.iter().map(|Caster { row, geometry, .. }| {
-        let [low, high] = geometry.bounds;
-        let rows = [row.model_x, row.model_y, row.model_z];
-        let mut placed = [0.0; 16];
-        for axis in 0..3 {
-            let half = (high[axis] - low[axis]) / 2.0;
-            for (i, row) in rows.iter().enumerate() {
-                placed[axis * 4 + i] = row[axis] * half;
-                placed[12 + i] += row[axis] * (low[axis] + high[axis]) / 2.0;
-            }
-        }
+/// Place the local box in the world. The columns hold its half sides and its middle.
+pub(super) fn placed(Caster { row, geometry, .. }: &Caster) -> Matrix {
+    let [low, high] = geometry.bounds;
+    let rows = [row.model_x, row.model_y, row.model_z];
+    let mut placed = [0.0; 16];
+    for axis in 0..3 {
+        let half = (high[axis] - low[axis]) / 2.0;
         for (i, row) in rows.iter().enumerate() {
-            placed[12 + i] += row[3];
+            placed[axis * 4 + i] = row[axis] * half;
+            placed[12 + i] += row[axis] * (low[axis] + high[axis]) / 2.0;
         }
-        placed[15] = 1.0;
-        placed
-    });
-    let mut boxes = gathered(placed.collect());
+    }
+    for (i, row) in rows.iter().enumerate() {
+        placed[12 + i] += row[3];
+    }
+    placed[15] = 1.0;
+    placed
+}
+
+/// Group only after deciding which placements can block a panel. Store each
+/// enclosing ball's radius under the middle for the shader.
+pub(super) fn grouped(placed: Vec<Matrix>) -> Vec<Matrix> {
+    let mut boxes = gathered(placed);
     for b in &mut boxes {
         b[15] = radius(b);
     }
@@ -53,6 +55,7 @@ fn gathered(mut boxes: Vec<Matrix>) -> Vec<Matrix> {
     boxes.sort_by(|a, b| size(b).total_cmp(&size(a)));
     let mut rest = boxes.split_off(LIMIT / 2);
     split(&mut rest, LIMIT / 2, &mut boxes);
+    boxes.shrink_to_fit();
     boxes
 }
 
