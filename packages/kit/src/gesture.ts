@@ -271,8 +271,9 @@ const radians = Math.PI / 180
  * at the initial angle. At 240 steps a second each link after the first follows
  * its neighbor toward the pin (79%) and the target angle (21%). Sampling interpolates
  * angles before placing the links, so even a fast turn preserves their lengths.
- * As with Animation.simulate, reads before the start or after the last step hold
- * the nearest pose. Give finite pin coordinates at every sample. A nonfinite recorded
+ * Before the start, the first pose holds and the pin reads zero seconds. After
+ * `length`, the last angles hold while the pin keeps following the attachment.
+ * Give finite pin coordinates at every time the view reads. A nonfinite recorded
  * angle fails with Animation.SimulationError. Check the angle and the pin motion at
  * the reported time. This recipe fixes the step rate.
  *
@@ -313,7 +314,7 @@ const radians = Math.PI / 180
 export const chain = Effect.fnUntraced(function* (options: {
   /** How long to record from this moment of the film. */
   readonly length: Moment.Span
-  /** Attachment in drawing pixels, such as a posed Rig2D joint's at. */
+  /** Attachment in drawing pixels, such as a posed Rig2D joint’s `at`. Called past `length` if the shot continues. */
   readonly pin: (seconds: number) => Point
   /** Target in continuous clockwise degrees from down. 90 points left. Use 361 after 359 to cross zero. */
   readonly angle: (seconds: number) => number
@@ -382,9 +383,16 @@ export const chain = Effect.fnUntraced(function* (options: {
       }),
   })
   return (now: Video.Now): readonly [Point, ...Array<Point>] => {
-    let p = anchor(Math.min(duration, Math.max(0, Video.since(now, recording.start))))
+    const elapsed = Video.since(now, recording.start)
+    let p = anchor(Math.max(0, elapsed))
+    // The last recorded step can fall beyond length. Hold the interpolated shape
+    // at length, counted from the frame where Animation.sample starts the recording.
+    const poseTime =
+      elapsed > duration
+        ? { ...now, at: Moment.add(Moment.fromFrameUnsafe(Moment.toFrame(recording.start, now.fps), now.fps), length) }
+        : now
     const points: [Point, ...Array<Point>] = [p]
-    for (const a of Animation.sample(recording, now)) {
+    for (const a of Animation.sample(recording, poseTime)) {
       p = { x: p.x - (size / links) * Math.sin(a), y: p.y + (size / links) * Math.cos(a) }
       points.push(p)
     }

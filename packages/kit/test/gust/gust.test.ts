@@ -92,15 +92,21 @@ it.effect("delays the tip behind the root and responds to the parent alone", () 
   }),
 )
 
-it.effect("counts from the recording start and holds at both ends", () =>
+it.effect("holds the first pose before the start and keeps the final shape pinned after a cut", () =>
   Effect.gen(function* () {
     yield* TestClock.adjust("1 second")
-    const moving = yield* Gesture.chain({ ...take(0).scarf, length: "1 second", pin: (t) => ({ x: t, y: 0 }) })
+    const moving = yield* Gesture.chain({ ...take(0).scarf, length: "1 second", pin: (t) => ({ x: 80 * t, y: 20 }) })
     expect(moving(now(0))).toEqual(moving(now(24)))
-    expect(moving(now(36))[0].x).toEqual(0.5)
-    expect(moving(now(96))).toEqual(moving(now(48)))
+    const last = moving(now(48))
+    const later = moving(now(60))
+    expect(later[0]).toEqual({ x: 120, y: 20 })
+    for (const [i, p] of last.entries()) {
+      expect(later[i]?.x).toBeCloseTo(p.x + 40, 9)
+      expect(later[i]?.y).toBeCloseTo(p.y, 9)
+    }
+    expect(moving(now(48))).toEqual(last)
     const time = Video.makeNow({ age: 0, at: Moment.makeUnsafe("1.125 seconds"), fps: 24, length })
-    expect(moving(time)[0].x).toEqual(0.125)
+    expect(moving(time)[0].x).toEqual(10)
   }),
 )
 
@@ -170,5 +176,23 @@ it.effect("keeps the pin and a film cue on the recording clock across a cut", ()
     const early = sample(now(30))
     expect(tip(early).x).toBeCloseTo(early[0].x)
     expect(sample(now(42))).toEqual(pose)
+  }),
+)
+
+it.effect("holds the interpolated angle when the recording ends between steps", () =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("10 millis")
+    const moving = yield* Gesture.chain({
+      ...take(0).scarf,
+      length: "101 millis",
+      angle: (t) => 900 * t,
+      pin: (t) => ({ x: 0, y: 100 * t }),
+    })
+    const end = moving(Video.makeNow({ age: 0, at: Moment.makeUnsafe("101 millis"), fps: 24, length }))
+    const later = moving(now(12))
+    expect(end[0].y).toBeCloseTo(10.1, 9)
+    expect(later[0].y).toBe(50)
+    expect(tip(later).x).toBeCloseTo(tip(end).x, 9)
+    expect(tip(later).y).toBeCloseTo(tip(end).y + 39.9, 9)
   }),
 )
