@@ -2332,7 +2332,15 @@ export const stage = Effect.fnUntraced(function* (
         ? undefined
         : (size: Pick<Pixels.Canvas, "width" | "height">, shot: Shot, inputNames: ReadonlyArray<string>) =>
             prepareFrame(size, shot, inputNames).pipe(
-              Effect.map(({ frames, textures }) => ({ stage: nativeStage.renderer, frames, textures })),
+              Effect.map(({ frames, textures }) => ({
+                stage: nativeStage.renderer,
+                frames,
+                textures,
+                hasTone:
+                  "exposures" in shot
+                    ? shot.exposures.some((world) => world.tone !== undefined)
+                    : shot.tone !== undefined,
+              })),
             ),
   }
 })

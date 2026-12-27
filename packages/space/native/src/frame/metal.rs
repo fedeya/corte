@@ -12,7 +12,7 @@ use crate::failure;
 use crate::gpu::{OUT, gpu};
 use crate::store::Stage;
 
-/// Immutable premultiplied RGBA8 with sRGB bytes and its producer queue. Skia submits to that queue.
+/// Immutable premultiplied sRGB8 or linear RGBA16F and its producer queue. Skia submits to that queue.
 pub struct MetalImage {
     pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
     pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -194,6 +194,7 @@ impl Stage {
         frames: &[PreparedFrame],
         frame_textures: &[NativeTexture<'_>],
         driver_key: &str,
+        linear: bool,
     ) -> Result<Option<MetalImage>> {
         if width == 0 || height == 0 {
             return Err(failure("an empty picture"));
@@ -213,6 +214,7 @@ impl Stage {
         .flatten();
         let Some(queue) = queue else { return Ok(None) };
         let exposures = parse_exposures(frames)?;
+        let output_format = crate::gpu::Output::for_layer(linear);
         self.render_with(
             width,
             height,
@@ -229,7 +231,7 @@ impl Stage {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: OUT,
+                    format: output_format.format(),
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -255,7 +257,7 @@ impl Stage {
                 let encoder = gpu
                     .passes
                     .straight
-                    .encode_premul(gpu, targets, shutter, &view);
+                    .encode_premul(gpu, targets, shutter, &view, output_format);
                 straight::submit(gpu, encoder, scope)?;
                 // Non-blocking poll so wgpu-core reaps completed submissions and frees dropped
                 // per-frame textures/buffers instead of letting GPU memory climb across frames.

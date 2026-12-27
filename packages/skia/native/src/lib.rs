@@ -3,6 +3,7 @@
 mod filter;
 mod gpu;
 mod lettering;
+mod linear;
 pub mod lottie;
 pub mod paragraph;
 mod render;
@@ -193,6 +194,7 @@ pub trait SpaceBridge {
         width: u32,
         height: u32,
         inputs: Vec<SpaceInputImage>,
+        linear: bool,
         driver_key: &str,
     ) -> Result<Option<SpaceMetalOutput>>;
 
@@ -202,12 +204,14 @@ pub trait SpaceBridge {
         width: u32,
         height: u32,
         inputs: Vec<SpaceInputImage>,
+        linear: bool,
     ) -> Result<Vec<u8>>;
 }
 
 pub struct Drawing<'a> {
     /// Coverage at geometry edges on the current raster.
     pub antialias: bool,
+    pub linear: bool,
     pub root: &'a scene::Node,
     pub assets: &'a Assets,
     pub layers: &'a HashMap<String, Picture>,

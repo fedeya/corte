@@ -368,6 +368,7 @@ interface Resolver<A, E> {
     readonly bind: (
       node: Drawn.Pixels,
       size: Pick<Pixels.Canvas, "width" | "height">,
+      linearPath: string | undefined,
     ) => Effect.Effect<NativeSpaceBinding | undefined, E>
     readonly register: (space: NativeSpace) => string
   }
@@ -395,8 +396,8 @@ interface Resolver<A, E> {
 
 /** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
 const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
-  const resolve: (frame: Drawn.Frame) => Effect.Effect<Layers, E | TextWithoutFontError> = Effect.fnUntraced(
-    function* (frame) {
+  const resolve: (frame: Drawn.Frame, linearPath?: string) => Effect.Effect<Layers, E | TextWithoutFontError> =
+    Effect.fnUntraced(function* (frame, linearPath) {
       const placements = layersIn(frame, fonts)
       if (placements.length === 0) return noLayers
       // A frame drawn for a layer or an input names text without a font in it where it is in this one.
@@ -485,7 +486,9 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           // video, pixel source and filter dependencies still reach the trace.
           const space = program === undefined ? resolver.nativeSpace : undefined
           const spaceBinding =
-            space === undefined ? undefined : yield* space.bind(node, { width: plan.columns, height: plan.rows })
+            space === undefined
+              ? undefined
+              : yield* space.bind(node, { width: plan.columns, height: plan.rows }, linearPath)
           let href: string
           if (shader !== undefined && program !== undefined) {
             const drawnInputs = yield* resolveInputs()
@@ -564,7 +567,9 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             })
             continue
           }
-          const innerLayers = yield* resolve(plan.frame).pipe(Effect.mapError(rebased(layerWithin(placement))))
+          const innerLayers = yield* resolve(plan.frame, placement.layer.linear ? placement.path : linearPath).pipe(
+            Effect.mapError(rebased(layerWithin(placement))),
+          )
           drawn.set(placement.path, {
             href: yield* resolver.nativeLayer(placement, plan, innerLayers, native, images),
             ...plan.place,
@@ -598,8 +603,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         })
       }
       return drawn
-    },
-  )
+    })
   return resolve(scene)
 }
 
@@ -730,17 +734,32 @@ export const resolveLayers = <E>({
       : {
           nativeSpace: {
             register: nativeSpace,
-            bind: (node: Drawn.Pixels, size: Pick<Pixels.Canvas, "width" | "height">) => {
+            bind: Effect.fnUntraced(function* (
+              node: Drawn.Pixels,
+              size: Pick<Pixels.Canvas, "width" | "height">,
+              linearPath: string | undefined,
+            ) {
               const drawer = sources.get(node.source)
               const bind = drawer === undefined ? undefined : nativeSpaceBinders.get(drawer)?.bind
-              return bind === undefined
-                ? Effect.undefined
-                : bind(
-                    size,
-                    given(node.params),
-                    (node.inputs ?? []).map(({ name }) => name),
-                  )
-            },
+              if (bind === undefined) return undefined
+              const binding = yield* bind(
+                size,
+                given(node.params),
+                (node.inputs ?? []).map(({ name }) => name),
+              )
+              if (linearPath !== undefined && (binding === undefined || binding.hasTone)) {
+                return yield* new Pixels.SourceError({
+                  source: node.source,
+                  reason: new Pixels.InvalidParamsError({
+                    issue:
+                      binding === undefined
+                        ? `Move the Space source outside the linear layer at ${linearPath}. This renderer only supplies SDR pixels.`
+                        : `Remove tone from the Space camera and set tone once on the linear layer at ${linearPath}.`,
+                  }),
+                })
+              }
+              return binding
+            }),
           },
         }),
     ...(nativeLayer === undefined

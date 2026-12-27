@@ -79,6 +79,7 @@ pub enum Node {
         root: Box<Node>,
         samples: Option<Vec<Node>>,
         filters: LayerFilters,
+        linear: Option<crate::linear::Linear>,
         placement: LayerGrid,
     },
     Shader {
@@ -1224,7 +1225,7 @@ fn draw_inputs(
         surface.canvas().clear(Color::TRANSPARENT);
         input
             .root
-            .draw(surface.canvas(), frame, gpu_canvas, gpu_context, retained)?;
+            .draw(surface.canvas(), &frame.source(), gpu_canvas, gpu_context, retained)?;
         drawn.insert(name.clone(), surface.image_snapshot());
     }
     Ok(drawn)
@@ -1239,6 +1240,7 @@ fn draw_layer(
     root: &Node,
     samples: Option<&[Node]>,
     filters: &LayerFilters,
+    linear: Option<&crate::linear::Linear>,
     grid: &LayerGrid,
     frame: &Drawing,
     gpu_canvas: Option<&Canvas>,
@@ -1246,6 +1248,37 @@ fn draw_layer(
     retained: &RefCell<Vec<Box<dyn Any>>>,
 ) -> Result<()> {
     let full = Rect::from_wh(columns as f32, rows as f32);
+    if linear.is_some() || frame.linear {
+        anyhow::ensure!(
+            linear.is_none() || !frame.linear,
+            "Keep linear on the outer layer only"
+        );
+        anyhow::ensure!(
+            matches!(filters, LayerFilters::BuiltIn { passes } if passes.is_empty())
+                && samples.is_none(),
+            "Move filters and Video.shutter outside the linear layer"
+        );
+        let size = (columns, rows);
+        let mut surface = crate::linear::surface(gpu_canvas, size)?;
+        let target = surface.canvas();
+        target.clear(Color::TRANSPARENT);
+        let drawing = Drawing {
+            linear: true,
+            ..*frame
+        };
+        root.draw(target, &drawing, gpu_canvas, gpu_context, retained)?;
+        let image_linear = surface.image_snapshot();
+        let bitmap = match linear {
+            Some(output) => output.develop(image_linear, gpu_canvas)?,
+            None => image_linear,
+        };
+        frame
+            .layer_pixels
+            .borrow_mut()
+            .push(f64::from(columns) * f64::from(rows));
+        place_layer(canvas, frame.antialias, image, size, &bitmap, full);
+        return Ok(());
+    }
     let filters = match filters {
         LayerFilters::BuiltIn { passes } => passes,
         LayerFilters::SkSL { passes } => {
@@ -1472,7 +1505,7 @@ fn render_cpu_space_input(
         .context("could not allocate Space input surface")?;
     let target = surface.canvas();
     target.clear(Color::TRANSPARENT);
-    input.root.draw(target, frame, None, None, retained)?;
+    input.root.draw(target, &frame.source(), None, None, retained)?;
     let info = sk::ImageInfo::new(
         (input.width, input.height),
         sk::ColorType::RGBA8888,
@@ -1527,7 +1560,7 @@ fn draw_space(
                         target.clear(Color::TRANSPARENT);
                         input
                             .root
-                            .draw(target, frame, Some(target), Some(ctx), retained)?;
+                            .draw(target, &frame.source(), Some(target), Some(ctx), retained)?;
                     }
                     ctx.flush_and_submit_surface(&mut surface)?;
                     drop(surface);
@@ -1547,9 +1580,11 @@ fn draw_space(
                 columns as u32,
                 rows as u32,
                 drawn_inputs,
+                frame.linear,
                 &driver_key,
             )? {
-                let bitmap = ctx.borrow_metal_image(&metal_out.texture, &metal_out.queue)?;
+                let bitmap =
+                    ctx.borrow_metal_image(&metal_out.texture, &metal_out.queue, frame.linear)?;
                 retained.borrow_mut().push(metal_out.owner);
                 frame.space_gpu.set(frame.space_gpu.get() + 1);
                 frame
@@ -1576,8 +1611,20 @@ fn draw_space(
     for input in inputs {
         drawn_inputs.push(render_cpu_space_input(input, frame, retained)?);
     }
-    let rgba = bridge.render_cpu(space, columns as u32, rows as u32, drawn_inputs)?;
-    let bitmap = crate::raster(columns as u32, rows as u32, &rgba)?.0;
+    let rgba = bridge.render_cpu(
+        space,
+        columns as u32,
+        rows as u32,
+        drawn_inputs,
+        frame.linear,
+    )?;
+    let bitmap = if frame.linear {
+        let info = crate::linear::info((columns, rows));
+        sk::images::raster_from_data(&info, sk::Data::new_with_owner(rgba), info.min_row_bytes())
+            .context("could not import Space linear pixels")?
+    } else {
+        crate::raster(columns as u32, rows as u32, &rgba)?.0
+    };
     frame.space_cpu.set(frame.space_cpu.get() + 1);
     frame
         .space_inputs_cpu
@@ -1591,6 +1638,14 @@ fn draw_space(
         bounds,
     );
     Ok(())
+}
+
+impl Drawing<'_> {
+    // Textures, atlas tiles and shader inputs are source rasters. Their own
+    // internal blends precede the enclosing layer's color conversion.
+    fn source(&self) -> Drawing<'_> {
+        Drawing { linear: false, ..*self }
+    }
 }
 
 impl Node {
@@ -1656,13 +1711,13 @@ impl Node {
                     target.translate((rect.left, rect.top));
                     input
                         .root
-                        .draw(target, frame, gpu_canvas, gpu_context, retained)?;
+                        .draw(target, &frame.source(), gpu_canvas, gpu_context, retained)?;
                     target.restore_to_count(saved);
                 }
                 let sheets: Vec<_> = surfaces.iter_mut().map(|s| s.image_snapshot()).collect();
                 let mut paint = Paint::default();
                 let mode = blend_copies.map_or(BlendMode::SrcOver, Blend::mode);
-                paint.set_blend_mode(mode);
+                crate::linear::blend(&mut paint, mode, frame.linear)?;
                 let filter = if matches!(sampling, Some(Sampling::Pixelated)) {
                     sk::FilterMode::Nearest
                 } else {
@@ -1904,7 +1959,7 @@ impl Node {
                             .context("could not record group")?;
                         let mut paint = Paint::default();
                         paint.set_alpha_f(alpha);
-                        paint.set_blend_mode(mode);
+                        crate::linear::blend(&mut paint, mode, frame.linear)?;
                         let filtered = filter.is_some();
                         canvas.reset_matrix();
                         let bounds = picture.cull_rect();
@@ -1958,6 +2013,7 @@ impl Node {
                 root,
                 samples,
                 filters,
+                linear,
                 placement,
             } => {
                 draw_layer(
@@ -1968,6 +2024,7 @@ impl Node {
                     root,
                     samples.as_deref(),
                     filters,
+                    linear.as_ref(),
                     placement,
                     frame,
                     gpu_canvas,

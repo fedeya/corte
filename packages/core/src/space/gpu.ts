@@ -147,6 +147,7 @@ export interface WorldFrame {
 export type Size = Pick<Canvas, "width" | "height">
 
 export interface NativeSpaceBinding {
+  readonly hasTone: boolean
   readonly stage: unknown
   readonly frames: ReadonlyArray<WorldFrame>
   /** How each of the frame's own textures is read: as colors or numbers, blended or square. */

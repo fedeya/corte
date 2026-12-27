@@ -418,6 +418,7 @@ impl SpaceBridge for NativeSpaceBridge<'_> {
         width: u32,
         height: u32,
         inputs: Vec<SpaceInputImage>,
+        linear: bool,
         driver_key: &str,
     ) -> anyhow::Result<Option<video_skia::SpaceMetalOutput>> {
         let prepared = self
@@ -428,7 +429,7 @@ impl SpaceBridge for NativeSpaceBridge<'_> {
         let textures = native_textures(&resolved);
         let Some(image) = prepared
             .stage
-            .render_metal(width, height, &prepared.frames, &textures, driver_key)
+            .render_metal(width, height, &prepared.frames, &textures, driver_key, linear)
             .map_err(|error| anyhow::anyhow!("{error}"))?
         else {
             return Ok(None);
@@ -448,6 +449,7 @@ impl SpaceBridge for NativeSpaceBridge<'_> {
         width: u32,
         height: u32,
         inputs: Vec<SpaceInputImage>,
+        linear: bool,
     ) -> anyhow::Result<Vec<u8>> {
         let prepared = self
             .spaces
@@ -457,7 +459,7 @@ impl SpaceBridge for NativeSpaceBridge<'_> {
         let textures = native_textures(&resolved);
         prepared
             .stage
-            .render_cpu(width, height, &prepared.frames, &textures)
+            .render_cpu(width, height, &prepared.frames, &textures, linear)
             .map_err(|error| anyhow::anyhow!("{error}"))
     }
 }
@@ -609,6 +611,7 @@ impl Task for Render {
         };
         let drawing = Drawing {
             antialias: true,
+            linear: false,
             root: &self.root,
             assets: &self.assets,
             layers: &layers,
