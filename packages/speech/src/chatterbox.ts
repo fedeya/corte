@@ -112,9 +112,11 @@ const layers = 30
 const heads = 16
 const headSize = 64
 const penalty = 1.2
-// 25 tokens a second: 40 seconds, more than twice what a part of a line runs. A part that reaches it
-// without stopping was not said whole, and is refused rather than cut.
-const longest = 1000
+// 25 tokens a second, for a part at most 40 seconds, more than twice what one runs, and less for a
+// shorter one (`Model.longestFor`). A part that reaches it without stopping was not said whole, and
+// is refused rather than cut: greedy, it would loop the same way again.
+const tokensPerSecond = 25
+const longestSeconds = 40
 // The recording it copies a voice from, at most: longer ones only cost time.
 const referenceSeconds = 10
 
@@ -191,12 +193,6 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const local = (file: string) => path.join(directory, file)
-  const paced = takes.find((take) => take.speed !== undefined && take.speed !== 1)
-  if (paced !== undefined) {
-    return yield* failed(
-      `Chatterbox keeps its own pace, and "${paced.text}" is said at a speed of ${paced.speed}: leave speed out of its lines and its cast`,
-    )
-  }
   const { Tokenizer } = yield* tokenizers
   const tokenizerJson = yield* fs
     .readFileString(local(files.tokenizer.path))
@@ -297,6 +293,7 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     let past = yield* cache(empty)
     let length = voiceLength + promptLength
     const said = [startSpeech]
+    const longest = Math.ceil(Model.longestFor(text, longestSeconds) * tokensPerSecond)
     for (let step = 0; step < longest; step++) {
       const result = yield* run(language, {
         inputs_embeds: inputs,
@@ -325,7 +322,7 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     }
     if (said.at(-1) !== stopSpeech) {
       return yield* failed(
-        `Chatterbox didn't finish saying "${text}" in ${longest / 25} seconds, and a take cut short isn't kept: say it in shorter sentences`,
+        `Chatterbox ran on past ${(longest / tokensPerSecond).toFixed(1)} seconds saying "${text}", and a take cut short isn't kept: it loops, as it can at a high intensity; lower the line's intensity, or say it in shorter sentences`,
       )
     }
     const spoken = said.slice(1, -1)
@@ -353,6 +350,8 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
 
 export const model: Model.Model<"intensity"> = {
   name: "chatterbox",
+  // Earlier takes could run on for 40 seconds even for a single word.
+  takes: 2,
   title: "Chatterbox Multilingual",
   description:
     "19 languages, acts a line from flat to a shout, and copies a voice from a recording; slower than real time",

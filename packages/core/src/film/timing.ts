@@ -295,13 +295,27 @@ export const Spoken = Schema.Struct({
   /** Who says it, as captions name them. */
   speaker: Schema.optionalKey(Schema.String),
   text: Schema.NonEmptyString,
+  /** What its voice was given to say, when a pronounced word made it other than `text`. */
+  said: Schema.optionalKey(Schema.String),
+  /** Each prescribed word as written and the IPA or alias selected for the cast. */
+  pronounced: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        word: Schema.String,
+        alias: Schema.optionalKey(Schema.String),
+        ipa: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
   /** What captions show while it's said; without one, it has none. */
   caption: Schema.optionalKey(Schema.String),
-  /** The language it's said in, an ISO 639-1 code, when its voice says. */
+  /** The language it's said in, a BCP 47 tag, when its voice says. */
   language: Schema.optionalKey(Schema.String),
   ...Span,
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */
   take: Schema.String,
+  /** Playback speed relative to the original recording, when retimed with pitch kept. */
+  playbackSpeed: Schema.optionalKey(Positive),
   ...Mixed,
   /** Where the group cuts this placement and its effects, even if only a tail remains. */
   groupStop: Schema.optionalKey(GroupStop),
@@ -485,7 +499,7 @@ export interface Layout {
    * by `Film.make`: a layout of its own has the placements, not those sounds.
    */
   readonly sounds: ReadonlyMap<string, Sound.Sound>
-  /** The WAV of each line's take, by the key `Timing`'s lines give. */
+  /** The original WAVs measured by the film and each played version, keyed by take. */
   readonly takes: ReadonlyMap<string, Uint8Array>
   /** The nests it lays out, by the name `Film.nest` gave each: its size and its own `Timing`. */
   readonly nests: ReadonlyMap<string, { readonly size: Scene.Viewport; readonly timing: Timing }>

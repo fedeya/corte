@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { pitch } from "../src/dsp/pitch.ts"
+import { pitch, stretch } from "../src/dsp/pitch.ts"
 import { resample } from "@corte/runtime/Resample"
 import { programme, throughFfmpeg } from "../../../tests/fixtures/through-ffmpeg.ts"
 import { services } from "../../../tests/support.ts"
@@ -72,6 +72,14 @@ const voice = (seconds: number) => {
     return (0.5 * sample * envelope) / peak
   })
 }
+
+it.each([0.8, 1.1, 1.25])("retimes a take at %s× while preserving pitch and the requested sample count", (speed) => {
+  const input = sine(220, sampleRate * 2)
+  const length = Math.round(input.length / speed)
+  const [result = new Float32Array(0)] = stretch([input], length, sampleRate)
+  expect(result.length).toBe(length)
+  expect(Math.abs(frequency(result) / 220 - 1)).toBeLessThan(0.005)
+})
 
 describe("pitch", () => {
   it.each(shifts)("keeps the length and moves a 440 Hz sine by %s semitones", (semitones) => {

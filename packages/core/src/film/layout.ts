@@ -1,6 +1,5 @@
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Match from "effect/Match"
@@ -49,8 +48,10 @@ const longest = Moment.makeUnsafe("6 hours")
 /** How much may happen at one instant before the timeline is taken for stuck. */
 const tasksPerInstant = 100_000
 
-/** How many times a layout runs a timeline to learn how long its lines last. */
-const maxTakeRuns = 8
+// As with file discovery, distinguish a film that needs another measurement
+// from a changing script that never uses what it just requested.
+const maxStalledRuns = 8
+const maxTakeRuns = 100_000
 
 /**
  * Lays a film out: runs its timeline in film time, synchronously, and returns when every shot and
@@ -66,8 +67,9 @@ const maxTakeRuns = 8
  *   fails with `WaitsOutsideError`, naming the shot it waited in.
  * - `Film.prepare` reads files for `Assets.info`, `Footage.play`, `Sound.play` and `Sound.loop` between runs.
  *   With `Film.layout` alone, provide the loaded files through `Assets.Assets` before layout.
- * - The timeline may run up to eight times while its voices say lines it met
- *   without a take: each run lays out with what the last one learned, and the last is the layout.
+ * - The timeline runs again with each new batch of recordings. An explicit `Voice.take`
+ *   waits for the recording before the timeline can branch on it. Eight runs without
+ *   using more of the requested takes fail with `TakesKeepChangingError`.
  *   What it places, shots, sounds and lines, is kept from the last run only; anything else it does,
  *   a counter, a log, a write, happens once a run.
  * - So what the timeline needs from outside is prepared before it, in a Layer around it (with
@@ -106,6 +108,8 @@ export const run = Effect.fnUntraced(function* <E, R, Failure = never>(
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
   const session = yield* Replay.Session
   const takes = new Map<string, Take>(session?._tag === "Replay" ? session.takes : undefined)
+  let progress = 0
+  let stalled = 0
   for (let round = 1; ;) {
     const recorder = makeRecorder(yield* Scope.make(), takes, fps)
     const outcome = runCut(timeline, context, recorder)
@@ -117,9 +121,12 @@ export const run = Effect.fnUntraced(function* <E, R, Failure = never>(
     // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
     // take may be the guess's, timed from it: say the takes and run again.
     if (requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
-    if (round === maxTakeRuns) {
+    const used = recorder.film.usedTakes.size
+    stalled = used > progress ? 0 : stalled + 1
+    progress = Math.max(progress, used)
+    if (stalled >= maxStalledRuns || round === maxTakeRuns) {
       return yield* fail(
-        new TakesKeepChangingError({ runs: maxTakeRuns, lines: [...requests.values()].map(({ line }) => line.text) }),
+        new TakesKeepChangingError({ runs: round, lines: [...requests.values()].map(({ line }) => line.text) }),
       )
     }
     yield* sayRequested(requests, takes)
@@ -137,8 +144,7 @@ const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
   const at = refused.value.at
   // A nest timed from a guess may have moved anything after it: a placement's bounds, the film's cuts.
   if (recorder.guessedInNests) return false
-  const guessed = recorder.lines.filter(({ take }) => recorder.film.requests.has(take))
-  return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
+  return at !== undefined && (recorder.firstGuess === undefined || Moment.isGreaterThan(recorder.firstGuess, at))
 }
 
 // A cut runs from its own zero, outside any shot that called it. Its finalizers see how
@@ -169,7 +175,7 @@ const runCut = <A, E, R>(
   )
 
 // Keep 30 ms before and 150 ms after speech above -40 dBFS, whichever channel it is on.
-const speechTrim = { threshold: 0.01, beforeSeconds: 0.03, afterSeconds: 0.15 }
+const speechTrim = { beforeSeconds: 0.03, afterSeconds: 0.15 }
 
 // Asks each voice for the takes a run met without, all of a voice's at once, and keeps them.
 const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, Request>, takes: Map<string, Take>) {
@@ -209,7 +215,7 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
               : "its voice's take has no samples"
         return yield* unsaid([line.text], new Error(message))
       }
-      takes.set(key, { wav: take.wav, length: Duration.seconds(take.samples / take.sampleRate) })
+      takes.set(key, take)
     }
   }
 })
@@ -271,13 +277,12 @@ const finish = Effect.fnUntraced(function* <E, R>(
   }
   const timing = yield* settle(recorder)
   const { film } = recorder
-  // The takes its lines play, and its nests' own.
-  const takes = new Map(
-    [...timing.lines, ...[...film.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
-      const said = film.takes.get(take)
-      return said === undefined ? [] : [[take, said.wav] as const]
-    }),
-  )
+  // Workers replay the edit, including decisions based on takes that were never played.
+  const takes = new Map<string, Uint8Array>()
+  for (const key of film.usedTakes) {
+    const take = film.takes.get(key)
+    if (take !== undefined) takes.set(key, take.wav)
+  }
   const laidOut: Layout = {
     timing,
     views: film.views,
@@ -412,7 +417,7 @@ export const nest = <A, E, R>(
     const recorder = makeNestRecorder(parent, name, yield* Scope.make(), tempo)
     const outcome = runCut(program, context, recorder)
     // A nest timed from a guess makes the cut that laid it out guessed too, whatever it ends in.
-    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.film.requests.has(take))) {
+    if (recorder.guessedInNests || recorder.firstGuess !== undefined) {
       parent.guessedInNests = true
     }
     const exit = yield* timelineExit(recorder, outcome).pipe(

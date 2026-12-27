@@ -521,8 +521,10 @@ it.effect("keeps the default font independent of the generated family catalog", 
 it.effect("keeps local models out of Core and a direct ElevenLabs import", () =>
   Effect.gen(function* () {
     const core = yield* manifest("core")
-    expect(Object.keys(CoreSpeech)).toEqual(["Voice"])
+    expect(Object.keys(CoreSpeech)).toEqual(["Voice", "Lexicon", "lexicon", "Pronunciation", "Word", "word"])
     expect(CoreSpeech.Voice).toBe(Speech.Voice)
+    expect(CoreSpeech.lexicon).toBe(Speech.lexicon)
+    expect(CoreSpeech.Word).toBe(Speech.Word)
     const speech = yield* manifest("speech")
     const runtime = yield* manifest("runtime")
     for (const name of ["onnxruntime-node", "phonemizer", "@huggingface/tokenizers"]) {

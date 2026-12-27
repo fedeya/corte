@@ -229,10 +229,65 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
   }).pipe(Effect.provide([services, ears])),
 )
 
+it.effect("names the pronounced words a line was heard without", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Spanish.say("El shadow pasa cada noche.")
+        yield* at(1.5)
+        yield* Spanish.say("Todo corre en AWS.")
+      }),
+    ).pipe(
+      Film.provide([
+        Speech.lexicon({ es: { shadow: { alias: "chádou" }, AWS: { alias: "a doble ve ese" } } }),
+        Spanish.toLayer(saying(tone(300, 0.3, 1), "es")),
+      ]),
+    )
+    const prepared = yield* prepare(film, undefined)
+    const heard = yield* Movie.listen(prepared, {
+      transcribe: () => Effect.succeed(["El charo pasa cada noche.", "Todo corre en AWS."]),
+    })
+    expect(heard.lines.map((line) => (line._tag === "Line" ? line.misheard : undefined))).toEqual([["shadow"], []])
+    expect(heard.warnings.map(({ message }) => message)).toEqual([
+      '("El shadow pasa cada noche.") is heard as "El charo pasa cada noche.", without "shadow": check how it\'s pronounced',
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks each prescribed occurrence against its own place in the transcript", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Spanish.say("corte y otra vez corte.")
+        yield* Spanish.say([
+          Speech.word("corte", { alias: "cortay" }),
+          " y otra vez ",
+          Speech.word("corte", { alias: "cortay" }),
+          ".",
+        ])
+        yield* Spanish.say(["corte y otra vez ", Speech.word("corte", { alias: "cortay" }), "."])
+      }),
+    ).pipe(Film.provide([Spanish.toLayer(saying(tone(300, 0.3, 1), "es"))]))
+    const prepared = yield* prepare(film, undefined)
+    const heard = yield* Movie.listen(prepared, {
+      transcribe: () => Effect.succeed(["corte y otra vez.", "corte y otra vez.", "corte y otra vez."]),
+    })
+    expect(heard.lines.map((line) => (line._tag === "Line" ? line.misheard : undefined))).toEqual([
+      undefined,
+      ["corte"],
+      ["corte"],
+    ])
+    expect(heard.warnings.map(({ message }) => message)).toEqual([
+      '("corte y otra vez corte.") is heard as "corte y otra vez.", without "corte": check how it\'s pronounced',
+      '("corte y otra vez corte.") is heard as "corte y otra vez.", without "corte": check how it\'s pronounced',
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("reads numbers as the line's language says them", () =>
   Effect.gen(function* () {
     const understood = (said: string, heard: string, language?: string) =>
-      Effect.map(Words.speller(language), (speller) => Words.understood(said, heard, speller, language))
+      Effect.map(Words.speller(language), (speller) => Words.compare(said, heard, speller, language).understood)
     expect(
       yield* understood("Tiene unos quinientos millones de neuronas", "Tiene unos 500 millones de neuronas", "es"),
     ).toBe(1)

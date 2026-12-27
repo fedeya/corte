@@ -1,4 +1,3 @@
-import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -57,7 +56,7 @@ export const read = Effect.fnUntraced(function* (lane: string, keys: ReadonlyArr
     if (take === undefined || take.samples === 0) {
       return yield* new TakeError({ detail: `Invalid prepared take ${index}` })
     }
-    takes.set(key, { wav, length: Duration.seconds(take.samples / take.sampleRate) })
+    takes.set(key, take)
   }
   return takes
 })

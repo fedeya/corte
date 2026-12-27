@@ -53,6 +53,7 @@ import {
 import * as Rate from "../time/rate.ts"
 import * as Parts from "./encoding/parts.ts"
 import * as Yuv from "./encoding/yuv.ts"
+import { isOccurrence } from "../speech/pronunciation.ts"
 import * as Words from "../speech/words.ts"
 import type { Sound } from "../speech/speech.ts"
 import * as Film from "../film/value.ts"
@@ -791,10 +792,15 @@ export type HeardLine = Audible & {
   /** What it says. */
   readonly text: string
 } & (
-    | (WithoutWords & { readonly understood?: never })
+    | (WithoutWords & { readonly understood?: never; readonly misheard?: never })
     | (WithWords & {
         /** The share of the line's words the model got, from 0 to 1. */
         readonly understood: number
+        /**
+         * The words a `Speech.word` or a lexicon pronounces in it that the model didn't write down
+         * as written, when it has any: a pronunciation to check by ear.
+         */
+        readonly misheard?: ReadonlyArray<string>
       })
   )
 
@@ -969,6 +975,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
       text: line.text,
       speaker: line.speaker,
       language: line.language,
+      pronounced: (line.pronounced ?? []).filter(isOccurrence),
       recording: undefined,
       cut,
       from,
@@ -981,6 +988,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
         text: "",
         speaker: undefined,
         language: undefined,
+        pronounced: [],
         recording: name,
         cut: false,
         from,
@@ -1076,7 +1084,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
             : {
                 recognition: "recognized" as const,
                 transcript,
-                understood: Words.understood(line.text, transcript, spellers.get(line.language), line.language),
+                ...Words.compare(line.text, transcript, spellers.get(line.language), line.language, line.pronounced),
               }),
         }
       : {
@@ -1140,6 +1148,16 @@ export const listen = Effect.fn("Movie.listen")(function* <E, E2 = never, R = ne
       comparable[index] === true
     ) {
       warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript}"` })
+    } else if (
+      line._tag === "Line" &&
+      line.recognition === "recognized" &&
+      (line.misheard ?? []).length > 0 &&
+      comparable[index] === true
+    ) {
+      warnings.push({
+        frame: onFrame(line),
+        message: `${who(line)} is heard as "${line.transcript}", without ${(line.misheard ?? []).map((word) => `"${word}"`).join(", ")}: check how it's pronounced`,
+      })
     }
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {

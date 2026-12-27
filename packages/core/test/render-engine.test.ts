@@ -215,7 +215,7 @@ it.live(
         `
         import { Cut, Mix, Speech } from "corte-video"
         import { Option } from "effect"
-        class Guide extends Speech.Voice()("render/Guide") {}
+        class Guide extends Speech.Voice()("render/Guide", {acts:["speed"]}) {}
         class Pilot extends Speech.Voice()("render/Pilot") {}
         const owner = () => {
           if (process.pid !== ${process.pid}) throw new Error("a worker called a voice provider")
@@ -224,6 +224,7 @@ it.live(
           owner()
           return {
             language: "en",
+            acts: ["speed"],
             speak: (lines) => Effect.sync(() => {
               owner()
               const samples = new Float32Array(8000)
@@ -243,7 +244,11 @@ it.live(
         })
         const guided = Film.make({video:${JSON.stringify(video)}, timeline:()=>Effect.gen(function*(){
           yield* Film.shot(Meter,Effect.gen(function*(){
-            yield* Guide.say("hello")
+            const clock = yield* Guide.take("clock", {speed:1.1})
+            const hello = yield* Guide.take("hello")
+            const quick = yield* hello.fit("250 millis")
+            yield* quick.say()
+            yield* Effect.sleep(clock.length)
             yield* Pilot.say("world")
             return {heard: yield* Mix.listen("master")}
           }))
@@ -252,14 +257,16 @@ it.live(
       `
       yield* fs.writeFileString(entry, cast)
       const prepared = yield* Movie.open(entry)
-      expect(prepared.layout.takes.size).toBe(2)
-      expect(prepared.video.durationInFrames).toBe(21)
+      expect(prepared.layout.takes.size).toBe(4)
+      expect(prepared.video.durationInFrames).toBe(27)
       const serial = output + ".serial.mp4"
       const colors = (events: ReadonlyArray<Movie.Progress>) =>
         events
           .flatMap((event) => (event._tag === "Drawn" ? [[event.index, event.color] as const] : []))
           .sort(([a], [b]) => a - b)
-      const reference = yield* Movie.streamRender(prepared, { output: serial, concurrency: 1 }).pipe(Stream.runCollect)
+      const reference = yield* Movie.streamRender(prepared, { output: serial, processes: 1, concurrency: 1 }).pipe(
+        Stream.runCollect,
+      )
       const run = yield* Movie.streamRender(prepared, { output, processes: 2, concurrency: 1 }).pipe(Stream.runCollect)
       expect(run.at(-1)).toMatchObject({ sceneProcesses: 2 })
       expect(colors(run)).toEqual(colors(reference))
@@ -272,7 +279,7 @@ it.live(
         spawner.string(ChildProcess.make("ffmpeg", ["-v", "error", "-i", path, "-map", "0:a:0", "-f", "hash", "-"]))
       expect(yield* hash(output)).toEqual(yield* hash(serial))
       expect((yield* fs.readDirectory(directory)).some((name) => name.startsWith(".video-"))).toBe(false)
-      yield* fs.writeFileString(entry, cast.replace('Guide.say("hello")', 'Guide.say("different")'))
+      yield* fs.writeFileString(entry, cast.replace('Guide.take("hello")', 'Guide.take("different")'))
       const changed = yield* Effect.flip(Movie.render(prepared, { output, processes: 2 }))
       expect(changed).toMatchObject({ _tag: "RenderError", reason: { _tag: "WorkerFailed" } })
     }).pipe(Effect.scoped, Effect.provide(drawing)),

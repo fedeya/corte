@@ -84,9 +84,9 @@ const coarse = 4
 /**
  * `channels` stretched or squeezed to `length` samples by WSOLA, their pitch kept: evenly, or with
  * `along`, each window centred near where `centre` puts the instant it's heard at, `spacing` being
- * the most input samples an output sample moves on.
+ * the most input samples an output sample moves on. A line fitted to a mark is stretched evenly.
  */
-const stretch = (
+export const stretch = (
   channels: Channels,
   length: number,
   sampleRate: number,

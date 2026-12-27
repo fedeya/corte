@@ -686,6 +686,28 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     120_000,
   )
 
+  it.effect("timeline reports the selected pronunciation in text and JSON", () =>
+    Effect.gen(function* () {
+      const root = fileURLToPath(new URL("../../..", import.meta.url))
+      const args = ["timeline", "packages/cli/test/fixtures/pronunciation.ts"]
+      const { answer, code } = yield* corte(root, [...args, "--json"])
+      expect(code).toBe(0)
+      expect(answer).toMatchObject({
+        sounds: [
+          { caption: "Cut", pronounced: [{ word: "Cut", ipa: "kʌt" }] },
+          { caption: "Cut!", pronounced: [{ word: "corte", ipa: "kɔɹteɪ" }] },
+          { caption: "corte", pronounced: [{ word: "corte", alias: "cortay" }] },
+        ],
+      })
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const text = yield* spawner.string(ChildProcess.make(process.execPath, [cli, ...args], { cwd: root }))
+      expect(text).toContain("Cut → IPA /kʌt/")
+      expect(text).toContain("corte → IPA /kɔɹteɪ/")
+      expect(text).toContain('corte → alias "cortay"')
+      expect(text.split("\n").find((line) => line.includes("Cut!"))).not.toContain("cortay")
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect(
     "timeline: a film's shots and sounds to the frame and to the second, and where a transition blends",
     () =>

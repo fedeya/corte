@@ -242,19 +242,33 @@ const apart = (a: string, b: string): number => {
 /** The same word, or a long one a letter off, as a plural is: "spot" and "sport" are two words. */
 const same = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 6 && apart(a, b) <= 1)
 
-/**
- * How much of what was said was heard: the share of its words found, in order, in what a model
- * wrote down, which may run on into the next line or start in the one before. 1 is every word.
- * Numbers are spelled by `speller`, the line's language's.
- */
-export const understood = (said: string, heard: string, speller: Speller | undefined, language?: string): number => {
-  const expected = plain(said, speller, language)
-  const got = plain(heard, speller, language)
-  if (expected.length === 0) return 1
+// Follow one best alignment for the whole sentence. Testing each prescription
+// separately lets the same transcript word stand in for several occurrences.
+const omitted = 0
+const extra = 1
+const replaced = 2
+const matched = 3
+
+/** The share of the script heard and which prescribed occurrences it missed. */
+export const compare = (
+  said: string,
+  heard: string,
+  speller: Speller | undefined,
+  language?: string,
+  pronounced: ReadonlyArray<{ readonly word: string; readonly offset: number }> = [],
+) => {
+  const words = (text: string) => plain(text, speller, language)
+  const expected = words(said)
+  const got = words(heard)
+  // Keep scores linear in the transcript length. Only a line with prescriptions
+  // needs a path back through them, one byte per pair of words.
+  const path: Array<Uint8Array> = []
   // Free to skip what was heard before the line starts, and after it ends.
   let previous = Array.from({ length: got.length + 1 }, () => 0)
   for (let row = 1; row <= expected.length; row++) {
     const current = [row]
+    const steps = pronounced.length === 0 ? undefined : new Uint8Array(got.length + 1)
+    if (steps !== undefined) path.push(steps)
     for (let column = 1; column <= got.length; column++) {
       const word = got[column - 1] ?? ""
       const meant = expected[row - 1] ?? ""
@@ -269,17 +283,32 @@ export const understood = (said: string, heard: string, speller: Speller | undef
             : 1
       // A number in digits stands for a word or more on either side, never for another number: each
       // more it takes is half a word missed, so a line heard as a number alone isn't understood.
-      const said = isNumeral(word) && !isNumeral(meant) ? 0.5 : 1
-      const heardMore = isNumeral(meant) && !isNumeral(word) ? 0.5 : 1
-      current.push(
-        Math.min(
-          (previous[column] ?? 0) + said,
-          (current[column - 1] ?? 0) + heardMore,
-          (previous[column - 1] ?? 0) + cost,
-        ),
-      )
+      const drop = (previous[column] ?? 0) + (isNumeral(word) && !isNumeral(meant) ? 0.5 : 1)
+      const skip = (current[column - 1] ?? 0) + (isNumeral(meant) && !isNumeral(word) ? 0.5 : 1)
+      const pair = (previous[column - 1] ?? 0) + cost
+      const best = Math.min(drop, skip, pair)
+      current.push(best)
+      if (steps !== undefined) {
+        steps[column] = drop === best ? omitted : skip === best ? extra : cost === 0 ? matched : replaced
+      }
     }
     previous = current
   }
-  return Math.max(0, 1 - Math.min(...previous) / expected.length)
+  const distance = Math.min(...previous)
+  const understood = expected.length === 0 ? 1 : Math.max(0, 1 - distance / expected.length)
+  if (pronounced.length === 0) return { understood }
+  const missing = new Set<number>()
+  let column = previous.indexOf(distance)
+  for (let row = expected.length - 1; row >= 0; row--) {
+    const steps = path[row]
+    while (column > 0 && steps?.[column] === extra) column--
+    const step = steps?.[column]
+    if (step !== matched) missing.add(row)
+    if (step === matched || step === replaced) column--
+  }
+  const misheard = pronounced.flatMap(({ word, offset }) => {
+    const start = words(said.slice(0, offset)).length
+    return words(word).some((_, index) => missing.has(start + index)) ? [word] : []
+  })
+  return { understood, misheard }
 }

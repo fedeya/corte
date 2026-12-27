@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Duration, Effect, FileSystem } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Assets, Film, Mix, Moment, Speech, Video } from "corte-video"
+import { Assets, Film, Mix, Moment, Speech, Tempo, Video } from "corte-video"
 import { clipsOf, stripsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -27,7 +27,8 @@ const takeOf = (text: string, speed = 1) => {
 }
 
 // A voice that says each line as `takeOf` does, and keeps what it was asked, call by call.
-const fake = (asked: Array<ReadonlyArray<string>>, language?: string): Speech.Voice.Implementation => ({
+const fake = (asked: Array<ReadonlyArray<string>>, language?: string): Speech.Voice.Implementation<"speed"> => ({
+  acts: ["speed"],
   ...(language === undefined ? {} : { language }),
   speak: (lines) =>
     Effect.sync(() => {
@@ -35,6 +36,47 @@ const fake = (asked: Array<ReadonlyArray<string>>, language?: string): Speech.Vo
       return lines.map(({ text, speed }) => takeOf(text, speed))
     }),
 })
+
+class Paced extends Speech.Voice<Paced>()("film/Paced", { acts: ["speed"] }) {}
+const speedOptions = { speed: 1.2 }
+export const paceTypes = (mixed: "kokoro" | "chatterbox", compatible: "kokoro" | "kitten-nano") => [
+  Paced.toLayer(Speech.model(compatible)),
+  Paced.toLayer(Speech.model("supertonic-3")),
+  Paced.say("Hi.", speedOptions satisfies Speech.Voice.SayOptions<"speed">),
+  Paced.take("Hi.", speedOptions satisfies Speech.Voice.TakeOptions<"speed">),
+  // @ts-expect-error Chatterbox sets its own synthesis pace
+  Paced.toLayer(Speech.model("chatterbox")),
+  // @ts-expect-error Qwen sets its own synthesis pace
+  Paced.toLayer(Speech.model("qwen3-tts")),
+  // @ts-expect-error regional lexicons do not expand a model's supported languages
+  Speech.model("kokoro", { language: "en-GB" }),
+  // @ts-expect-error every possible engine must support speed
+  Paced.toLayer(Speech.model(mixed)),
+  // @ts-expect-error selecting between two casts must be as safe as selecting a model by name
+  Paced.toLayer(mixed === "kokoro" ? Speech.model("kokoro") : Speech.model("chatterbox")),
+  // @ts-expect-error an engine chosen at runtime may keep its own pace
+  Speech.model(mixed, { speed: 1.2 }),
+]
+
+it.effect("rejects saved speed on a voice that never declared it before synthesis", () =>
+  Effect.gen(function* () {
+    const asked: Array<ReadonlyArray<string>> = []
+    for (const action of [
+      // @ts-expect-error saved options still require a voice that declares speed
+      Effect.asVoid(Narrator.say("Cut.", speedOptions)),
+      // @ts-expect-error takes use the same synthesis contract
+      Effect.asVoid(Narrator.take("Cut.", speedOptions)),
+    ]) {
+      const outcome = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Effect.andThen(action, Effect.sleep("1 second")))).pipe(
+          Effect.provide(Narrator.toLayer(fake(asked))),
+        ),
+      )
+      expect(outcome.message).toContain('declare acts: ["speed"]')
+    }
+    expect(asked).toEqual([])
+  }),
+)
 
 describe("Speech.Voice", () => {
   it.effect("asks for every take a run met, a voice's all at once, and lays the film out with their lengths", () =>
@@ -45,13 +87,13 @@ describe("Speech.Voice", () => {
       const timeline = Film.shot(
         Black,
         Effect.gen(function* () {
-          const pampas = yield* Narrator.say("The pampas.")
+          const pampas = yield* Paced.say("The pampas.")
           const fine = yield* Fox.say("¿Todo bien?", { caption: "You good?" })
-          said.push(pampas, fine, yield* Narrator.say("Flat.", { speed: 2 }))
+          said.push(pampas, fine, yield* Paced.say("Flat.", { speed: 2 }))
         }),
       )
       const { timing, takes } = yield* Film.layout(timeline).pipe(
-        Effect.provide([Narrator.toLayer(fake(narrator, "en")), Fox.toLayer(fake(fox, "es"))]),
+        Effect.provide([Paced.toLayer(fake(narrator, "en")), Fox.toLayer(fake(fox, "es"))]),
       )
       // One call a voice, between the first run and the second, which met every take.
       expect(narrator).toEqual([["The pampas.", "Flat."]])
@@ -72,9 +114,9 @@ describe("Speech.Voice", () => {
           language,
         })),
       ).toEqual([
-        { voice: "film/Narrator", speaker: undefined, text: "The pampas.", caption: "The pampas.", language: "en" },
+        { voice: "film/Paced", speaker: undefined, text: "The pampas.", caption: "The pampas.", language: "en" },
         { voice: "film/Fox", speaker: "FOX", text: "¿Todo bien?", caption: "You good?", language: "es" },
-        { voice: "film/Narrator", speaker: undefined, text: "Flat.", caption: "Flat.", language: "en" },
+        { voice: "film/Paced", speaker: undefined, text: "Flat.", caption: "Flat.", language: "en" },
       ])
       expect(timing.lines.map(({ take }) => takes.get(take)?.length)).toEqual([
         takeOf("The pampas.").length,
@@ -242,38 +284,38 @@ describe("Speech.Voice", () => {
 
   it.effect("fails on an empty line, a speed that isn't one, or a gain below zero", () =>
     Effect.gen(function* () {
-      const cast = Effect.provide(Narrator.toLayer(fake([])))
-      const empty = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say(" "))).pipe(cast))
-      expect(empty.message).toBe('"film/Narrator" says an empty line: a line has words (in the shot "Black", at 0 s)')
-      const still = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say("Hi.", { speed: 0 }))).pipe(cast))
+      const cast = Effect.provide(Paced.toLayer(fake([])))
+      const empty = yield* Effect.flip(Film.layout(Film.shot(Black, Paced.say(" "))).pipe(cast))
+      expect(empty.message).toBe('"film/Paced" says an empty line: a line has words (in the shot "Black", at 0 s)')
+      const still = yield* Effect.flip(Film.layout(Film.shot(Black, Paced.say("Hi.", { speed: 0 }))).pipe(cast))
       expect(still.message).toBe(
-        '"film/Narrator" says "Hi." at a speed of 0: a speed is a number above 0 (in the shot "Black", at 0 s)',
+        '"film/Paced" says "Hi." at a speed of 0: a speed is a number above 0 (in the shot "Black", at 0 s)',
       )
-      const quiet = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say("Hi.", { gain: -1 }))).pipe(cast))
+      const quiet = yield* Effect.flip(Film.layout(Film.shot(Black, Paced.say("Hi.", { gain: -1 }))).pipe(cast))
       expect(quiet.message).toBe(
-        '"film/Narrator" says "Hi." at a gain of -1: a gain is a number from 0 up (in the shot "Black", at 0 s)',
+        '"film/Paced" says "Hi." at a gain of -1: a gain is a number from 0 up (in the shot "Black", at 0 s)',
       )
       // A run that can't be a film whatever its takes asks for none: a cloud voice isn't paid for nothing.
       const asked: Array<ReadonlyArray<string>> = []
       const before = Film.shot(
         Black,
         Effect.gen(function* () {
-          yield* Narrator.say("Too quiet.", { gain: -1 })
-          yield* Narrator.say("Fine.")
+          yield* Paced.say("Too quiet.", { gain: -1 })
+          yield* Paced.say("Fine.")
         }),
       )
-      yield* Effect.flip(Film.layout(before).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
+      yield* Effect.flip(Film.layout(before).pipe(Effect.provide(Paced.toLayer(fake(asked)))))
       expect(asked).toEqual([])
       // Refused after a line met without its take, it may be the guess's: the takes are said, and the
       // run that has them refuses it.
       const after = Film.shot(
         Black,
         Effect.gen(function* () {
-          yield* Narrator.say("Fine.")
-          yield* Narrator.say("Too quiet.", { gain: -1 })
+          yield* Paced.say("Fine.")
+          yield* Paced.say("Too quiet.", { gain: -1 })
         }),
       )
-      const late = yield* Effect.flip(Film.layout(after).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
+      const late = yield* Effect.flip(Film.layout(after).pipe(Effect.provide(Paced.toLayer(fake(asked)))))
       expect(asked).toEqual([["Fine."]])
       expect(late.reason).toMatchObject({ _tag: "InvalidValueError", what: "gain", shot: "Black" })
     }),
@@ -342,9 +384,10 @@ describe("A voice that acts", () => {
       expect(loud.message).toBe(
         '"film/Villain" says "Die." at an intensity of 3: an intensity goes from 0, flat, through 1, the voice\'s own, to 2 (in the shot "Black", at 0 s)',
       )
-      // Options built aside skip the check of their fields: the layout still refuses, naming the voice.
+      // The type checker catches saved options too. Untyped callers still get a useful error.
       const acted: Speech.Voice.SayOptions & Speech.Voice.Acted = { intensity: 1.5 }
       const flat = yield* Effect.flip(
+        // @ts-expect-error saved options still require a voice that acts them
         Film.layout(Film.shot(Black, Narrator.say("Hello.", acted))).pipe(Effect.provide(Narrator.toLayer(fake([])))),
       )
       expect(flat.message).toBe(
@@ -353,6 +396,613 @@ describe("A voice that acts", () => {
     }),
   )
 })
+
+class Ghost extends Speech.Voice<Ghost>()("film/Ghost", { acts: ["direction", "intensity"] }) {}
+
+// An engine that takes a direction and an intensity, and keeps what it was asked.
+const director = (asked: Array<string>): Speech.Voice.Implementation<"direction" | "intensity"> => ({
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map(({ text, direction, intensity }) => {
+        asked.push(`${text} (${direction ?? "-"}) @ ${intensity}`)
+        return takeOf(text)
+      }),
+    ),
+})
+
+describe("A voice that's directed", () => {
+  it.effect("hands each line's direction to what plays it, a take for each, the caption its words", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Ghost.say("Still here.", { direction: "whispering, from far away" })
+          yield* Ghost.say("Still here.", { direction: "screaming" })
+          yield* Ghost.say("Still here.", { direction: "screaming", intensity: 2 })
+          yield* Ghost.say("Still here.", { intensity: 2 })
+          yield* Ghost.say("Still here.")
+        }),
+      )
+      const { timing, takes } = yield* Film.layout(timeline).pipe(Effect.provide(Ghost.toLayer(director(asked))))
+      expect(asked).toEqual([
+        "Still here. (whispering, from far away) @ undefined",
+        "Still here. (screaming) @ undefined",
+        "Still here. (screaming) @ 2",
+        "Still here. (-) @ 2",
+        "Still here. (-) @ undefined",
+      ])
+      expect(takes.size).toBe(5)
+      expect(timing.lines.map(({ caption }) => caption)).toEqual(Array(5).fill("Still here."))
+    }),
+  )
+
+  it.effect("fails on an empty direction, and on one asked of a voice that doesn't take one", () =>
+    Effect.gen(function* () {
+      const empty = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Ghost.say("Boo.", { direction: " " }))).pipe(
+          Effect.provide(Ghost.toLayer(director([]))),
+        ),
+      )
+      expect(empty.message).toBe(
+        '"film/Ghost" says "Boo." with an empty direction: a direction says how it\'s said, "whispering", or leave it out (in the shot "Black", at 0 s)',
+      )
+      const directed: Speech.Voice.SayOptions & Speech.Voice.Acted = { direction: "whispering" }
+      const flat = yield* Effect.flip(
+        // @ts-expect-error saved options still require a voice that acts them
+        Film.layout(Film.shot(Black, Villain.say("Die.", directed))).pipe(Effect.provide(Villain.toLayer(actor([])))),
+      )
+      expect(flat.message).toBe(
+        '"film/Villain" says "Die." directed "whispering", but its voice doesn\'t take a direction: declare acts: ["direction"] on its class, or leave direction out (in the shot "Black", at 0 s)',
+      )
+    }),
+  )
+})
+
+class Narrador extends Speech.Voice<Narrador>()("film/Narrador") {}
+
+// An engine that keeps what it was given: the said text, and each pronounced word in its parts.
+const reader = (
+  asked: Array<string>,
+  options: { readonly language?: string; readonly reads?: ReadonlyArray<"ipa">; readonly lexicon?: Speech.Words } = {},
+): Speech.Voice.Implementation => ({
+  ...options,
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map(({ text, parts }) => {
+        const words = (parts ?? []).flatMap((part) =>
+          typeof part === "string" ? [] : [`${part.written}=${part.alias ?? "-"}/${part.ipa ?? "-"}`],
+        )
+        asked.push(words.length === 0 ? text : `${text} [${words.join(" ")}]`)
+        return takeOf(text)
+      }),
+    ),
+})
+
+const lexicon = Speech.lexicon({
+  es: { shadow: { alias: "chádou" }, AWS: { alias: "a doble ve ese" }, "pull request": { alias: "pul ricuést" } },
+  en: { Portcullis: { ipa: "pɔːtˈkʌlɪs" } },
+})
+
+describe("A word said as a film says it", () => {
+  it.effect("gives the voice each word of its language's lexicon as its alias, and keeps the words as written", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrador.say("El shadow corre en AWS, y el shadows no.")
+          yield* Narrador.say("Abrí un pull request.")
+          yield* Narrador.say("La sombra.")
+        }),
+      )
+      const { timing } = yield* Film.layout(timeline).pipe(
+        Effect.provide([lexicon, Narrador.toLayer(reader(asked, { language: "es" }))]),
+      )
+      expect(asked).toEqual([
+        "El chádou corre en a doble ve ese, y el shadows no. [shadow=chádou/- AWS=a doble ve ese/-]",
+        "Abrí un pul ricuést. [pull request=pul ricuést/-]",
+        "La sombra.",
+      ])
+      expect(timing.lines.map(({ caption }) => caption)).toEqual([
+        "El shadow corre en AWS, y el shadows no.",
+        "Abrí un pull request.",
+        "La sombra.",
+      ])
+      expect(timing.lines.map(({ said }) => said)).toEqual([
+        "El chádou corre en a doble ve ese, y el shadows no.",
+        "Abrí un pul ricuést.",
+        undefined,
+      ])
+      expect(timing.lines[0]?.pronounced).toEqual([
+        { word: "shadow", alias: "chádou" },
+        { word: "AWS", alias: "a doble ve ese" },
+      ])
+    }),
+  )
+
+  it.effect("matches private, historical and extended language tags", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      for (const [key, language] of [
+        ["X-Corte", "x-corte"],
+        ["i-klingon", "tlh"],
+        ["zh-yue-HK", "ZH-YUE-hk"],
+      ] as const) {
+        yield* Film.layout(Film.shot(Black, Narrador.say("AWS"))).pipe(
+          Effect.provide([
+            Speech.lexicon({ [key]: { AWS: { alias: "cloud" } } }),
+            Narrador.toLayer(fake(asked, language)),
+          ]),
+        )
+      }
+      expect(asked.flat()).toEqual(["cloud", "cloud", "cloud"])
+    }),
+  )
+
+  it.effect("inherits individual words from the base language", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      yield* Film.layout(Film.shot(Black, Narrador.say("AWS"))).pipe(
+        Effect.provide([Speech.lexicon({ pt: { AWS: { alias: "nuvem" } } }), Narrador.toLayer(fake(asked, "pt-BR"))]),
+      )
+      expect(asked).toEqual([["nuvem"]])
+    }),
+  )
+
+  it.effect("canonicalizes language tags and keeps regional, phrase, cast and explicit priorities", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const dictionary = Speech.lexicon({
+        EN: { AWS: { alias: "cloud" }, "pull request": { alias: "review" }, pull: { alias: "move" } },
+        "EN-gb": { AWS: { alias: "British" }, cast: { alias: "wrong" } },
+        "en-US": { AWS: { alias: "American" } },
+      })
+      for (const language of ["en-GB", "EN-us", "en-AU"]) {
+        const voice = { ...fake(asked, language), lexicon: { cast: { alias: "role" } } }
+        yield* Film.layout(
+          Film.shot(Black, Narrador.say(["AWS pull request cast ", Speech.word("AWS", { alias: "once" })])),
+        ).pipe(Effect.provide([dictionary, Narrador.toLayer(voice)]))
+      }
+      expect(asked.flat()).toEqual(["British review role once", "American review role once", "cloud review role once"])
+      const invalid = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Narrador.say("AWS"))).pipe(
+          Effect.provide([dictionary, Narrador.toLayer(fake(asked, "pt_BR"))]),
+        ),
+      )
+      expect(invalid.message).toContain("BCP 47")
+      const duplicate = Speech.lexicon({ "en-US": {}, "EN-us": {} })
+      const error = yield* Effect.flip(Film.layout(Film.shot(Black, Effect.void)).pipe(Effect.provide(duplicate)))
+      expect(error.message).toContain("en-US")
+    }),
+  )
+
+  it.effect("matches whole words across text fragments and respects explicit and cast readings", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrador.say(["shadow", "s"])
+          yield* Narrador.say(["shadow", Speech.word("s", { alias: "z" })])
+          yield* Narrador.say(["sha", "dow, pull ", "request, ", Speech.word("AWS", { alias: "A W S" }), "."])
+        }),
+      )
+      const cast = Narrador.toLayer(
+        reader(asked, { language: "es", lexicon: { shadow: { alias: "shado" }, AWS: { alias: "otro" } } }),
+      )
+      yield* Film.layout(timeline).pipe(Effect.provide([lexicon, cast]))
+      expect(asked).toEqual([
+        "shadows",
+        "shadowz [s=z/-]",
+        "shado, pul ricuést, A W S. [shadow=shado/- pull request=pul ricuést/- AWS=A W S/-]",
+      ])
+    }),
+  )
+
+  it.effect("lets a cast's lexicon win over the film's, and a word in a line over both", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrador.say("El shadow.")
+          yield* Narrador.say(["El ", Speech.word("shadow", { alias: "shádo" }), "."])
+        }),
+      )
+      const cast = Narrador.toLayer(reader(asked, { language: "es", lexicon: { shadow: { alias: "shadou" } } }))
+      const { takes } = yield* Film.layout(timeline).pipe(Effect.provide([lexicon, cast]))
+      expect(asked).toEqual(["El shadou. [shadow=shadou/-]", "El shádo. [shadow=shádo/-]"])
+      expect(takes.size).toBe(2)
+    }),
+  )
+
+  it.effect("gives an engine that reads IPA a word's phonemes, and refuses one by IPA only to one that doesn't", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(Black, Effect.asVoid(Narrator.say("Welcome to Portcullis.")))
+      yield* Film.layout(timeline).pipe(
+        Effect.provide([lexicon, Narrator.toLayer(reader(asked, { language: "en", reads: ["ipa"] }))]),
+      )
+      expect(asked).toEqual(["Welcome to Portcullis. [Portcullis=-/pɔːtˈkʌlɪs]"])
+      const unread = yield* Effect.flip(
+        Film.layout(timeline).pipe(Effect.provide([lexicon, Narrator.toLayer(reader([], { language: "en" }))])),
+      )
+      expect(unread.message).toBe(
+        '"film/Narrator" says "Portcullis" in "Welcome to Portcullis." by its IPA only, but its cast reads text: give it an alias too, { alias: "…", ipa: "pɔːtˈkʌlɪs" } (in the shot "Black", at 0 s)',
+      )
+    }),
+  )
+
+  it.effect(
+    "refuses a lexicon word in a line whose cast has no language, and a lexicon that doesn't say what it is",
+    () =>
+      Effect.gen(function* () {
+        const timeline = Film.shot(Black, Effect.asVoid(Narrator.say("Hello from AWS.")))
+        const lost = yield* Effect.flip(
+          Film.layout(timeline).pipe(Effect.provide([lexicon, Narrator.toLayer(reader([]))])),
+        )
+        expect(lost.message).toBe(
+          '"film/Narrator" says "Hello from AWS.", which has a word of the film\'s "es" lexicon, but its cast has no language to say it in: give the cast a language (in the shot "Black", at 0 s)',
+        )
+        const refusal = (languages: Parameters<typeof Speech.lexicon>[0]) =>
+          Effect.flip(Film.layout(Film.shot(Black, Effect.void)).pipe(Effect.provide(Speech.lexicon(languages)))).pipe(
+            Effect.map(({ message }) => message),
+          )
+        expect(yield* refusal({ en_US: { AWS: { alias: "A W S" } } })).toBe(
+          'Speech.lexicon has the language "en_US": use a BCP 47 tag such as "en" or "pt-BR"',
+        )
+        expect(yield* refusal({ en: { Portcullis: { alias: "pɔːtˈkʌlɪs" } } })).toBe(
+          'Speech.lexicon\'s "en" gives "Portcullis" the alias "pɔːtˈkʌlɪs", which is written in IPA: write it as { ipa: "pɔːtˈkʌlɪs" }, or respell it in letters',
+        )
+        expect(yield* refusal({ en: { " ": { alias: "x" } } })).toBe(
+          'Speech.lexicon\'s "en" has an empty word: write the word as lines write it',
+        )
+      }),
+  )
+
+  it.effect(
+    "keeps the key of a take with no pronounced word, and says a line again when its word's pronunciation changes",
+    () =>
+      Effect.gen(function* () {
+        const timeline = Film.shot(Black, Effect.asVoid(Narrador.say("El shadow.")))
+        const cast = Narrador.toLayer(reader([], { language: "es" }))
+        const plain = yield* Film.layout(timeline).pipe(Effect.provide(cast))
+        const withLexicon = yield* Film.layout(timeline).pipe(Effect.provide([lexicon, cast]))
+        const other = yield* Film.layout(timeline).pipe(
+          Effect.provide([Speech.lexicon({ es: { shadow: { alias: "shádo" } } }), cast]),
+        )
+        expect(plain.timing.lines[0]?.take).toBe(JSON.stringify(["film/Narrador", "El shadow.", null]))
+        expect(new Set([plain, withLexicon, other].map(({ timing }) => timing.lines[0]?.take)).size).toBe(3)
+      }),
+  )
+})
+
+describe("A line that ends on a mark", () => {
+  const spans = (layout: { readonly timing: Film.Timing }) =>
+    layout.timing.lines.map(({ start, end }) => [
+      Number(Moment.toSeconds(start).toFixed(3)),
+      Number(Moment.toSeconds(end).toFixed(3)),
+    ])
+  const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
+  // "Twenty letters here." is a take of 2 s: takeOf says ten characters a second.
+  const said = (
+    end: Speech.Voice.SayOptions["end"],
+    voice: Speech.Voice.Implementation | Speech.Voice.Implementation<"speed"> = fake([]),
+  ) =>
+    Film.layout(Film.shot(Black, Effect.asVoid(Narrator.say("Twenty letters here.", { end })))).pipe(
+      Effect.provide(Narrator.toLayer(voice)),
+    )
+  // A voice whose takes are kept whole, each with half a second of quiet after it.
+  const trailing: Speech.Voice.Implementation = {
+    trim: false,
+    speak: (lines) =>
+      Effect.sync(() =>
+        lines.map(({ text }) => {
+          const samples = (24_000 * text.length) / 10
+          const tone = stereoPcm16(24_000, samples + 12_000)
+          for (let i = 0; i < samples; i++) tone.write(i, 8000, 8000)
+          return tone.bytes
+        }),
+      ),
+  }
+
+  it.effect("starts it as long before the mark as its take lasts, as its voice said it, and waits for the mark", () =>
+    Effect.gen(function* () {
+      const natural = yield* said(undefined)
+      expect(spans(natural)).toEqual([[0, 2]])
+      const placed = yield* said(at(3))
+      expect(spans(placed)).toEqual([[1, 3]])
+      expect(placed.timing.lines[0]?.playbackSpeed).toBeUndefined()
+      // The shot that says it lasts until the mark.
+      expect(Moment.toSeconds(placed.timing.shots[0]?.end ?? Moment.zero)).toBe(3)
+      // Its end is its last sound: the quiet after a take isn't part of what lands on the mark.
+      expect(spans(yield* said(undefined, trailing))).toEqual([[0, 2.5]])
+      expect(spans(yield* said(at(3), trailing))).toEqual([[1, 3]])
+    }),
+  )
+
+  for (const unavailable of [false, true]) {
+    it.effect(`never asks a discarded ${unavailable ? "unavailable" : "metered"} voice to speak`, () =>
+      Effect.gen(function* () {
+        const asked: Array<ReadonlyArray<string>> = []
+        const charged: Array<ReadonlyArray<string>> = []
+        const timeline = Film.shot(
+          Black,
+          Effect.gen(function* () {
+            // The first estimate is 0.8 s. The recording lasts only 0.4 s.
+            const take = yield* Narrator.take("Cut.")
+            if (Duration.toSeconds(take.length) > 0.5) yield* Fox.say("Fallback")
+            else yield* take.say()
+            yield* Narrator.say("Cut.")
+          }),
+        )
+        const fallback = unavailable
+          ? Fox.toLayer({ speak: () => Effect.fail(new Speech.SpeechError({ message: "unavailable" })) })
+          : Fox.toLayer(fake(charged))
+        const layout = yield* Film.layout(timeline).pipe(Effect.provide([Narrator.toLayer(fake(asked)), fallback]))
+        expect(spans(layout)).toEqual([
+          [0, 0.4],
+          [0.4, 0.8],
+        ])
+        expect(asked).toEqual([["Cut."]])
+        expect(charged).toEqual([])
+      }),
+    )
+  }
+
+  it.effect("removes a line stopped before its scheduled start", () =>
+    Effect.gen(function* () {
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          const line = yield* Narrator.say("Cut.", { end: at(10), wait: false })
+          yield* Effect.sleep("1 second")
+          yield* line.stop
+          yield* Effect.sleep("1 second")
+        }),
+      )
+      const { timing } = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(timing.problems).toEqual([])
+      expect(timing.lines).toEqual([])
+    }),
+  )
+
+  it.effect("lands two voices on one mark, neither waiting for the other", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const count = yield* Narrator.say("Twenty letters here.", { end: at(4), wait: false })
+            expect(Moment.toSeconds(count.start)).toBe(2)
+            yield* Fox.say("Ten there.", { end: at(4) })
+          }),
+        ),
+      ).pipe(Effect.provide([Narrator.toLayer(fake([])), Fox.toLayer(fake([]))]))
+      expect(spans(layout)).toEqual([
+        [2, 4],
+        [3, 4],
+      ])
+      expect(layout.timing.problems).toEqual([])
+    }),
+  )
+
+  it.effect("measures once, lands on the first bar with room and reuses the original after retiming", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("Twenty letters here.")
+            const hit = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.spokenLength))
+            yield* take.say({ end: hit.at })
+            const slow = yield* take.speed(0.8)
+            yield* slow.say({ caption: "Slowly." })
+            const fast = yield* slow.fit("1.8 seconds")
+            yield* fast.say({ end: at(7) })
+            yield* take.say({ caption: false })
+          }),
+        ),
+      ).pipe(Effect.provide([Narrator.toLayer(fake(asked)), Tempo.layer({ bpm: 120 })]))
+      expect(asked).toEqual([["Twenty letters here."]])
+      expect(spans(layout)).toEqual([
+        [0, 2],
+        [2, 4.5],
+        [5.2, 7],
+        [7, 9],
+      ])
+      const [first, slow, fast, last] = layout.timing.lines
+      expect(slow?.playbackSpeed).toBe(0.8)
+      expect(slow?.caption).toBe("Slowly.")
+      expect(fast?.playbackSpeed).toBeCloseTo(2 / 1.8)
+      expect(first?.take).toEqual(last?.take)
+      expect(last?.caption).toBeUndefined()
+      expect(layout.takes.size).toBe(3)
+    }),
+  )
+
+  it.effect("measures ordinary playback separately from the last sound", () =>
+    Effect.gen(function* () {
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          const take = yield* Narrator.take("Twenty letters here.")
+          expect(Duration.toSeconds(take.length)).toBe(2.5)
+          expect(Duration.toSeconds(take.spokenLength)).toBe(2)
+          yield* take.say()
+          yield* take.say({ end: at(4.5) })
+        }),
+      )
+      expect(spans(yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(trailing))))).toEqual([
+        [0, 2.5],
+        [2.5, 4.5],
+      ])
+    }),
+  )
+
+  it.effect("keeps the full pause when it fits, trims it before changing speed and measures both lengths", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("Twenty letters here.")
+            const fits = yield* take.fit("3 seconds")
+            expect(fits).toBe(take)
+            yield* Effect.sleep(take.spokenLength)
+            yield* Effect.sleep(take.length)
+            yield* fits.say()
+            const shorter = yield* take.fit("2.2 seconds")
+            yield* shorter.say()
+            const fastest = yield* take.fit("1.6 seconds")
+            yield* fastest.say()
+          }),
+        ),
+      ).pipe(Effect.provide(Narrator.toLayer(trailing)))
+      expect(spans(layout)).toEqual([
+        [4.5, 7],
+        [7, 9.2],
+        [9.2, 10.8],
+      ])
+      expect(layout.timing.lines.map((line) => line.playbackSpeed)).toEqual([undefined, undefined, 1.25])
+    }),
+  )
+
+  it.effect("makes progress through more than eight successive measurements", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          for (let i = 0; i < 10; i++) {
+            const take = yield* Narrator.take(String(i))
+            expect(Duration.toSeconds(take.length)).toBe(0.1)
+            yield* take.say()
+          }
+        }),
+      )
+      const layout = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked))))
+      expect(asked.flat()).toEqual(Array.from({ length: 10 }, (_, i) => String(i)))
+      expect(seconds(layout.timing.end)).toBe(1)
+    }),
+  )
+
+  it.effect("keeps a measurement without playing it and uses it to place a different line", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("OneLongWord")
+            yield* Narrator.say("Ten there.", { end: Moment.add(yield* Film.now, take.spokenLength) })
+          }),
+        ),
+      ).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(layout.takes.size).toBe(2)
+      expect(spans(layout)).toEqual([[0.1, 1.1]])
+    }),
+  )
+
+  it.effect("composes adjustments without double processing or exceeding the original speed limit", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            const take = yield* Narrator.take("Twenty letters here.")
+            const slower = yield* take.speed(0.8)
+            const normal = yield* slower.speed(1.25)
+            yield* normal.say()
+            const quick = yield* take.speed(1.25)
+            yield* quick.say()
+            yield* (yield* take.fit("1.6 seconds")).say()
+          }),
+        ),
+      ).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(spans(layout)).toEqual([
+        [0, 2],
+        [2, 3.6],
+        [3.6, 5.2],
+      ])
+      expect(layout.takes.size).toBe(2)
+      expect(layout.timing.lines[1]?.take).toBe(layout.timing.lines[2]?.take)
+    }),
+  )
+
+  it.effect("rejects invalid marks, spans and cumulative speeds with a typed error", () =>
+    Effect.gen(function* () {
+      const refuse = (change: (take: Speech.Voice.Take) => Effect.Effect<Speech.Voice.Take, Film.InvalidValueError>) =>
+        Film.layout(Film.shot(Black, Effect.flatMap(Narrator.take("Twenty letters here."), change))).pipe(
+          Effect.provide(Narrator.toLayer(fake([]))),
+          Effect.flip,
+          Effect.map(({ reason }) => reason),
+        )
+      expect(yield* refuse((t) => t.fit("1.5 seconds"))).toMatchObject({
+        _tag: "InvalidValueError",
+        what: "line",
+        detail: expect.stringContaining("exceed 1.25"),
+      })
+      expect(yield* refuse((t) => t.fit("0 seconds"))).toMatchObject({
+        detail: expect.stringContaining("positive finite"),
+      })
+      for (const rate of [0, 0.7, 1.26, Number.NaN, Infinity]) {
+        expect(yield* refuse((t) => t.speed(rate))).toMatchObject({ detail: expect.stringContaining("combined speed") })
+      }
+      expect(yield* refuse((t) => Effect.flatMap(t.speed(1.2), (f) => f.speed(1.1)))).toMatchObject({
+        detail: expect.stringContaining("combined speed"),
+      })
+      expect((yield* Effect.flip(said(at(1.5)))).message).toContain("start 0.5 s before now")
+      expect((yield* Effect.flip(said(Moment.zero))).message).toContain("isn't after now")
+    }),
+  )
+
+  it.effect("uses the declared pronunciation when a cast has no language and keeps ordinary letters", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          const take = yield* Narrator.take(["Hello ", Speech.word("Joe", { alias: "garçon" }), "."])
+          yield* take.say()
+          yield* take.say()
+        }),
+      )
+      const layout = yield* Film.layout(timeline).pipe(
+        Effect.provide([Speech.lexicon({ es: { AWS: { alias: "otro" } } }), Narrator.toLayer(fake(asked))]),
+      )
+      expect(asked).toEqual([["Hello garçon."]])
+      expect(layout.timing.lines.map((line) => line.caption)).toEqual(["Hello Joe.", "Hello Joe."])
+    }),
+  )
+})
+
+export const takeTypes = (take: Speech.Voice.Take) => {
+  const options = { speed: 1.1, gain: 1, end: at(2), direction: "whisper" }
+  return [
+    // @ts-expect-error placement options are separate from synthesis
+    Ghost.take("Boo.", options),
+    // @ts-expect-error prepared audio cannot be redirected
+    take.say(options),
+    // @ts-expect-error the deadline is a moment, never an implicit speed adjustment
+    Narrator.say("Hello.", { end: { by: at(2) } }),
+    // @ts-expect-error a span must carry its unit
+    take.fit(2),
+    Ghost.take("Boo.", { direction: "whisper" }),
+  ]
+}
+
+// A line is a string, or its parts, among them a word said as it says.
+export const parted = Narrador.say(["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."])
+// @ts-expect-error a pronunciation is an alias or an IPA, not a bare string
+export const bare = Speech.word("Portcullis", "pɔːtˈkʌlɪs")
+
+// A voice whose lines are directed is cast only with what takes a direction.
+// @ts-expect-error an engine that acts only an intensity doesn't play a voice whose lines are directed
+export const undirected = Ghost.toLayer(actor([]))
+// @ts-expect-error Villain's lines aren't directed
+export const undirectedLine = Villain.say("Die.", { direction: "whispering" })
 
 // Chatterbox acts an intensity, for its cast and for each line, and copies a voice from a recording.
 export const chatterbox = Villain.toLayer(

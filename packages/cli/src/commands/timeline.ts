@@ -27,6 +27,11 @@ interface Scheduled {
   readonly group?: string
   readonly speaker?: string
   readonly caption?: string
+  /** What its voice was given to say, when a pronounced word made it other than what's written. */
+  readonly said?: string
+  readonly pronounced?: Film.Spoken["pronounced"]
+  /** Playback speed relative to the original voice recording. */
+  readonly playbackSpeed?: number
   readonly source: string
   /** The nest placements it comes through, as `intro #0 / phone #1`, when it's a nest's. */
   readonly nest?: string
@@ -52,6 +57,9 @@ const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Sp
       : {
           source: placed.voice,
           caption: placed.caption ?? placed.text,
+          ...(placed.pronounced === undefined ? {} : { pronounced: placed.pronounced }),
+          ...(placed.said === undefined ? {} : { said: placed.said }),
+          ...(placed.playbackSpeed === undefined ? {} : { playbackSpeed: placed.playbackSpeed }),
           ...(placed.speaker === undefined ? {} : { speaker: placed.speaker }),
         }),
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
@@ -336,7 +344,17 @@ export const timeline = Command.make(
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
             const through = clip.group === undefined ? "" : ` · through ${clip.group}`
             const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
-            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${through}${nested}` }
+            const readings = clip.pronounced?.map(({ word, ipa, alias }) =>
+              ipa === undefined ? `${word} → alias "${alias}"` : `${word} → IPA /${ipa}/`,
+            )
+            const said = readings?.length ? ` · ${readings.join(", ")}` : ""
+            const playbackSpeed =
+              clip.playbackSpeed === undefined ? "" : ` · ${clip.playbackSpeed.toFixed(2)}× playback speed, pitch kept`
+            return {
+              ...clip,
+              kind: clip.role,
+              text: `${who}${clip.caption ?? clip.source}${said}${playbackSpeed}${through}${nested}`,
+            }
           }),
           ...dialogueGaps.map((gap) => ({ ...gap, kind: "gap", text: describeGap(gap) })),
         ]
