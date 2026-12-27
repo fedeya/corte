@@ -168,6 +168,7 @@ impl Context {
         &self,
         image: &ProtocolObject<dyn MTLTexture>,
         queue: &ProtocolObject<dyn MTLCommandQueue>,
+        linear: bool,
     ) -> Result<skia_safe::Image> {
         use objc2_metal::{MTLCommandQueue, MTLResource};
         use skia_safe::gpu::{Mipmapped, SurfaceOrigin, mtl};
@@ -192,9 +193,9 @@ impl Context {
                 &mut self.0.direct.borrow_mut(),
                 &texture,
                 SurfaceOrigin::TopLeft,
-                ColorType::RGBA8888,
+                if linear { ColorType::RGBAF16 } else { ColorType::RGBA8888 },
                 AlphaType::Premul,
-                None,
+                linear.then(skia_safe::ColorSpace::new_srgb_linear),
             )
             .context("Skia could not sample the Space texture")
         })

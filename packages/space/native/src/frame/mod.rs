@@ -424,19 +424,20 @@ impl Stage {
             })
             .collect();
         self.render_with(width, height, exposures, &textures, |gpu, targets, shutter, scope| {
-            gpu.passes.straight.run(gpu, targets, shutter, scope, into)
+            gpu.passes.straight.run(gpu, targets, shutter, scope, into, crate::gpu::Output::Display)
         })
     }
 
-    /// Draws `frames` averaged into a fresh straight-RGBA buffer, accepting GPU or CPU textures.
-    pub fn render_cpu(&self, width: u32, height: u32, frames: &[PreparedFrame], frame_textures: &[NativeTexture<'_>]) -> Result<Vec<u8>> {
+    /// Draws `frames` averaged into a fresh straight sRGB8 or premultiplied linear RGBA16F buffer, accepting GPU or CPU textures.
+    pub fn render_cpu(&self, width: u32, height: u32, frames: &[PreparedFrame], frame_textures: &[NativeTexture<'_>], linear: bool) -> Result<Vec<u8>> {
         if width == 0 || height == 0 {
             return Err(failure("an empty picture"));
         }
         let exposures = parse_exposures(frames)?;
-        let mut into = vec![0u8; (width as usize) * (height as usize) * 4];
+        let output_format = crate::gpu::Output::for_layer(linear);
+        let mut into = vec![0u8; (width as usize) * (height as usize) * output_format.stride() as usize];
         self.render_with(width, height, &exposures, frame_textures, |gpu, targets, shutter, scope| {
-            gpu.passes.straight.run(gpu, targets, shutter, scope, &mut into)
+            gpu.passes.straight.run(gpu, targets, shutter, scope, &mut into, output_format)
         })?;
         Ok(into)
     }

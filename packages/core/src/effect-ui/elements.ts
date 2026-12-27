@@ -588,6 +588,10 @@ class Layer<Msg, R = never, D extends LayoutMode = undefined> extends Group<Msg,
    * with `sampling: "pixelated"` for hard squares. Set `antialias: false` to turn off the default
    * smoothing of 2D shapes and text inside the layer. Nested layers and 3D worlds each have their
    * own `antialias` setting.
+   *
+   * Use `linear: {}` for linear light or `linear: { exposure: -1, tone: "agx" }` to
+   * halve the mixed light before one curve. Keep camera exposure on each Space view,
+   * move its tone here and use normal or plus inside. Put filters and titles outside.
    */
   override style<This, R2 = never>(
     this: This,

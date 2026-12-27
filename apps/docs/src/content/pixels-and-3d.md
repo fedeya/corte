@@ -2900,6 +2900,41 @@ export const sunset: Pick<Space.World, "light" | "tone" | "exposure"> = {
 
 A mesh's own `colors` and a glTF's colors are linear light already, as glTF says; an OBJ file's vertex colors are sRGB, as three.js reads them.
 
+### Mix light from several cameras
+
+For a dissolve or a second image adding a glint, put the images in one `h.layer` with `linear`. Space hands it light before clipping or applying a curve. SDR images and paints contribute their decoded sRGB colors. A white at eight times normal intensity faded to one eighth over black still reaches white.
+
+```ts
+import { Space, Video } from "corte-video"
+
+const Glint = Space.view({
+  name: "Glint",
+  view: h => h.world.camera({ position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "perspective", fov: 42 } })
+    .environment({ exposure: 1 })
+    .children(h.sphere.material({ color: "#FFE4AC", unlit: true, emission: 3 })),
+})
+
+export const Product = Video.view({
+  name: "Product",
+  view: h => {
+    const size = { width: 640, height: 480 }
+    const image = h.layer.geometry(size)
+      .style({ fill: "#102030", linear: { exposure: -1, tone: "agx" } })
+      .children(
+        h.rect.geometry(size).style({ fill: "#BD8142", opacity: 0.5 }),
+        h.space(Glint(h, {})).geometry(size).style({ blend: "plus", opacity: 0.25 }),
+      )
+    return h.group(image, h.label.style({ fill: "#FFFFFF", fontSize: 32 }).children("Gold"))
+  },
+})
+```
+
+Each Space camera keeps its exposure per shutter sample. Its averaged image joins the other children in premultiplied linear Rec.709 light (D65). Normal draws over. `plus` adds light even above white and adds alpha up to one. Fade a child for a linear dissolve. The layer's own fill and stroke mix with the children. Its opacity, blend, blur, shadow and color adjustments apply to the finished sRGB image in the parent, where the title above keeps its white. For an exact background color, paint it behind the layer in the parent.
+
+`linear: {}` uses zero stops and no curve. After mixing, `exposure` (−16 to 16 finite stops) scales light, then `tone` applies AgX or Neutral once to straight color. Neither changes alpha. The layer returns SDR, as do MP4 and MOV. Omit `linear` to keep ordinary composition. A later `.style({ linear: … })` replaces that entire setting, so repeat any exposure you want to keep.
+
+Nested ordinary layers share the mix. Set `linear` only on the outer one and move any camera `tone` there. Put SDR filters on a surrounding layer. Inside the mix, a blur or shadow can clip even the original highlights on CPU. Keep these effects, color adjustments, deformation, other blend modes and `Video.shutter` outside. Transitions between finished shots still see SDR. A Space shutter still samples each camera separately. For moving coverage, mixing two averaged images can differ from averaging the composite.
+
 ### Textures and screens
 
 Give a material a `texture`: a picture made in code with straight RGBA, an image file named with `Assets.image`, or a video drawing. White surfaces show the original colors. A `color` tints the image. Clear parts are holes, so a sprite on a card casts its own shadow. A PNG, a JPEG, a WebP or a GIF paints a surface. An SVG has no pixels of its own: draw it with `h.image` in a video drawing.

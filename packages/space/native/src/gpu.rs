@@ -26,6 +26,34 @@ pub(crate) const LAYER_DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Fl
 pub(crate) const FOCUS_REACH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The format and row length must agree on both output paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+    Display,
+    Linear,
+}
+
+impl Output {
+    pub(crate) fn for_layer(linear: bool) -> Self {
+        if linear { Self::Linear } else { Self::Display }
+    }
+
+    pub(crate) fn format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Display => OUT,
+            Self::Linear => COLOR,
+        }
+    }
+
+    pub(crate) fn stride(self) -> u32 {
+        match self {
+            Self::Display => 4,
+            Self::Linear => 8,
+        }
+    }
+}
+
 /// Where the sky's lighting bindings start in the frame group.
 pub(crate) const FRAME_SKY: u32 = 7;
 /// Where the frame binds how much light from all round reaches each pixel, for the solid things.

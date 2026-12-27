@@ -12,6 +12,7 @@ use crate::targets::Targets;
 
 pub(super) struct Straight {
     pipeline: wgpu::RenderPipeline,
+    linear: wgpu::RenderPipeline,
     #[cfg(target_os = "macos")]
     premul: wgpu::RenderPipeline,
 }
@@ -20,13 +21,14 @@ impl Straight {
     pub(super) fn new(kit: &Kit) -> Self {
         let shader = include_str!("straight.wgsl");
         Straight {
+            linear: kit.pass("linear", shader, "fs_linear", 1, crate::gpu::COLOR),
             pipeline: kit.pass("straight", shader, "fs_straight", 1, OUT),
             #[cfg(target_os = "macos")]
             premul: kit.pass("premultiplied", shader, "fs_premul", 1, OUT),
         }
     }
 
-    /// Encodes the picture to straight sRGB bytes in the output texture.
+    /// Writes the selected representation in the output texture.
     fn encode(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, view: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline) -> wgpu::CommandEncoder {
         let device = &gpu.device;
         let (width, height) = (targets.size.width, targets.size.height);
@@ -61,16 +63,17 @@ impl Straight {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn encode_premul(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, view: &wgpu::TextureView) -> wgpu::CommandEncoder {
-        self.encode(gpu, targets, shutter, view, &self.premul)
+    pub(super) fn encode_premul(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, view: &wgpu::TextureView, format: crate::gpu::Output) -> wgpu::CommandEncoder {
+        self.encode(gpu, targets, shutter, view, if format == crate::gpu::Output::Linear { &self.linear } else { &self.premul })
     }
 
-    /// The picture of `shutter` in `targets` as straight RGBA in `into`, once the GPU has drawn
+    /// The picture of `shutter` in `targets` in `into`, once the GPU has drawn
     /// it with no error in `scope`.
-    pub(super) fn run(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, scope: wgpu::ErrorScopeGuard, into: &mut [u8]) -> Result<()> {
+    pub(super) fn run(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, scope: wgpu::ErrorScopeGuard, into: &mut [u8], format: crate::gpu::Output) -> Result<()> {
         let (width, height) = (targets.size.width, targets.size.height);
-        let readback = targets.readback(&gpu.device);
-        let mut encoder = self.encode(gpu, targets, shutter, &readback.view, &self.pipeline);
+        let readback = targets.readback(&gpu.device, format);
+        let stride = format.stride();
+        let mut encoder = self.encode(gpu, targets, shutter, &readback.view, if format == crate::gpu::Output::Linear { &self.linear } else { &self.pipeline });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &readback.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
@@ -91,11 +94,11 @@ impl Straight {
         receiver.recv().map_err(failure)?.map_err(failure)?;
         super::timing::record(|work| {
             work.readback_wait_ms += waiting.elapsed().as_secs_f64() * 1e3;
-            work.readback_bytes += u64::from(width) * u64::from(height) * 4;
+            work.readback_bytes += u64::from(width) * u64::from(height) * u64::from(stride);
         });
         {
             let mapped = slice.get_mapped_range().map_err(failure)?;
-            let row = (width * 4) as usize;
+            let row = (width * stride) as usize;
             for y in 0..height as usize {
                 let from = y * readback.row as usize;
                 into[y * row..(y + 1) * row].copy_from_slice(&mapped[from..from + row]);

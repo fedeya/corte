@@ -94,3 +94,14 @@ fn fs_premul(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let bytes = round(straight(position) * 255.0);
   return vec4<f32>(bytes.rgb * bytes.a / (255.0 * 255.0), bytes.a / 255.0);
 }
+
+// Keep coverage premultiplied for filtering and compositing. When exposures
+// varied, resolve already applied their gains and output_stops is zero.
+@fragment
+fn fs_linear(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+  let c = textureLoad(picture_map, vec2<i32>(position.xy), 0);
+  if (c.a <= 0.0) {
+    return vec4<f32>(0.0);
+  }
+  return vec4<f32>(clamp(c.rgb * exp2(frame.exposure), vec3<f32>(0.0), vec3<f32>(65504.0)), min(c.a, 1.0));
+}

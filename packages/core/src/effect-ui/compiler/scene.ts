@@ -30,7 +30,7 @@ interface Frame extends Drawing {
 }
 
 /** What a layer's style sets about its pixels, which its node keeps as its `layer`. */
-const layerKeys = ["resolution", "antialias", "sampling", "filters"] as const
+const layerKeys = ["resolution", "antialias", "sampling", "filters", "linear"] as const
 
 /** A layer's fields: a group's, with how its pixels are drawn apart, as its `layer`. */
 const layerFields = (fields: object, composite: unknown) => {

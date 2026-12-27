@@ -237,6 +237,7 @@ type Group = Omit<Drawn.Group, "children" | "mask"> & {
 }
 type RasterLayer = {
   readonly _tag: "Layer"
+  readonly linear?: Drawn.Layer["linear"]
   readonly image: Image
   readonly columns: number
   readonly rows: number
@@ -548,7 +549,10 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
             case "Pixels": {
               const found = layers.get(path)
               if (found !== undefined && "hidden" in found) return Effect.succeed(empty)
-              const layer = found !== undefined && "href" in found ? found : undefined
+              // A leaf with blend or transform shares its wrapper's path. Let the leaf
+              // bind its own native command, including Space's floating-point output.
+              const layer =
+                found !== undefined && "href" in found && !(node._tag === "Group" && node.same) ? found : undefined
               const image: Image | undefined =
                 layer === undefined ? undefined : { ...layer, _tag: "Image", fit: "fill" }
               const native = image === undefined ? undefined : nativeDraws.get(image.href)
@@ -607,6 +611,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                       ? image
                       : {
                           _tag: "Layer",
+                          linear: node.layer?.linear,
                           image,
                           columns: native.frame.width,
                           rows: native.frame.height,

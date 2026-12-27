@@ -6,7 +6,7 @@ use napi::bindgen_prelude::Result;
 
 use crate::failure;
 use crate::frame::{PathPlan, Paths};
-use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, FOCUS_REACH, LAYER_DEPTHS, NORMAL, OUT, SINGLE};
+use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, FOCUS_REACH, LAYER_DEPTHS, NORMAL, Output, SINGLE};
 
 /// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -263,7 +263,7 @@ pub(crate) struct Targets {
     pub(crate) sun: wgpu::TextureView,
     pub(crate) lamp_maps: wgpu::TextureView,
     pub(crate) lamp_layers: Vec<wgpu::TextureView>,
-    readback: OnceLock<Readback>,
+    readback: [OnceLock<Readback>; 2],
     /// What occlusion reads, when a world drawn on these targets has it.
     pub(crate) layers: Option<Layers>,
     /// What the groups that reflect what's round them see, when a world drawn on these has them.
@@ -410,16 +410,16 @@ impl Targets {
         self.size.estimated_bytes() + self.extra.as_ref().map_or(0, |view| view.size.estimated_bytes())
     }
 
-    pub(crate) fn readback(&self, device: &wgpu::Device) -> &Readback {
-        self.readback.get_or_init(|| {
-            let row = (self.size.width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    pub(crate) fn readback(&self, device: &wgpu::Device, format: Output) -> &Readback {
+        self.readback[format as usize].get_or_init(|| {
+            let row = (self.size.width * format.stride()).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("out"),
                 size: wgpu::Extent3d { width: self.size.width, height: self.size.height, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: OUT,
+                format: format.format(),
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
@@ -507,7 +507,7 @@ impl Targets {
             sun,
             lamp_maps,
             lamp_layers,
-            readback: OnceLock::new(),
+            readback: Default::default(),
             layers: size.occlusion.map(|layer| Layers::new(device, size, layer)),
         }
     }

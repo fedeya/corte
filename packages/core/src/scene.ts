@@ -1190,6 +1190,12 @@ const FilterSchema = Schema.Struct({
 export const Filter = FilterSchema
 export type Filter = typeof FilterSchema.Type
 
+const linearOperation = (filter: Filter | undefined, average: boolean) => {
+  if (filter) return `Move filter "${filter.filter}" to a layer outside the linear layer`
+  if (average) return "Move Video.shutter outside the linear layer or use shutter on each Space camera"
+  return undefined
+}
+
 /**
  * Draws a group to pixels of its own before it joins the frame, as a precomposition does: a layer
  * at `resolution` 1/3 has a third of the frame's pixels across, which `sampling: "pixelated"`
@@ -1201,6 +1207,21 @@ export type Filter = typeof FilterSchema.Type
  * @category groups
  */
 export const Layer = Schema.Struct({
+  /**
+   * Mix the children in linear Rec.709 light, retaining Space highlights until this layer
+   * returns to sRGB. With `{}` there is no curve and zero exposure adjustment. Fade children
+   * inside the layer. Its fill and stroke enter the mix. Its own opacity, blend, blur, shadow
+   * and color adjustments apply afterwards. Put filters on a surrounding layer.
+   * A later style call replaces the whole linear setting. Leave out to mix as usual.
+   */
+  linear: Schema.optionalKey(
+    Schema.Struct({
+      /** Stops after mixing, from −16 to 16. One stop doubles light without changing alpha. */
+      exposure: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -16, maximum: 16 }))),
+      /** Apply one camera curve to the whole mix. Omit tone on cameras inside. */
+      tone: Schema.optionalKey(Schema.Literals(["agx", "neutral"])),
+    }),
+  ),
   /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
   resolution: Schema.optional(Unit),
   /**
@@ -1211,11 +1232,15 @@ export const Layer = Schema.Struct({
   antialias: Schema.optional(Schema.Boolean),
   /** How its pixels are scaled back up to the frame: `smooth`, the default, or `pixelated`, hard squares. */
   sampling: Schema.optional(Sampling),
-  /** What happens to the layer's pixels once they're drawn, in order. */
+  /** SDR filters in order. Keep these on a layer outside a linear mix. */
   filters: Schema.optional(Schema.Array(Filter)),
   /** Draws each child as a separate exposure and averages their pixels in linear light before filtering. */
   composite: Schema.optional(Schema.Literal("average")),
-})
+}).check(
+  Schema.makeFilter((layer) =>
+    layer.linear ? (linearOperation(layer.filters?.[0], layer.composite === "average") ?? true) : true,
+  ),
+)
 export type Layer = typeof Layer.Type
 
 // --- Nodes -----------------------------------------------------------------------------------------
@@ -1674,6 +1699,33 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
   (fields: Omit<Pixels, "_tag">): Pixels => ({ ...fields, _tag: "Pixels" }),
 )
 
+// The layer's own group effects run in its parent. Only its contents share
+// this working space. A texture input has a raster of its own.
+const linearConflict = (children: ReadonlyArray<Node>, layer?: Layer): string | undefined => {
+  const conflict = layer && linearOperation(layer.filters?.[0], layer.composite === "average")
+  if (conflict) return conflict
+  for (const [index, child] of children.entries()) {
+    const where = `children[${index}] ${child.key ?? child._tag}`
+    const blend = child._tag === "Instances" ? child.blendCopies : undefined
+    for (const mode of [child.blend, blend]) {
+      if (mode && mode !== "normal" && mode !== "plus") {
+        return `${where}: move blend "${mode}" outside the linear layer or use normal or plus`
+      }
+    }
+    // Skia's raster filters clip even the source of a drop shadow.
+    const effect = child.shadow ? "shadow" : child.blur ? "blur" : undefined
+    if (effect) return `${where}: ${effect} clips highlights on CPU. Apply it to the outer linear layer instead`
+    if (child.color) return `${where}: move color adjustments outside the linear layer`
+    if (child._tag === "Group") {
+      if (child.layer?.linear) return `${where}: keep linear only on the outer layer`
+      if (child.deformation) return `${where}: move deformation outside the linear layer`
+      const issue = linearConflict(child.children, child.layer) ?? (child.mask && linearConflict(child.mask))
+      if (issue) return `${where} › ${issue}`
+    }
+  }
+  return undefined
+}
+
 const GroupSchema = Schema.TaggedStruct("Group", {
   /** Maps this group's content to its size. Its parent clips the viewport. */
   framing: Schema.optional(Framing),
@@ -1699,6 +1751,7 @@ const GroupSchema = Schema.TaggedStruct("Group", {
   children: Schema.Array(Child),
 }).check(
   placedOnce,
+  Schema.makeFilter(({ layer, children }) => (layer?.linear ? (linearConflict(children) ?? true) : true)),
   Schema.makeFilter(({ inputs, layer }) => {
     if (!inputs?.length) return true
     const seen = new Set<string>()
