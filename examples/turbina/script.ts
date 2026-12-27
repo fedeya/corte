@@ -13,7 +13,7 @@ import { drop } from "./timeline.ts"
 // shot and nothing after it drifts. The narrator is a British nature documentary; the fox is from
 // round here; Spot says one thing, synthesized like the rest of her.
 
-export class Narrator extends Speech.Voice<Narrator>()("turbina/Narrator", { speaker: "NARRATOR" }) {}
+export class Narrator extends Speech.Voice<Narrator>()("turbina/Narrator", { speaker: "NARRATOR", acts: ["speed"] }) {}
 export class Fox extends Speech.Voice<Fox>()("turbina/Fox", { speaker: "FOX" }) {}
 export class Cow extends Speech.Voice<Cow>()("turbina/Cow", { speaker: "SPOT" }) {}
 

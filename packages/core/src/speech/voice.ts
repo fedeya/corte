@@ -14,6 +14,8 @@ import {
   checkWords,
   isWord,
   joinText,
+  languageTag,
+  wordsFor,
   Lexicon,
   type Part,
   pronounce,
@@ -27,6 +29,19 @@ import {
 // casts it, before film time starts. `say` places a line in film time and waits for it; the layout
 // asks the voice for the takes it doesn't have between runs, and runs the timeline again with them.
 
+// Keep Implementation invariant so a conditional cannot widen a less capable
+// engine to a more capable one. The service stores just the fields after casting.
+type EngineOf<Can extends Voice.Acting> = Readonly<Voice.Implementation<Can, unknown>>
+
+// Inferring Can from a union alone gives the controls of either cast.
+// Check each alternative before combining the missing controls.
+type Missing<Acts extends Voice.Acting, Build> =
+  Build extends Effect.Effect<infer Engine, unknown, unknown>
+    ? Missing<Acts, Engine>
+    : Build extends Voice.Implementation<infer Can, unknown>
+      ? Exclude<Acts, Can>
+      : never
+
 /**
  * A voice of a film, a role cast by a Layer: what its class makes, as `Command.Service` makes a
  * Command's.
@@ -34,11 +49,11 @@ import {
  * @category voices
  */
 export interface Voice<in out Self, in out Key extends string, in out Acts extends Voice.Acting = never>
-  extends Context.ServiceClass<Self, Key, Voice.Implementation<Voice.Acting, unknown>>, VoiceStrip {
+  extends Context.ServiceClass<Self, Key, EngineOf<Voice.Acting>>, VoiceStrip {
   readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
-  /** What its lines ask of whoever plays it, beyond their words and pace: `"intensity"`, `"direction"`. */
+  /** What its lines ask of whoever plays it, beyond their words: `"intensity"`, `"direction"`, `"speed"`. */
   readonly acts: ReadonlyArray<Acts>
   /**
    * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
@@ -48,7 +63,7 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
    * `Film.InvalidValueError`, and nothing is said. The line is a string, or its parts, among them a
    * `Speech.word` said as it says: `["Welcome to ", Speech.word("Portcullis", { ipa: "pɔːtˈkʌlɪs" }), "."]`.
    */
-  say<const O extends ExactOptions<Voice.SayOptions & Pick<Voice.Acted, Acts>, O>>(
+  say<const O extends ExactOptions<Voice.SayOptions<Acts>, O>>(
     text: string | ReadonlyArray<string | Word>,
     options?: O,
   ): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
@@ -66,10 +81,10 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
    * built once, before film time starts. What plays it acts what the voice `acts`, or it doesn't
    * compile: the error names what it can't act.
    */
-  toLayer<const Can extends Voice.Acting = never, E = never, R = never>(
-    build:
-      | (Voice.Implementation<Can, unknown> & Voice.CanPlay<Acts, Can>)
-      | Effect.Effect<Voice.Implementation<Can, unknown> & Voice.CanPlay<Acts, Can>, E, R>,
+  toLayer<const Can extends Voice.Acting = never, E = never, R = never, const Build = unknown>(
+    build: Build &
+      Voice.CanPlay<Acts, Exclude<Can, Missing<Acts, Build>>> &
+      (EngineOf<Can> | Effect.Effect<EngineOf<Can>, E, R>),
   ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>>
 }
 
@@ -80,11 +95,13 @@ export interface Voice<in out Self, in out Key extends string, in out Acts exten
  */
 export declare namespace Voice {
   /**
-   * How a line is acted, beyond its words and pace, by whoever plays a voice that `acts` it.
+   * How a line is acted, beyond its words, by whoever plays a voice that `acts` it.
    *
    * @category voices
    */
   export interface Acted {
+    /** Synthesis pace. 1 is the voice's own pace. Above 1 asks the engine to speak faster. */
+    readonly speed?: number | undefined
     /**
      * How much it acts, from 0, flat, through 1, the voice's own way, to 2, the most it gives: a
      * shout, a sob. A line's own wins over its cast's.
@@ -123,8 +140,6 @@ export declare namespace Voice {
      * An engine that reads phonemes says a word's `ipa`; another reads `text`.
      */
     readonly parts?: ReadonlyArray<string | Word>
-    /** Its pace, when the line sets one: 1 is the voice's own, above is faster. */
-    readonly speed?: number
   } & { readonly [Act in Acts]?: NonNullable<Acted[Act]> }
 
   /**
@@ -140,11 +155,11 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export interface Implementation<Acts extends Acting = never, E = never> {
-    /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
+  export interface Implementation<in out Acts extends Acting = never, E = never> {
+    /** The language its lines are in, a BCP 47 tag: what `corte listen` hears them in. */
     readonly language?: string | undefined
     /**
-     * How it acts a line, for the type checker to cast it with: `["intensity"]`, `["direction"]`.
+     * How it acts a line, for the type checker to cast it with: `["intensity"]`, `["direction"]`, `["speed"]`.
      * None unless set.
      */
     readonly acts?: ReadonlyArray<Acts> | undefined
@@ -199,7 +214,7 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export interface SayOptions extends PlaybackOptions, TakeOptions {}
+  export type SayOptions<Acts extends Acting = never> = PlaybackOptions & TakeOptions<Acts>
 
   /**
    * What the engine is asked to perform. Its speed setting changes synthesis.
@@ -207,10 +222,7 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export type TakeOptions<Acts extends Acting = never> = Pick<Acted, Acts> & {
-    /** 1 is the voice's own pace. Above 1 asks the engine to speak faster. */
-    readonly speed?: number | undefined
-  }
+  export type TakeOptions<Acts extends Acting = never> = Pick<Acted, Acts>
 
   /**
    * A recording in this film. Preparing and transforming it take no film time.
@@ -220,9 +232,9 @@ export declare namespace Voice {
    */
   export interface Take {
     /** Time through the last sound, the room needed to land on an `end` mark. */
-    readonly length: Duration.Duration
+    readonly spokenLength: Duration.Duration
     /** Time including any trailing quiet, the duration of `say()` without a mark. */
-    readonly fullLength: Duration.Duration
+    readonly length: Duration.Duration
     /** Playback speed relative to the recording, including all adjustments. */
     readonly playbackSpeed: number
     /** Plays this take now or ending on a mark. */
@@ -310,7 +322,7 @@ export declare namespace Voice {
  * and the other changes act on it.
  *
  * `Narrator.say(text, options)` says a line now and waits until it's said; `wait: false` goes on
- * at once. Its options are `speed`, `caption` (what the captions show instead of its text, none
+ * at once. Its options are `speed` with `acts: ["speed"]`, `caption` (what the captions show instead of its text, none
  * with `false`), `intensity` and `direction` for a voice that acts them, and the mix's `gain`, `pan`, `fadeIn`,
  * `fadeOut`, `filters` and `through` (`Speech.Voice.SayOptions`). It returns `{ start, end, stop,
  * ended }` (`Speech.Voice.Said`): give the view `{ start, end }`, the marks it keys to, and keep
@@ -347,10 +359,11 @@ export declare namespace Voice {
  *
  * A voice whose lines are acted says so with `acts`: `["intensity"]` lets a line say how much, from
  * 0, flat, to 2, a shout; `["direction"]` lets it say how, in words, as a director gives an actor a
- * line reading, `{ direction: "whispering, terrified" }`. Either casts the voice only with what acts
- * it, so casting one that can't doesn't compile. Of the models `corte install speech` downloads,
+ * line reading, `{ direction: "whispering, terrified" }`. With `["speed"]`, a line can set the
+ * synthesis pace for Kokoro, Kitten, Supertonic or a compatible ElevenLabs model.
+ * TypeScript checks every requested control when casting the voice. Of the models `corte install speech` downloads,
  * Chatterbox acts an intensity (`Speech.model("chatterbox")`) and Qwen3-TTS a direction
- * (`Speech.model("qwen3-tts")`); ElevenLabs' v3 and v4 act both; an engine of your own lists what
+ * (`Speech.model("qwen3-tts")`); ElevenLabs v3 and v4 act intensity and direction; an engine of your own lists what
  * it acts in its own `acts`.
  *
  * ```ts
@@ -401,12 +414,12 @@ export const Voice =
       readonly through?: Group<"dialogue"> | undefined
       /**
        * What its lines ask of whoever plays it: `["intensity"]` lets a line say how much it acts,
-       * `["direction"]` how, in words, and either casts it only with what acts it. None unless set.
+       * `["direction"]` how, in words, and `["speed"]` its synthesis pace. Each requires a compatible cast. None unless set.
        */
       readonly acts?: ReadonlyArray<Acts> | undefined
     } & StripOptions = {},
   ): Voice<Self, Key, Acts> => {
-    const Base = Context.Service<Self, Voice.Implementation<Voice.Acting, unknown>>()(key)
+    const Base = Context.Service<Self, EngineOf<Voice.Acting>>()(key)
     const declared: ReadonlyArray<Voice.Acting> = options.acts ?? []
     const prepare = Effect.fnUntraced(function* (
       written: string | ReadonlyArray<string | Word>,
@@ -450,7 +463,14 @@ export const Voice =
       const casts = implementation.lexicon ?? {}
       const castProblem = checkWords(casts, `"${key}"'s cast lexicon`)
       if (castProblem !== undefined) return yield* refuse("line", castProblem)
-      const film = language === undefined ? {} : (films[language] ?? {})
+      const tag = language === undefined ? undefined : languageTag(language)
+      if (language !== undefined && tag === undefined) {
+        return yield* refuse(
+          "line",
+          `"${key}" has the language "${language}": use a BCP 47 tag such as "en" or "pt-BR"`,
+        )
+      }
+      const film = tag === undefined ? {} : wordsFor(films, tag)
       const castParts = pronounce(asked, casts)
       if (language === undefined) {
         const lost = Object.entries(films).find(([, words]) =>
@@ -484,6 +504,12 @@ export const Voice =
       }
       // A line acts only what its voice declares, which the types cast only with what acts it: one
       // whose options got past the types, built aside, is refused here.
+      if (speed !== undefined && !declared.includes("speed")) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" at a speed of ${speed}, but its voice has no pace control: declare acts: ["speed"] on its class, or leave speed out`,
+        )
+      }
       if (intensity !== undefined && !declared.includes("intensity")) {
         return yield* refuse(
           "line",
@@ -535,15 +561,13 @@ export const Voice =
     })
     const say = Effect.fnUntraced(function* (
       text: string | ReadonlyArray<Part>,
-      line?: Voice.SayOptions & Voice.Acted,
+      line?: Voice.SayOptions<Voice.Acting>,
     ) {
       const prepared = yield* prepare(text, line)
       return yield* prepared.play(line)
     })
     const toLayer = <E = never, R = never>(
-      build:
-        | Voice.Implementation<Voice.Acting, unknown>
-        | Effect.Effect<Voice.Implementation<Voice.Acting, unknown>, E, R>,
+      build: EngineOf<Voice.Acting> | Effect.Effect<EngineOf<Voice.Acting>, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> => Replay.cast(Base, build)
     const voice: Voice<Self, Key, Acts> = Object.assign(Base, {
       [StripTypeId]: "voice" as const,

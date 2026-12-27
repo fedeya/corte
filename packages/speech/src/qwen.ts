@@ -190,12 +190,6 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const local = (file: string) => path.join(directory, file)
-  const paced = takes.find((take) => take.speed !== undefined && take.speed !== 1)
-  if (paced !== undefined) {
-    return yield* failed(
-      `Qwen3-TTS keeps its own pace, and "${paced.text}" is said at a speed of ${paced.speed}: leave speed out of its lines and its cast, and ask for a pace in its direction, "slowly"`,
-    )
-  }
   const { Tokenizer } = yield* tokenizers
   const tokenizer = new Tokenizer(
     yield* fs

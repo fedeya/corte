@@ -85,6 +85,7 @@
     "@openbone/core": "0.4.20",
     "@openbone/runtime": "0.4.20",
     "@opentui/core": "0.9.13",
+    "bcp-47": "3.0.1",
     "culori": "4.0.2",
     "draco3dgltf": "1.5.9",
     "earcut": "3.2.4",

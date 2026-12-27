@@ -297,7 +297,7 @@ export const Spoken = Schema.Struct({
   text: Schema.NonEmptyString,
   /** What its voice was given to say, when a pronounced word made it other than `text`. */
   said: Schema.optionalKey(Schema.String),
-  /** The words in it said as a `Speech.word` or a lexicon says: as written, and how. */
+  /** Each prescribed word as written and the IPA or alias selected for the cast. */
   pronounced: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -309,7 +309,7 @@ export const Spoken = Schema.Struct({
   ),
   /** What captions show while it's said; without one, it has none. */
   caption: Schema.optionalKey(Schema.String),
-  /** The language it's said in, an ISO 639-1 code, when its voice says. */
+  /** The language it's said in, a BCP 47 tag, when its voice says. */
   language: Schema.optionalKey(Schema.String),
   ...Span,
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */

@@ -44,19 +44,19 @@ export interface Cast {
   readonly "supertonic-3": {
     readonly voice: Supertonic.Voice
     readonly language: Supertonic.Language
-    readonly acts: never
+    readonly acts: "speed"
     readonly speed: number
   }
   readonly kokoro: {
     readonly voice: Kokoro.Voice
     readonly language: "en"
-    readonly acts: never
+    readonly acts: "speed"
     readonly speed: number
   }
   readonly "kitten-nano": {
     readonly voice: Kitten.Voice
     readonly language: "en"
-    readonly acts: never
+    readonly acts: "speed"
     readonly speed: number
   }
   readonly chatterbox: {
@@ -197,6 +197,6 @@ export const model = <const M extends Model>(
      * film's `Speech.lexicon`. Kokoro and Kitten read a word's `ipa` too.
      */
     readonly lexicon?: Words | undefined
-  } & Pick<Voice.Acted, Exclude<Shared<M, "acts">, "direction">>,
+  } & Pick<Voice.Acted, Extract<Shared<M, "acts">, "intensity">>,
 ): Effect.Effect<Voice.Implementation<Shared<M, "acts">, SpeechError>, never, FileSystem.FileSystem | Path.Path> =>
   voiceOf(registry[name], options)

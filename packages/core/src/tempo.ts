@@ -167,11 +167,12 @@ const gridLine = (change: TempoChange, of: "beat" | "bar", from: number) => {
 
 // Waiting on whole beats allows a microsecond for rounding when waking on a line.
 // A change while waiting puts a downbeat at the change itself.
+const afterReached = (since: Moment.Moment) => since.flicks + Math.floor(onLine) + 1
+
 const lineAfter = (of: "beat" | "bar", since: Moment.Moment, orNow = false) =>
   Effect.map(current, ({ change }) => {
     if (Moment.isGreaterThan(change.at, since)) return change.at
-    const tolerance = Math.floor(onLine)
-    const from = since.flicks + (orNow ? -tolerance : tolerance + 1)
+    const from = orNow ? since.flicks - Math.floor(onLine) : afterReached(since)
     return Moment.fromFlicksUnsafe(gridLine(change, of, from))
   })
 
@@ -290,6 +291,17 @@ const describeLine = (recorder: Recorder, at: Moment.Moment, tolerance: number) 
   )
 }
 
+const readLine = Effect.fnUntraced(function* (of: "beat" | "bar", since: Moment.Moment, strict: boolean) {
+  yield* current
+  const recorder = yield* Timeline
+  const from = Math.max(0, since.flicks)
+  const change = lastChange(recorder, Moment.fromFlicksUnsafe(from))
+  const line = gridLine(change, of, strict && since.flicks >= 0 ? afterReached(since) : from)
+  const next = recorder.tempo.find((entry) => entry.at.flicks > from)
+  const at = Moment.fromFlicksUnsafe(Math.min(line, next?.at.flicks ?? Infinity))
+  return yield* describeLine(recorder, at, 0)
+})
+
 /**
  * Reads the first beat or bar at or after a moment, without waiting. An exact match counts.
  * The grid includes every change made so far. A later `Tempo.set` can move future lines,
@@ -306,7 +318,7 @@ const describeLine = (recorder: Recorder, at: Moment.Moment, tolerance: number) 
  *   Card,
  *   Effect.gen(function* () {
  *     const take = yield* Narrator.take("Cut.")
- *     const downbeat = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.length))
+ *     const downbeat = yield* Tempo.atOrAfter("bar", Moment.add(yield* Film.now, take.spokenLength))
  *     yield* take.say({ end: downbeat.at })
  *   }),
  * )
@@ -314,26 +326,19 @@ const describeLine = (recorder: Recorder, at: Moment.Moment, tolerance: number) 
  *
  * @category reading
  */
-export const atOrAfter = Effect.fnUntraced(function* (of: "beat" | "bar", since: Moment.Moment) {
-  yield* current
-  const recorder = yield* Timeline
-  const from = Math.max(0, since.flicks)
-  const change = lastChange(recorder, Moment.fromFlicksUnsafe(from))
-  const line = gridLine(change, of, from)
-  const next = recorder.tempo.find((entry) => entry.at.flicks > from)
-  const at = Moment.fromFlicksUnsafe(Math.min(line, next?.at.flicks ?? Infinity))
-  return yield* describeLine(recorder, at, 0)
-})
+export const atOrAfter = (of: "beat" | "bar", since: Moment.Moment): Effect.Effect<Line, never, Tempo | Timeline> =>
+  readLine(of, since, false)
 
 /**
  * Reads the first beat or bar strictly after a moment, without waiting.
+ * Like `Tempo.next`, it treats a grid line within one microsecond as already reached.
  * At a downbeat, `Tempo.after("bar", yield* Film.now)` gives the following bar.
  * Use `Tempo.atOrAfter` when the given moment itself would do.
  *
  * @category reading
  */
 export const after = (of: "beat" | "bar", since: Moment.Moment): Effect.Effect<Line, never, Tempo | Timeline> =>
-  atOrAfter(of, Moment.fromFlicksUnsafe(since.flicks + 1))
+  readLine(of, since, true)
 
 /**
  * Every beat or bar line from now on, each when the timeline reaches it, on the grid as it stands

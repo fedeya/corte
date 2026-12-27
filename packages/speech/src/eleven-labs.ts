@@ -45,12 +45,16 @@ export type Model =
 export type Directed = "eleven_v3" | "eleven_v4" | "eleven_v4_turbo"
 
 /**
- * What a cast of model `M` acts: an intensity, and a direction for the models that read one. A model
+ * What model `M` acts. All take intensity, v3 and v4 read directions, and v3, Multilingual v2
+ * and Flash take speed. A union supports only the controls shared by every member. A model
  * the types can't tell, a `Model` chosen at run time, acts what every model does: an intensity.
  *
  * @category models
  */
-export type Acts<M extends Model> = [M] extends [Directed] ? "intensity" | "direction" : "intensity"
+export type Acts<M extends Model> =
+  | "intensity"
+  | ([M] extends [Directed] ? "direction" : never)
+  | ([M] extends ["eleven_v3" | "eleven_multilingual_v2" | "eleven_flash_v2_5" | "eleven_flash_v2"] ? "speed" : never)
 
 /**
  * How a cast says its lines: the model, the language they're in, their pace, and how much they're
@@ -61,10 +65,10 @@ export type Acts<M extends Model> = [M] extends [Directed] ? "intensity" | "dire
 export interface Options<M extends Model = Model> {
   /** `eleven_multilingual_v2` unless set. v3 and v4 take a line's `direction`. */
   readonly model?: M | undefined
-  /** An ISO 639-1 code, such as `en` or `es`: what `corte listen` hears the lines in. */
+  /** A BCP 47 tag, such as `en-GB` or `es`: what `corte listen` hears the lines in. */
   readonly language?: string | undefined
   /** 1 is the voice's own pace; ElevenLabs takes from 0.7 to 1.2. v4 keeps its own, and refuses one. */
-  readonly speed?: number | undefined
+  readonly speed?: "speed" extends Acts<M> ? number | undefined : never
   /** From 0, flat, through 1, the voice's own, to 2, the most it gives. */
   readonly intensity?: number | undefined
   /**
@@ -161,15 +165,14 @@ export function voice<const M extends Model = "eleven_multilingual_v2">(
 ): Effect.Effect<Voice.Implementation<Acts<M>, SpeechError>, never, FileSystem.FileSystem | Path.Path>
 export function voice(
   id: string,
-  options: Options = {},
-): Effect.Effect<
-  Voice.Implementation<"intensity" | "direction", SpeechError>,
-  never,
-  FileSystem.FileSystem | Path.Path
-> {
+  options: Omit<Options, "speed"> & { readonly speed?: number | undefined } = {},
+): Effect.Effect<Readonly<Voice.Implementation<Voice.Acting, SpeechError>>, never, FileSystem.FileSystem | Path.Path> {
   const model: Model = options.model ?? "eleven_multilingual_v2"
   const directed = model === "eleven_v3" || model === "eleven_v4" || model === "eleven_v4_turbo"
-  const say = Effect.fnUntraced(function* (line: Voice.Line<"intensity" | "direction">) {
+  const acts: Array<Voice.Acting> = ["intensity"]
+  if (directed) acts.push("direction")
+  if (!model.startsWith("eleven_v4")) acts.push("speed")
+  const say = Effect.fnUntraced(function* (line: Voice.Line<Voice.Acting>) {
     // One the types let through, from a model named at run time, is refused before it's paid for.
     if (line.direction !== undefined && !directed) {
       return yield* new SpeechError({
@@ -178,12 +181,6 @@ export function voice(
     }
     const text = line.direction === undefined ? line.text : `[${line.direction}] ${line.text}`
     const speed = line.speed ?? options.speed
-    // v4 doesn't apply a speed, ElevenLabs says: a slower line would come out at its own pace, paid for.
-    if (speed !== undefined && speed !== 1 && model.startsWith("eleven_v4")) {
-      return yield* new SpeechError({
-        message: `${model} keeps its own pace, and "${line.text}" is said at a speed of ${speed}: use eleven_multilingual_v2 or eleven_flash_v2_5, which apply one, or leave speed out`,
-      })
-    }
     const key = yield* Config.Redacted("ELEVENLABS_API_KEY").pipe(
       Effect.mapError(
         (cause) =>
@@ -216,10 +213,10 @@ export function voice(
     )
     return wav({ sampleRate, channels: [floats(new Uint8Array(pcm))] })
   })
-  const engine: Voice.Implementation<"intensity" | "direction", SpeechError> = {
+  const engine: Voice.Implementation<Voice.Acting, SpeechError> = {
     ...(options.language === undefined ? {} : { language: options.language }),
     ...(options.lexicon === undefined ? {} : { lexicon: options.lexicon }),
-    acts: directed ? ["intensity", "direction"] : ["intensity"],
+    acts,
     speak: (lines) =>
       Effect.forEach(
         lines,
@@ -239,5 +236,22 @@ export function voice(
       ).pipe(Effect.provide(FetchHttpClient.layer)),
   }
   // Every setting that changes a take names the cast in corte's cache; the language is in its key already.
-  return cached(`elevenlabs/${JSON.stringify([id, model, options.speed ?? null, options.intensity ?? null])}`, engine)
+  const kept = cached(
+    `elevenlabs/${JSON.stringify([id, model, options.speed ?? null, options.intensity ?? null])}`,
+    engine,
+  )
+  if (acts.includes("speed")) return kept
+  // Reject the whole batch before reading older cached takes or paying for any line.
+  return Effect.map(kept, (voice) => ({
+    ...voice,
+    speak: (lines: ReadonlyArray<Voice.Line<Voice.Acting>>) => {
+      const line = lines.find((item) => (item.speed ?? options.speed) !== undefined)
+      if (line === undefined) return voice.speak(lines)
+      return Effect.fail(
+        new SpeechError({
+          message: `${model} keeps its own pace, and "${line.text}" is said at a speed of ${line.speed ?? options.speed}: use eleven_multilingual_v2 or eleven_flash_v2_5, which apply one, or leave speed out`,
+        }),
+      )
+    },
+  }))
 }

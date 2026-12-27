@@ -42,6 +42,11 @@ export interface Options {
   readonly lexicon?: Words | undefined
 }
 
+const fixedPace = (engine: Models.Model<Voice.Acting>) =>
+  failed(
+    `${engine.title} keeps its own pace: leave speed out of its lines and its cast, or adjust playback with take.speed`,
+  )
+
 // A line with its voice and language settled and checked against the model, before it loads.
 const settle = (engine: Models.Model<Voice.Acting>, line: Line) => {
   if (engine.describes !== undefined && line.voice !== undefined) {
@@ -76,6 +81,9 @@ const settle = (engine: Models.Model<Voice.Acting>, line: Line) => {
   }
   if (line.speed !== undefined && !(Number.isFinite(line.speed) && line.speed > 0)) {
     return Effect.fail(failed(`"${line.text}" is said at a speed of ${line.speed}: a speed is a number above 0`))
+  }
+  if (line.speed !== undefined && !engine.acts?.includes("speed")) {
+    return Effect.fail(fixedPace(engine))
   }
   if (line.intensity !== undefined && !(engine.acts ?? []).includes("intensity")) {
     const actors = these(({ acts }) => (acts ?? []).includes("intensity"))
@@ -255,6 +263,12 @@ export const voiceOf = Effect.fnUntraced(function* <Acts extends Voice.Acting>(
     speak: (lines) =>
       Effect.gen(function* () {
         if (lines.length === 0) return []
+        if (
+          !model.acts?.includes("speed") &&
+          (options.speed !== undefined || lines.some((line: Voice.Line<Voice.Acting>) => line.speed !== undefined))
+        ) {
+          return yield* fixedPace(model)
+        }
         const { recorded, ...speaker } = yield* who
         const wanted = yield* Effect.forEach(lines, (asked) => {
           // A line's own pace and intensity win over the cast's.

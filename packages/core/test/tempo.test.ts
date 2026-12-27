@@ -202,6 +202,28 @@ describe("Tempo.set", () => {
   )
 })
 
+for (const unit of ["beat", "bar"] as const) {
+  it.effect(`treats a reached grid line consistently after sleeping one ${unit}`, () =>
+    layout(
+      Effect.gen(function* () {
+        yield* Effect.sleep(yield* unit === "beat" ? Tempo.beats(1) : Tempo.bars(1))
+        const here = yield* Film.now
+        const expected = yield* Tempo.after(unit, here)
+        yield* Tempo.next(unit)
+        expect(expected.at).toEqual(yield* Film.now)
+        const exact = (yield* Tempo.after(unit, Moment.zero)).at
+        const before = Moment.fromFlicksUnsafe(exact.flicks - 1)
+        expect((yield* Tempo.after(unit, Moment.fromFlicksUnsafe(exact.flicks - 705))).at).toEqual(expected.at)
+        expect((yield* Tempo.after(unit, Moment.fromFlicksUnsafe(exact.flicks - 706))).at).toEqual(exact)
+        expect((yield* Tempo.after(unit, before)).at).toEqual(expected.at)
+        expect((yield* Tempo.atOrAfter(unit, before)).at).toEqual(exact)
+        expect((yield* Tempo.atOrAfter(unit, Moment.fromFlicksUnsafe(exact.flicks + 1))).at).toEqual(expected.at)
+      }),
+      107,
+    ).pipe(Effect.asVoid),
+  )
+}
+
 describe("Tempo.atOrAfter", () => {
   it.effect("includes an exact match and never rounds a later moment back to the previous beat", () =>
     Effect.gen(function* () {
@@ -239,6 +261,9 @@ describe("Tempo.atOrAfter", () => {
         yield* Effect.sleep("1.25 seconds")
         yield* Tempo.set({ bpm: 60, beatsPerBar: 3 })
         yield* Effect.sleep("1 second")
+        const change = Moment.makeUnsafe("1.25 seconds")
+        expect((yield* Tempo.after("beat", Moment.fromFlicksUnsafe(change.flicks - 1))).at).toEqual(change)
+        expect((yield* Tempo.after("bar", change)).at).toEqual(Moment.makeUnsafe("4.25 seconds"))
         const past = Moment.makeUnsafe("0.9 seconds")
         expect(yield* Tempo.atOrAfter("beat", past)).toMatchObject({ at: Moment.makeUnsafe("1 second"), bpm: 120 })
         expect(yield* Tempo.atOrAfter("bar", past)).toMatchObject({

@@ -9,6 +9,6 @@ export { Lexicon, lexicon, Pronunciation, Word, word, type Words } from "./pronu
 export interface Sound {
   readonly samples: Float32Array
   readonly sampleRate: number
-  /** An ISO 639-1 code, such as `en` or `es`; without one, the model tells. */
+  /** A BCP 47 tag, such as `en-GB` or `es`; without one, the model tells. */
   readonly language?: string | undefined
 }

@@ -20,7 +20,7 @@ import { registry } from "../src/registry.ts"
 
 // A model that says every line as such a tone, and keeps what it was asked. It has no files, so
 // it's installed on any machine; it acts an intensity and copies a voice, as Chatterbox does.
-const toneModel = (spoken: Array<string>): Models.Model<"intensity"> => ({
+const toneModel = (spoken: Array<string>): Models.Model<"intensity" | "speed"> => ({
   name: "tone",
   title: "Tone",
   description: "Says a line as a tone",
@@ -33,7 +33,7 @@ const toneModel = (spoken: Array<string>): Models.Model<"intensity"> => ({
   languages: ["en", "es"],
   voice: "low",
   language: "en",
-  acts: ["intensity"],
+  acts: ["intensity", "speed"],
   copies: true,
   speak: (_directory, takes) =>
     Effect.sync(() =>
@@ -117,17 +117,30 @@ it.effect("says how to install a model that isn't there", () =>
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("refuses saved speed before loading a fixed-pace voice or preparing its reference", () =>
+  Effect.gen(function* () {
+    for (const name of ["qwen3-tts", "chatterbox"] as const) {
+      const options = { speed: 1, voice: Speech.designed("A calm reader.") }
+      // @ts-expect-error neither engine accepts a synthesis speed
+      const engine = yield* Speech.model(name, options)
+      const error = yield* Effect.flip(engine.speak([{ text: "Hello." }]))
+      expect(error.message).toContain("keeps its own pace")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("keeps a model's takes: each said once, with the cast's voice and pace and the line's own", () =>
   withCache((directory) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const spoken: Array<string> = []
-      const cast = Narrator.toLayer(Local.voiceOf(toneModel(spoken), { voice: "high", speed: 0.9 }))
+      class Paced extends Speech.Voice<Paced>()("speech/Paced", { acts: ["speed"] }) {}
+      const cast = Paced.toLayer(Local.voiceOf(toneModel(spoken), { voice: "high", speed: 0.9 }))
       const timeline = Film.shot(
         Black,
         Effect.gen(function* () {
-          yield* Narrator.say("This is Spot.")
-          yield* Narrator.say("Mostly.", { speed: 0.8 })
+          yield* Paced.say("This is Spot.")
+          yield* Paced.say("Mostly.", { speed: 0.8 })
         }),
       )
       const layout = Film.layout(timeline).pipe(Effect.provide(cast))
@@ -140,7 +153,7 @@ it.effect("keeps a model's takes: each said once, with the cast's voice and pace
       expect(spoken).toHaveLength(2)
       // They're kept as the model said them: cast to play whole, the same takes last a second more
       // each, the silence they were said with, and nothing is said again.
-      const whole = Narrator.toLayer(
+      const whole = Paced.toLayer(
         Effect.map(Local.voiceOf(toneModel(spoken), { voice: "high", speed: 0.9 }), (voice) => ({
           ...voice,
           trim: false,
@@ -542,7 +555,7 @@ it.effect.skipIf(!present("chatterbox"))(
       expect(seconds(two)).toBeGreaterThan(0.3)
       expect(one?.every((byte, index) => byte === again?.[index])).toBe(true)
       const paced = yield* Effect.flip(say([{ text: "Slowly.", speed: 0.8 }]))
-      expect(paced.message).toContain("Chatterbox keeps its own pace")
+      expect(paced.message).toContain("Chatterbox Multilingual keeps its own pace")
     }).pipe(Effect.provide(services)),
   600_000,
 )

@@ -39,7 +39,7 @@ const withCache = <A, E, R>(
   })
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
-class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
+class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity", "speed"] }) {}
 const timeline = Film.shot(
   Black,
   Effect.gen(function* () {
@@ -136,6 +136,7 @@ it.effect("refuses a speed v4 wouldn't apply, before asking for it", () =>
   withCache(() =>
     Effect.gen(function* () {
       const asked: Array<Asked> = []
+      // @ts-expect-error exercise a cast from untyped JavaScript
       const paced = Villain.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_v4" }))
       const error = yield* Effect.flip(
         Film.layout(timeline).pipe(Effect.provide(paced), Effect.provideService(FetchHttpClient.Fetch, service(asked))),
@@ -144,6 +145,24 @@ it.effect("refuses a speed v4 wouldn't apply, before asking for it", () =>
         'eleven_v4 keeps its own pace, and "Kneel." is said at a speed of 0.9: use eleven_multilingual_v2 or eleven_flash_v2_5, which apply one, or leave speed out',
       )
       expect(asked).toHaveLength(0)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("rejects saved v4 model speed, even 1, before any request", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const asked: Array<Asked> = []
+      for (const model of ["eleven_v4", "eleven_v4_turbo"] as const) {
+        const options = { model, speed: 1 }
+        // @ts-expect-error saved settings are checked, even when the speed equals the default
+        const engine = yield* ElevenLabs.voice("voice-1", options)
+        const failure = yield* Effect.flip(
+          engine.speak([{ text: "One." }]).pipe(Effect.provideService(FetchHttpClient.Fetch, service(asked))),
+        )
+        expect(failure.message).toContain(`${model} keeps its own pace`)
+      }
+      expect(asked).toEqual([])
     }),
   ).pipe(Effect.provide(services)),
 )
@@ -225,3 +244,31 @@ export const undirected = Whisperer.toLayer(ElevenLabs.voice("voice-1"))
 export const flash = Whisperer.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_flash_v2_5" }))
 // @ts-expect-error nor does a model the types can't tell
 export const chosen = (model: ElevenLabs.Model) => Whisperer.toLayer(ElevenLabs.voice("voice-1", { model }))
+
+class Paced extends Speech.Voice<Paced>()("film/Paced", { acts: ["speed"] }) {}
+const third = ElevenLabs.voice("a", { model: "eleven_v3" })
+const fourth = ElevenLabs.voice("b", { model: "eleven_v4" })
+export const paceTypes = (
+  fixed: "eleven_v4" | "eleven_v4_turbo",
+  mixed: "eleven_v3" | "eleven_v4",
+  dynamic: ElevenLabs.Model,
+) => [
+  Paced.toLayer(ElevenLabs.voice("id", { speed: 1.1 })),
+  Paced.toLayer(ElevenLabs.voice("id", { model: "eleven_v3" })),
+  // @ts-expect-error v4 ignores synthesis speed
+  ElevenLabs.voice("id", { model: "eleven_v4", speed: 1 }),
+  // @ts-expect-error v4 turbo ignores synthesis speed
+  ElevenLabs.voice("id", { model: "eleven_v4_turbo", speed: 0.9 }),
+  // @ts-expect-error v4 cannot cast a paced voice
+  Paced.toLayer(ElevenLabs.voice("id", { model: fixed })),
+  // @ts-expect-error v4 remains possible
+  Paced.toLayer(ElevenLabs.voice("id", { model: mixed })),
+  Paced.toLayer(mixed === "eleven_v3" ? third : ElevenLabs.voice("id")),
+  Whisperer.toLayer(mixed === "eleven_v3" ? third : fourth),
+  // @ts-expect-error only one possible cast has speed
+  Paced.toLayer(mixed === "eleven_v3" ? ElevenLabs.voice("id") : ElevenLabs.voice("id", { model: "eleven_v4" })),
+  // @ts-expect-error v4 cannot be widened to v3 even though both act direction and intensity
+  Paced.toLayer(mixed === "eleven_v3" ? third : fourth),
+  // @ts-expect-error the runtime model may not accept speed
+  Paced.toLayer(ElevenLabs.voice("id", { model: dynamic })),
+]

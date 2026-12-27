@@ -8,7 +8,7 @@ import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const thud = Sound.synth("thud", { length: "0.4 seconds", points: { hit: "20 millis" }, render: () => 0 })
-class Narrator extends Speech.Voice<Narrator>()("invalid/Narrator") {}
+class Narrator extends Speech.Voice<Narrator>()("invalid/Narrator", { acts: ["speed"] }) {}
 
 const refused = <A, R>(operation: Effect.Effect<A, Film.InvalidValueError, R>) =>
   Effect.map(Effect.flip(operation), ({ _tag, what, detail }) => ({ _tag, what, detail }))
@@ -64,7 +64,10 @@ describe("Film.InvalidValueError", () => {
         }),
       )
       const { timing } = yield* Film.layout(timeline).pipe(
-        Effect.provide([Tempo.layer({ bpm: 120 }), Narrator.toLayer({ speak: () => Effect.succeed([]) })]),
+        Effect.provide([
+          Tempo.layer({ bpm: 120 }),
+          Narrator.toLayer({ acts: ["speed"], speak: () => Effect.succeed([]) }),
+        ]),
       )
       expect(seen).toEqual([
         {
@@ -238,7 +241,7 @@ describe("Film.InvalidValueError", () => {
         }),
       )
       const { timing } = yield* Film.layout(timeline).pipe(
-        Effect.provide(Narrator.toLayer({ speak: (lines) => Effect.sync(() => lines.map(take)) })),
+        Effect.provide(Narrator.toLayer({ acts: ["speed"], speak: (lines) => Effect.sync(() => lines.map(take)) })),
       )
       expect(
         timing.changes.map((change) => (change._tag === "Fade" ? Duration.toSeconds(change.over) : undefined)),

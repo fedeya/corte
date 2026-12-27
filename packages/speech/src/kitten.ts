@@ -151,7 +151,8 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   })
 })
 
-export const model: Model.Model = {
+export const model: Model.Model<"speed"> = {
+  acts: ["speed"],
   name: "kitten-nano",
   title: "Kitten TTS Nano",
   description: "English with 8 voices, the lightest: 15M parameters, 24 MB; reads through phonemizer",

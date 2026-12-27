@@ -270,7 +270,8 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   })
 })
 
-export const model: Model.Model = {
+export const model: Model.Model<"speed"> = {
+  acts: ["speed"],
   name: "supertonic-3",
   title: "Supertonic 3",
   description: "31 languages, Spanish among them, with 10 voices: the default",

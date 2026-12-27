@@ -1,3 +1,4 @@
+import * as Bcp47 from "bcp-47"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -68,7 +69,7 @@ export const word = (written: string, pronunciation: Pronunciation): Word =>
   new Word({ written, ...pronunciation }, { disableChecks: true })
 
 /**
- * The film's lexicon: for each language, by its ISO 639-1 code, how its voices say the words they
+ * The film's lexicon: for each language, by its BCP 47 tag, how its voices say the words they
  * would say wrong. `Speech.lexicon` provides it; without one, a film has none.
  *
  * @category pronunciation
@@ -99,13 +100,44 @@ export const checkWords = (words: Words, where: string): string | undefined => {
   return undefined
 }
 
+// Use the same canonical form for declarations and cast language tags.
+export const languageTag = (language: string) => {
+  let invalid = false
+  const parsed = Bcp47.parse(language, {
+    onmessage: () => {
+      invalid = true
+    },
+  })
+  if (parsed === undefined || invalid) return undefined
+  const tag = Bcp47.stringify(parsed)
+  try {
+    return Intl.getCanonicalLocales(tag)[0]
+  } catch {
+    // Intl only recognizes Unicode locales. Private-use and extended
+    // language tags are valid BCP 47 too, already normalized by the parser.
+    return tag
+  }
+}
+
+// Merge before matching so an inherited phrase can still win over a single word.
+export const wordsFor = (languages: Readonly<Record<string, Words>>, tag: string): Words => {
+  const parts = tag.split("-")
+  return Object.fromEntries(
+    parts.flatMap((_, index) => {
+      const key = parts.slice(0, index + 1).join("-")
+      return Object.entries(languages[key] ?? {})
+    }),
+  )
+}
+
 /**
- * Provides the film's lexicon: for each language, by its ISO 639-1 code, how its voices say the
- * words they would say wrong, whatever engine casts them. A line uses its voice's language; its
+ * Provides the film's lexicon: for each language, by its BCP 47 tag, how its voices say the
+ * words they would say wrong, whatever engine casts them. A regional entry such as `"pt-BR"`
+ * overrides the base language `"pt"` word by word. A line uses its voice's language; its
  * caption and `corte listen` keep the words as written, and a take is kept by what's said, so a
  * changed entry says again the lines it's in. A cast's own `lexicon` wins over the film's, for a
  * respelling only its engine needs, and a `Speech.word` in a line over both. One per film: give it
- * every language. A language that isn't two lowercase letters, an empty word, or an entry with
+ * every language. An invalid or duplicate language tag, an empty word, or an entry with
  * neither `alias` nor `ipa`, or an `alias` in IPA, fails it.
  *
  * ```ts
@@ -123,18 +155,22 @@ export const lexicon = (languages: { readonly [language: string]: Words }): Laye
   Layer.effect(
     Lexicon,
     Effect.suspend(() => {
+      const normalized = new Map<string, Words>()
       for (const [language, words] of Object.entries(languages)) {
-        if (!/^[a-z]{2}$/.test(language)) {
+        const tag = languageTag(language)
+        if (tag === undefined) {
           return Effect.fail(
-            refused(
-              `Speech.lexicon has the language "${language}": name each by its ISO 639-1 code, as casts do, "en" or "es"`,
-            ),
+            refused(`Speech.lexicon has the language "${language}": use a BCP 47 tag such as "en" or "pt-BR"`),
           )
         }
+        if (normalized.has(tag)) {
+          return Effect.fail(refused(`Speech.lexicon repeats "${tag}": combine its words under one language tag`))
+        }
+        normalized.set(tag, words)
         const problem = checkWords(words, `Speech.lexicon's "${language}"`)
         if (problem !== undefined) return Effect.fail(refused(problem))
       }
-      return Effect.succeed(languages)
+      return Effect.succeed(Object.fromEntries(normalized))
     }),
   )
 
@@ -217,10 +253,10 @@ class Occurrence implements Reading {
   declare readonly alias?: string
   declare readonly ipa?: string
   readonly #offset: number
-  constructor(part: Word, offset: number) {
+  constructor(part: Word, offset: number, readsIpa: boolean) {
     this.word = part.written
-    if (part.alias !== undefined) this.alias = part.alias
-    if (part.ipa !== undefined) this.ipa = part.ipa
+    if (readsIpa && part.ipa !== undefined) this.ipa = part.ipa
+    else if (part.alias !== undefined) this.alias = part.alias
     this.#offset = offset
   }
   get offset() {
@@ -230,13 +266,13 @@ class Occurrence implements Reading {
 
 export const isOccurrence = Schema.is(Schema.instanceOf(Occurrence))
 
-export const occurrences = (parts: ReadonlyArray<Part>) => {
+export const occurrences = (parts: ReadonlyArray<Part>, readsIpa: boolean) => {
   const found: Array<Occurrence> = []
   let offset = 0
   for (const part of parts) {
     if (typeof part === "string") offset += part.length
     else {
-      found.push(new Occurrence(part, offset))
+      found.push(new Occurrence(part, offset, readsIpa))
       offset += part.written.length
     }
   }

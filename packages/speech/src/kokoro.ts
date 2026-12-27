@@ -187,7 +187,8 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   })
 })
 
-export const model: Model.Model = {
+export const model: Model.Model<"speed"> = {
+  acts: ["speed"],
   name: "kokoro",
   takes: 2,
   title: "Kokoro 82M",

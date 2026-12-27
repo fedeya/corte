@@ -29,6 +29,7 @@ interface Scheduled {
   readonly caption?: string
   /** What its voice was given to say, when a pronounced word made it other than what's written. */
   readonly said?: string
+  readonly pronounced?: Film.Spoken["pronounced"]
   /** Playback speed relative to the original voice recording. */
   readonly playbackSpeed?: number
   readonly source: string
@@ -56,6 +57,7 @@ const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Sp
       : {
           source: placed.voice,
           caption: placed.caption ?? placed.text,
+          ...(placed.pronounced === undefined ? {} : { pronounced: placed.pronounced }),
           ...(placed.said === undefined ? {} : { said: placed.said }),
           ...(placed.playbackSpeed === undefined ? {} : { playbackSpeed: placed.playbackSpeed }),
           ...(placed.speaker === undefined ? {} : { speaker: placed.speaker }),
@@ -342,7 +344,10 @@ export const timeline = Command.make(
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
             const through = clip.group === undefined ? "" : ` · through ${clip.group}`
             const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
-            const said = clip.said === undefined ? "" : ` · said "${clip.said}"`
+            const readings = clip.pronounced?.map(({ word, ipa, alias }) =>
+              ipa === undefined ? `${word} → alias "${alias}"` : `${word} → IPA /${ipa}/`,
+            )
+            const said = readings?.length ? ` · ${readings.join(", ")}` : ""
             const playbackSpeed =
               clip.playbackSpeed === undefined ? "" : ` · ${clip.playbackSpeed.toFixed(2)}× playback speed, pitch kept`
             return {

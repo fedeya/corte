@@ -56,7 +56,7 @@ export const prepareTake = Effect.fnUntraced(function* (
     implementation,
     line: { text: spoken, parts, speed },
   } = asked
-  const pronounced = occurrences(parts ?? [])
+  const pronounced = occurrences(parts ?? [], implementation.reads?.includes("ipa") ?? false)
   const who = `"${key}" says "${text}"`
   const { film } = owner
   const original = film.takes.get(id)
@@ -147,7 +147,7 @@ export const prepareTake = Effect.fnUntraced(function* (
         voice: key,
         ...(voice.speaker === undefined ? {} : { speaker: voice.speaker }),
         text,
-        ...(spoken === text ? {} : { said: spoken }),
+        ...(spoken === text || pronounced.some((reading) => reading.ipa !== undefined) ? {} : { said: spoken }),
         ...(pronounced.length === 0 ? {} : { pronounced }),
         ...(caption === undefined || caption.length === 0 ? {} : { caption }),
         ...(implementation.language === undefined ? {} : { language: implementation.language }),
@@ -170,8 +170,8 @@ export const prepareTake = Effect.fnUntraced(function* (
     })
 
     const take: Voice.Take = {
-      length: duration(heard),
-      fullLength: duration(total),
+      spokenLength: duration(heard),
+      length: duration(total),
       playbackSpeed,
       say,
       speed: Effect.fnUntraced(function* (factor) {
@@ -194,7 +194,7 @@ export const prepareTake = Effect.fnUntraced(function* (
           )
         }
         const room = parsed.value
-        if (Duration.isLessThanOrEqualTo(take.fullLength, room)) return take
+        if (Duration.isLessThanOrEqualTo(take.length, room)) return take
         // Never round up past the deadline. An exact sample span can round down in nanoseconds.
         const nearest = Math.round(Duration.toSeconds(room) * rate)
         const count = Duration.isGreaterThan(duration(nearest), room) ? nearest - 1 : nearest
@@ -202,7 +202,7 @@ export const prepareTake = Effect.fnUntraced(function* (
         if (count < 1 || source > count * fastest) {
           return yield* refuse(
             "line",
-            `${who} in ${seconds(take.length)} s. Fitting it into ${seconds(room)} s would exceed ${fastest}× playback speed. Cut words or allow more time.`,
+            `${who} in ${seconds(take.spokenLength)} s. Fitting it into ${seconds(room)} s would exceed ${fastest}× playback speed. Cut words or allow more time.`,
           )
         }
         return version(count, count, source / count)

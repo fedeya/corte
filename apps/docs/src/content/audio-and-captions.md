@@ -371,7 +371,7 @@ import { Effect } from "effect"
 import { Film, Speech, Video } from "corte-video"
 
 class Director extends Speech.Voice<Director>()("film/Director", { speaker: "DIRECTOR" }) {}
-class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { acts: ["speed"] }) {}
 
 const Stage = Video.view({
   name: "Stage",
@@ -386,7 +386,7 @@ export default Film.make({
       Effect.gen(function* () {
         yield* Director.say("¡Corten! ¿Qué es este quilombo?", { caption: "Cut! What is this mess?" })
         yield* Effect.sleep("0.3 seconds")
-        yield* Narrator.say("That's a wrap.")
+        yield* Narrator.say("That's a wrap.", { speed: 0.95 })
       }),
     ),
 }).pipe(
@@ -400,7 +400,8 @@ export default Film.make({
 
 - `say` waits until the line is said, so the shot lasts as long as the take, however long it turns out. With `wait: false` it goes on at once.
 - `say` returns the line's `start` and `end`, which a shot can pass to its view, `stop` to cut it short, and `ended` to wait for wherever it actually ends.
-- `speed` and `caption` change how a line is said, and `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` where it sits in the mix, as a sound's do.
+- Declare `acts: ["speed"]` to ask the engine for a different pace on each `say` or `take`. The line overrides the cast's default speed. A role that asks for speed needs a compatible cast, such as Kokoro, Kitten, Supertonic, ElevenLabs v3, Flash or Multilingual v2. For saved options use `Speech.Voice.SayOptions<"speed">` or `Speech.Voice.TakeOptions<"speed">`.
+- `caption` changes what the viewer reads. `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` place the line in the mix.
 - A voice's class takes its own `gain`, `pan`, `filters` and the dialogue group it goes `through`, for every line it says (see [The mix](#the-mix)).
 - A voice that isn't cast is a compile error at `Film.entry`, naming the voice.
 
@@ -533,7 +534,7 @@ export const cast = Villain.toLayer({
 })
 ```
 
-When migrating a Chatterbox cast, remove `speed` from `Speech.model("chatterbox", …)`, even if it was `1`. To change the pace of the recording, use `take.speed` as shown below. If the model name is a union, narrow it to a model that accepts synthesis speed before setting that option.
+Remove `speed` from Chatterbox, Qwen3-TTS and ElevenLabs v4 or v4 Turbo casts and their lines, even if it was `1`. To change the pace of the recording, use `take.speed` as shown below. When choosing between casts, keep the exact controls on each implementation. The role can request only the controls all choices support. Narrow the model name before setting synthesis speed if some choices lack it.
 
 Chatterbox acts an intensity. Its cast can set one for every line, and a line's own wins. It speaks in its own voice, or in one it copies from a few seconds of a recording, a WAV named by its file URL:
 
@@ -567,7 +568,7 @@ export const card = Film.shot(
   Card,
   Effect.gen(function* () {
     const take = yield* Narrator.take("And then everything changed.")
-    const earliest = Moment.add(yield* Film.now, take.length)
+    const earliest = Moment.add(yield* Film.now, take.spokenLength)
     const downbeat = yield* Tempo.atOrAfter("bar", earliest)
     yield* take.say({ end: downbeat.at })
 
@@ -585,9 +586,9 @@ export const card = Film.shot(
 )
 ```
 
-- `take.length` measures through the last sound, the room needed for `end`. `take.fullLength` includes trailing quiet, the time `take.say()` waits without a mark. A wholly quiet recording counts in full either way.
-- `Tempo.atOrAfter` includes an exact match. `Tempo.after` always chooses a later line. Both read beats or bars without waiting, using the tempo changes made so far. `Tempo.next` waits and follows later changes too.
-- `take.fit("2 seconds")` returns the same take if it fits. It removes excess trailing quiet first and only then speeds up the speech. The recording keeps its pitch. The result can start now or land on an `end` mark.
+- `take.spokenLength` measures through the last sound, the room needed for `end`. `take.length` includes trailing quiet, the time `take.say()` waits without a mark. A wholly quiet recording counts in full either way.
+- `Tempo.atOrAfter` includes an exact match. `Tempo.after` always chooses a later line. Like `Tempo.next`, it treats a grid line within one microsecond as reached. Use `Tempo.atOrAfter` for an exact lower bound. Both read beats or bars without waiting, using the tempo changes made so far. `Tempo.next` waits and follows later changes too.
+- `take.fit("2 seconds")` returns the same take if it fits. The argument is a maximum. It removes excess trailing quiet first, even with `trim: false`, and only then speeds up the speech. The recording keeps its pitch. The result can start now or land on an `end` mark.
 - `take.speed(1.1)` changes playback of the recording. A `speed` option on the voice asks the engine for a different performance. Playback works with every engine, including Chatterbox and Qwen3-TTS. Adjustments compose from the original, with a combined speed from 0.8× to 1.25×. Outside that range the edit fails with `Film.InvalidValueError`.
 - `say` returns the line's `start` and `end`. With `wait: false` it returns at once, so two voices can land on one mark. `corte timeline` shows where each line starts and ends and its playback speed when adjusted.
 
@@ -624,10 +625,10 @@ export const cast = [
 ] as const
 ```
 
-- A line uses the lexicon of its cast's `language`. A word matches whole and as written: `AWS` isn't `aws`, and `shadow` isn't `shadows`. An entry may be several words, `"pull request"`.
-- The caption keeps the words as written, and so does `corte listen`, which compares what it hears with them and names the pronounced words it didn't hear. `corte timeline` shows what each line was given to say.
+- A line uses its cast's BCP 47 language tag. A `"pt-BR"` cast inherits each missing entry from `pt`. Entries for `"en-GB"` and `"en-US"` can differ. Tags are case insensitive, and duplicate tags fail. A regional dictionary does not add languages to a model. A word matches whole and as written: `AWS` isn't `aws`, and `shadow` isn't `shadows`. An entry may be several words, `"pull request"`.
+- The caption keeps the words as written, and `corte listen` compares the transcript with those words. `corte timeline` and its JSON `pronounced` entries show the input selected for each word. When a word has both forms, a cast with `reads: ["ipa"]` selects IPA and a text cast selects the alias. Only listening can check how it sounded.
 - A take is kept by what's said, so changing an entry says again the lines it's in.
-- An alias is often only right for one engine: "chádou" is how Supertonic says shadow, but Qwen3-TTS reads it another way. A respelling only one engine needs goes in its cast, `Speech.model("supertonic-3", { …, lexicon: { shadow: { alias: "chádou" } } })`, and wins over the film's; `ElevenLabs.voice` takes one too. That also tells an American host from a British one, both `en`.
+- An alias is often only right for one engine: "chádou" is how Supertonic says shadow, but Qwen3-TTS reads it another way. A respelling only one engine needs goes in its cast, `Speech.model("supertonic-3", { …, lexicon: { shadow: { alias: "chádou" } } })`, and wins over the film's; `ElevenLabs.voice` takes one too. Use this for two models whose language is fixed to `en`.
 - A word with only an `ipa`, said by an engine that reads text, fails the layout and says to give it an `alias` too. An IPA symbol Kokoro or Kitten has no phoneme for fails the take, naming it: write it with the symbols espeak-ng writes, as `pˈɔːɹtkʌlɪs`.
 - An engine of your own gets the line's `text` with each alias in place, and its `parts`, with each pronounced word as a `Speech.Word`: its written form, its alias and its IPA. One that reads phonemes says `reads: ["ipa"]` beside its `speak`.
 
