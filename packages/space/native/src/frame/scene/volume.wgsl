@@ -91,10 +91,53 @@ fn sent(volume: Volume, n: vec3f, l: vec3f, incident: vec3f, under: f32, back: v
   return incident * enters * left_after(volume.extinction - volume.scattering, way) * spread;
 }
 
-// Scattered light for one occupied span. Approximate paths from the
-// lights by the tangent plane at the first entry. Sample shadows and lamp
-// distances at the actual positions along the ray, skipping gaps.
+// A narrow spot can fit between two samples of the whole grid. Give each
+// cone its own interval, with the same optical sampling as the rest of the
+// lighting. Unlit density in front still attenuates the entire interval.
 fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f32, density: DensityRay) -> vec3f {
+  // March only as deep as the light it scatters still gets back out from.
+  let taken = select(vec3f(1e12), volume.extinction, volume.scattering > vec3f(0.0));
+  let reach = min(path, 12.0 / max(min(taken.x, min(taken.y, taken.z)), 1e-6));
+  var fill = ambient_light(n);
+  if (volume.free) { fill = 0.5 * (fill + ambient_light(-n)); }
+  var light = vec3f(0.0);
+  let count = u32(frame.lights);
+  var whole = !volume.free || any(fill + (1.0 - frame.ambient) * frame.sun > vec3f(0.0));
+  if (volume.free) {
+    let eye = Ray(in.world + entry * ray, ray, -ray);
+    for (var index = 0u; index < count; index++) {
+      let lamp = lights[index];
+      if (lamp.spot <= 0.5) {
+        whole = true;
+        continue;
+      }
+      let span = cone(eye, lamp, vec2f(density.start, density.end));
+      if (span.y <= span.x) { continue; }
+      var front = density;
+      front.end = span.x;
+      let before = advance_density(&front, 0.0, false);
+      if (before >= reach) { continue; }
+      var lit = density_ray(in, ray, entry + span.x, span.y - span.x);
+      let length = min(reach - before, advance_density(&lit, 0.0, false));
+      if (length > 0.0) {
+        light += scatter_span(in, volume, n, ray, entry + span.x, lit, before, length, index, vec3f(0.0));
+      }
+    }
+  }
+  if (whole) {
+    light += scatter_span(in, volume, n, ray, entry, density, 0.0, reach, count, fill);
+  }
+  return light;
+}
+
+// A lamp index below the light count selects one spot. The whole span
+// gathers all other lights, including spots inside a refracting surface.
+fn scatter_span(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, density: DensityRay, before: f32, reach: f32, index: u32, fill: vec3f) -> vec3f {
+  let count = u32(frame.lights);
+  let spot = index < count;
+  let first = select(0u, index, spot);
+  let end = select(count, index + 1u, spot);
+  let back = -ray;
   var cursor = density;
   var previous = 0.0;
   let row = u32(-in.extra.z - 2.0);
@@ -102,18 +145,12 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
   let ratio = (ior - 1.0) / (ior + 1.0);
   let dielectric = ratio * ratio;
   let cos_ray = max(dot(ray, -n), 1e-3);
-  // March only as deep as the light it scatters still gets back out from.
-  let taken = select(vec3f(1e12), volume.extinction, volume.scattering > vec3f(0.0));
-  let reach = min(path, 12.0 / max(min(taken.x, min(taken.y, taken.z)), 1e-6));
-  let back = -ray;
-  var fill = ambient_light(n);
-  if (volume.free) { fill = 0.5 * (fill + ambient_light(-n)); }
   // Space samples logarithmically from the shortest scattering length
   // to the longest. A uniform source should stay uniform across pixels.
   let rates = select(vec3f(0.0), volume.extinction, volume.scattering > vec3f(0.0));
   let fastest = max(rates.x, max(rates.y, rates.z));
   let range = log(1.0 + fastest * reach);
-  var dimmed = vec3f(1.0);
+  var dimmed = left_after(volume.extinction, before);
   var light = vec3f(0.0);
   var near = 0.0;
   for (var k = 0; k < MEDIUM_STEPS; k++) {
@@ -129,17 +166,21 @@ fn scattered(in: Lit, volume: Volume, n: vec3f, ray: vec3f, entry: f32, path: f3
       previous = at;
     }
     let point = in.world + ray * (entry + position);
-    let under = at * cos_ray;
+    let under = (before + at) * cos_ray;
     // Scattering replaces as much all-round light as it redirects, at any forwardness.
     // Only absorption dims the fill on its estimated path in from the sky.
-    var source = fill * left_after(volume.extinction - volume.scattering, under * 1.25);
-    var sun = (1.0 - frame.ambient) * frame.sun;
-    if (frame.sun_shadows > 0.5) {
-      sun *= sun_reaches(point);
+    var source = vec3f(0.0);
+    if (!spot) {
+      source = fill * left_after(volume.extinction - volume.scattering, under * 1.25);
+      var sun = (1.0 - frame.ambient) * frame.sun;
+      if (frame.sun_shadows > 0.5) {
+        sun *= sun_reaches(point);
+      }
+      source += sent(volume, n, frame.toward, sun, under, back, dielectric, ior);
     }
-    source += sent(volume, n, frame.toward, sun, under, back, dielectric, ior);
-    for (var index = 0u; index < u32(frame.lights); index++) {
-      let lamp = lights[index];
+    for (var i = first; i < end; i++) {
+      let lamp = lights[i];
+      if (!spot && volume.free && lamp.spot > 0.5) { continue; }
       let reaching = lamp_light(lamp, point);
       if (reaching.w <= 0.0) {
         continue;

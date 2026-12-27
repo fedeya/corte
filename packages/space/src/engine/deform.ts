@@ -98,12 +98,12 @@ export const deform = (
   rest: Rest,
   fields: ReadonlyArray<Registered>,
   value: NonNullable<Thing["deformation"]>,
-  palette: Array<number>,
+  palette: Array<number> | undefined,
   skin: number,
   fail: (reason: string) => never,
   positions?: Float32Array,
 ) => {
-  const base = palette.length / 16
+  const base = (palette?.length ?? 0) / 16
   if (base + mesh.positions.length / 3 > 2 ** 21) {
     return fail(
       "The exposure exceeds 128 MiB of joints and moved vertices. Reduce the mesh resolution or share placements.",
@@ -148,7 +148,7 @@ export const deform = (
           ". Supply a smooth orientation-preserving field or an unfolded grid.",
       )
     }
-    palette.push(...x, 0, ...y, 0, ...z, 0, ...position, skin)
+    palette?.push(...x, 0, ...y, 0, ...z, 0, ...position, skin)
     moved.set(position, 3 * i)
   }
   return { positions: moved, base: -2 - base }

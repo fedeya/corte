@@ -24,9 +24,10 @@ export * as Futz from "./futz.ts"
  */
 export * as Look from "./look.ts"
 /**
- * Editable gestures for a tip that touches things: `Gesture.touch` lands a fingertip on a key,
+ * Editable secondary motion and contact. `Gesture.chain` carries a gust or a moving pin down
+ * a scarf, ribbon or lock of hair. `Gesture.touch` lands a fingertip on a key,
  * holds it there while the key goes down and comes back, and lifts it over to the next, or steps a
- * foot from the floor onto a platform. It says where the tip holds and how hard it pushes, for
+ * foot from the floor onto a platform. The touch says where the tip holds and how hard it pushes, for
  * `Kinematics.reach3D` to hold it there.
  *
  * @category kit

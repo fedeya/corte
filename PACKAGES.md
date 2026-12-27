@@ -44,7 +44,7 @@ Some modules contain both a contract and uses of it. Recipe catalogs share one e
 | Speech | [Speech](packages/speech/src/speech.ts), [ElevenLabs](packages/speech/src/eleven-labs.ts) | Core measures, retimes and places takes. Speech owns model preparation, transcription and provider adapters. |
 | Media | [Assets](packages/core/src/assets/assets.ts), [Footage](packages/core/src/footage.ts), [GoogleFonts](packages/assets/src/google-fonts.ts) | Core binds resources and samples clips. Assets owns format and provider integrations. Vision derives data such as masks or tracks from media. |
 | Rendering | [Movie](packages/core/src/render/movie.ts), [Rasterizer](packages/core/src/render/rasterizer.ts), [Skia](packages/skia/src/index.ts) | Core exports a film and defines the rasterizer contract. Skia implements it. Rendering never starts the CLI. |
-| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Gesture](packages/kit/src/gesture.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. |
+| Kit | [Foley](packages/kit/src/foley.ts), [Futz](packages/kit/src/futz.ts), [Gesture](packages/kit/src/gesture.ts), [Look](packages/kit/src/look.ts), [Material](packages/kit/src/material.ts), [Typography](packages/kit/src/typography.ts) | A film can write each recipe with the same public modules. Gesture records secondary motion with Animation.simulate and times touches. |
 
 ## Inside Core
 

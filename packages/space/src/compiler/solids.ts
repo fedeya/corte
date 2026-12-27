@@ -91,7 +91,7 @@ const decodeShape = Schema.decodeUnknownResult(Shape)
 const decodePlaced = Schema.decodeUnknownResult(Schema.Struct(placed))
 const Placement = Schema.Struct({
   ...placed,
-  reflections: Schema.optionalKey(Space.Reflections),
+  reflections: Schema.optionalKey(Space.SharedReflections),
   ambient: Schema.optionalKey(Space.Ambient),
 })
 const decodePlacement = Schema.decodeUnknownEffect(Placement)
@@ -319,7 +319,11 @@ const gather = Effect.fnUntraced(function* (
       }
     }
     const reflections = node.props["reflections"]
-    if (reflections === "mirror" || (Predicate.isObject(reflections) && reflections["kind"] === "mirror")) {
+    if (
+      reflections === "planar" ||
+      reflections === "mirror" ||
+      (Predicate.isObject(reflections) && reflections["kind"] === "mirror")
+    ) {
       return yield* operandError(node, here, `${name}: a solid isn't a flat mirror. Use "sky" or "surroundings"`)
     }
     const applied = over(paint, node.props, placedMatrix)

@@ -78,7 +78,7 @@ type Painting<R = unknown> = {
 // it holds: their builders are too deep to compare, and a check through them loses what was given.
 // So is one its layers don't have: a coat's, an anisotropy's, a film's, a sheen's or a volume's.
 type Layer = "coat" | "anisotropy" | "iridescence" | "sheen" | "volume"
-type NamedPainting = Painting & { readonly reflections?: Scene3D.Reflections; readonly ambient?: Scene3D.Ambient }
+type NamedPainting = Painting & { readonly reflections?: SharedReflection; readonly ambient?: Scene3D.Ambient }
 // A layer in a variable may be left out or undefined: that stays as given, so what else it may be is
 // still read. Where nothing is refused this is `unknown`: an empty object type there would turn off
 // TypeScript's own check that what's given has some key of the many it may have.
@@ -308,7 +308,7 @@ interface Ambient {
   ambient(value: Scene3D.Ambient): this
 }
 interface Solid<Grid = never, Reflection = EnvironmentReflection> extends Shadowed, Ambient {
-  /** Choose sky or local reflections. Planes also accept a flat mirror. See `Space.Reflections`. */
+  /** Choose sky or local reflections. Planes also accept a flat mirror or planar material reflections. See `Space.Reflections`. */
   reflections(value: Reflection): this
   /** Move this copy from its rest shape before its animation and placement. */
   deform(value: Deform.Call | Grid): this
@@ -321,12 +321,16 @@ type Geometry<S> = S extends Space.Shape
   ? Omit<S, "kind" | "wall"> & { readonly kind?: never; readonly wall?: never }
   : never
 type Form = Exclude<Space.Shape["kind"], "text" | "isosurface">
+type SharedReflection = typeof Scene3D.SharedReflections.Type
 type EnvironmentReflection = Extract<Scene3D.Reflections, "sky" | "surroundings">
-type Finish<A, Bent extends boolean> = Bent extends true
-  ? EnvironmentReflection
-  : A extends { readonly shader: object }
-    ? EnvironmentReflection
+type BendKind = "flat" | "grid" | "field"
+type ReflectionKind = "environment" | "mirror" | "planar"
+type Finish<A, Bend extends BendKind> = Bend extends "flat"
+  ? A extends { readonly shader: object }
+    ? EnvironmentReflection | "planar"
     : Scene3D.Reflections
+  : EnvironmentReflection | "planar"
+type ReflectionOf<R> = R extends EnvironmentReflection ? "environment" : R extends "planar" ? "planar" : "mirror"
 
 // Only an unbent sheet can be a mirror or take a deformation grid. Giving it
 // a wall makes a solid with a second face and a rim.
@@ -346,8 +350,8 @@ type Figure<
   A = Empty,
   W extends Space.Wall | undefined = undefined,
   S = Empty,
-  Bend extends "flat" | "grid" | "field" = "flat",
-  Mirror extends boolean = false,
+  Bend extends BendKind = "flat",
+  Reflection extends ReflectionKind = "environment",
 > = Shadowed &
   Ambient & {
     /**
@@ -357,7 +361,7 @@ type Figure<
      * box, a sphere, a cylinder and a plane take their defaults, one unit across; a lathe, an
      * extrude, a tube, a sweep and a loft need it. `corte frame --json` lists each in `shapes`.
      */
-    geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A, W, S, Bend, Mirror>
+    geometry(value: Geometry<ShapeOf<K>>): Figure<K, true, A, W, S, Bend, Reflection>
     /**
      * Gives the surface a back and a rim at each open edge, so a sheet, an open lathe or a loft with
      * `caps: false` becomes a solid a boolean can take: `{ thickness, side, names }`, `thickness`
@@ -366,24 +370,20 @@ type Figure<
      * `undefined` clears the wall and its paints. `corte frame --json` shows it in `shapes[].wall`.
      */
     wall<const Next extends Space.Wall | undefined>(
-      value: Mirror extends true ? never : Bend extends "grid" ? never : Next & CheckedWall<Next, S>,
-    ): Figure<K, Ready, A, Next, Next extends undefined ? Empty : S, Bend, Mirror>
-    /** Use a flat plane as a mirror, or choose sky or local reflections for a solid. */
-    reflections<
-      const R extends (Sheet<K, W> extends true
-        ? Finish<A, Bend extends "flat" ? false : true>
-        : EnvironmentReflection),
-    >(
-      value: R,
-    ): Figure<K, Ready, A, W, S, Bend, R extends EnvironmentReflection ? false : true>
+      value: [Reflection] extends ["environment"] ? (Bend extends "grid" ? never : Next & CheckedWall<Next, S>) : never,
+    ): Figure<K, Ready, A, Next, Next extends undefined ? Empty : S, Bend, Reflection>
+    /** Use "planar" for material reflections on a plane, including waves, or "mirror" for a flat overlay. */
+    reflections<const R extends Scene3D.Reflections>(
+      value: R & (Sheet<K, W> extends true ? Finish<A, Bend> : EnvironmentReflection),
+    ): Figure<K, Ready, A, W, S, Bend, ReflectionOf<R>>
     /**
      * Moves its points from their rest shape before it's placed: a `Deform` field called with its
      * params, `.deform(Bend.with({ amount }))`, or, on a flat plane without a wall, a `Deform.Grid`
      * of destinations for its cells. A mirror can't bend.
      */
     deform<const D extends Deform.Call | (Sheet<K, W> extends true ? Deform.Grid : never)>(
-      value: Mirror extends true ? never : D,
-    ): Figure<K, Ready, A, W, S, D extends Deform.Grid ? "grid" : "field", Mirror>
+      value: "mirror" extends Reflection ? never : D,
+    ): Figure<K, Ready, A, W, S, D extends Deform.Grid ? "grid" : "field", Reflection>
     /**
      * What it's made of and how it's painted: `color`, a `texture` and a `normalMap`, the fields of
      * `Space.Material` (`roughness`, `metalness`, `coat`, `transmission`, `emission`, `unlit`, …),
@@ -394,12 +394,12 @@ type Figure<
      * each field does and recipes for chrome, glass, car paint and the rest.
      */
     material<const P extends Painting>(
-      value: P & Strict<P> & (Mirror extends true ? { readonly shader?: null } : unknown),
-    ): Figure<K, Ready, Apply<A, P>, W, S, Bend, Mirror>
+      value: P & Strict<P> & ("mirror" extends Reflection ? { readonly shader?: null } : unknown),
+    ): Figure<K, Ready, Apply<A, P>, W, S, Bend, Reflection>
     /** Paint the back and rim by the names given in the wall. */
     materials<const P extends Readonly<Record<string, WallPaint>>>(
       values: P & { readonly [N in keyof P]: N extends WallNames<W> ? Strict<P[N], WallPaint> : never },
-    ): Figure<K, Ready, A, W, Surfaces<S, P>, Bend, Mirror>
+    ): Figure<K, Ready, A, W, Surfaces<S, P>, Bend, Reflection>
   } & (Ready extends true ? Surfaced<A | Values<S>> & (Sheet<K, W> extends true ? unknown : SolidOperand) : unknown)
 interface FacingPlacement {
   /** Tells it apart from its siblings, as an Effect UI key does, so a part that comes and goes keeps its identity. */
@@ -545,7 +545,10 @@ interface Model<M extends Space.Mesh | ModelFile, A = Empty, S = Empty>
   extends
     Animated,
     Entry<Uses<A> | Uses<Values<S>>, "node", Reads<A> | Reads<Values<S>>, HasClock<Timed<Reads<A> | Reads<Values<S>>>>>,
-    Solid<[M] extends [Space.Plane] ? Deform.Grid : never, Scene3D.Reflections> {
+    Solid<
+      [M] extends [Space.Plane] ? Deform.Grid : never,
+      [M] extends [Space.Plane] ? Scene3D.Reflections : SharedReflection
+    > {
   /** A mesh in hand is a solid a boolean can take; a model file is read first, with `Space.read`. */
   readonly [solidOperand]: [M] extends [Space.Mesh] ? true : false
   /**
@@ -606,7 +609,7 @@ interface Group<I extends Use = never, R = never, Clock extends boolean = never>
    * })
    * ```
    */
-  reflections(value: Scene3D.Reflections): this
+  reflections(value: SharedReflection): this
   /**
    * Where the light from all round of its matte surfaces comes from: `"surroundings"`, what's round
    * it, as well as the sky, or `"sky"`, as by default. A lit red card beside it tints the side
@@ -702,7 +705,7 @@ type Repeated<
    * each copy reflects what's round it, the other copies included, not itself. See
    * `Space.Reflections`.
    */
-  reflections(value: Scene3D.Reflections): Repeated<I, R, Clock, K, Placed>
+  reflections(value: SharedReflection): Repeated<I, R, Clock, K, Placed>
   /**
    * Where the light from all round of its copies' matte surfaces comes from, as `h.group`'s does:
    * with `"surroundings"` each copy is lit by what's round it, the other copies included, not itself.
@@ -801,7 +804,7 @@ type Detail<
   Ready extends boolean = false,
 > = Placement & {
   /** What the shiny surfaces of its levels reflect, as `h.group`'s does. See `Space.Reflections`. */
-  reflections(value: Scene3D.Reflections): Detail<I, R, Clock, Ready>
+  reflections(value: SharedReflection): Detail<I, R, Clock, Ready>
   /** Where the light from all round of its levels' matte surfaces comes from, as `h.group`'s does. See `Space.Ambient`. */
   ambient(value: Scene3D.Ambient): Detail<I, R, Clock, Ready>
   /**

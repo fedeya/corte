@@ -1,7 +1,13 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import type * as Renderer from "effect/ui/Renderer"
-import { type ComputeRun, isResource, type Resource } from "@corte/core/internal/space-engine"
+import {
+  definition,
+  type Registered,
+  type ComputeRun,
+  isResource,
+  type Resource,
+} from "@corte/core/internal/space-engine"
 import type { PointBuffer } from "../engine/points.ts"
 import { column, drawingName } from "../engine/resources.ts"
 import type { Piece } from "../internal/solids.ts"
@@ -85,6 +91,7 @@ interface SurfaceDrawing {
 export class WorldResources {
   /** A boolean operand belongs to one occurrence, even when several share the same mesh. */
   readonly pieces = new WeakMap<Thing, Piece>()
+  readonly fields: Array<Registered> = []
   readonly blended = new Set<string>()
   readonly clouds = new Map<string, PointBuffer>()
   /** Each compute run as the world names it, once however many columns read it. */
@@ -123,6 +130,7 @@ export class WorldResources {
       return Effect.fail(treeError("Two shaders are named " + value.name + ". Give each program its own name.", view))
     }
     if (value.data.kind === "shader" && value.data.value.composite?.alpha === "blend") this.blended.add(value.name)
+    if (!before && value.data.kind === "field") this.fields.push({ name: value.name, [definition]: value.data.value })
     this.resources.set(key, value)
     return Effect.succeed(value.name)
   }

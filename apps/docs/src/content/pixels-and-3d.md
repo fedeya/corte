@@ -2570,6 +2570,25 @@ It sees the world as `"surroundings"` reflections do, and shares that view when 
 
 Each such group draws six small views a frame, 128 pixels a side when nothing reflects its surroundings, and shares the 21 views a world supports with the reflections. On an M5 Max at 1080p it added about 1.5 ms to a frame of the corner above, and up to 5 ms with the housing filling the frame. `corte frame` lists each group and how many things it leaves out. `benchmarks/space-bounce.ts` measures the corner against a reference that integrates the panel's light.
 
+### Water and wet floors
+
+In a perspective shot, use `"planar"` on a plane to see nearby objects in the material, even after they leave the picture. Move the floor or its group and the reflected view follows.
+
+```ts
+import { Space } from "corte-video"
+
+const h = Space.tags
+export const floor = h.plane
+  .geometry({ width: 16, height: 16 })
+  .rotation([-90, 0, 0])
+  .material({ color: "#364554", roughness: 0.11, coat: { strength: 0.32, roughness: 0.028 } })
+  .reflections("planar")
+```
+
+A plain color has no reflection. Give the material roughness or a coat. A matte base can still reflect through a coat. A normal map or a shader's `surface.normal` bends the base reflection. The coat follows the interpolated geometry normal. For waves, move vertices of a subdivided plane in a shader with `maxDisplacement`, or use a deformation field or grid. Keep the camera outside the displaced sheet. It can cross the height of the water beyond the sheet’s edges. The reference plane is the local XY plane at rest, including for `h.mesh(Space.plane(...))`.
+
+Each distinct plane needs a reflected view with color and depth, taking two shader texture inputs. Coplanar tiles share it. Planar surfaces and automatic mirrors omit one another from these views. A plane replaces inherited `"surroundings"` reflections and leaves `ambient` alone. The view holds one layer of depth. A hidden object can disappear, particularly near a steep wave or the edge of the view. A miss keeps the sky. Use `"surroundings"` for curved objects or an orthographic shot.
+
 ### Flat mirrors
 
 Use `.reflections("mirror")` for a sharp mirror at full strength. Like `"sky"` and `"surroundings"`, this setting can go on a single object, a group or a set of instances. The camera follows each flat surface at every shutter sample.
@@ -3028,7 +3047,11 @@ const Moving = Space.view({
     const seconds = h.reads.time.age
     return h.world.camera({
       position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 },
-    }).environment({ light: { direction: [-0.5, 1, 0.7] } }).children(
+    }).environment({
+      light: { direction: [-0.5, 1, 0.7] },
+      tone: "agx",
+      exposure: seconds >= 1 && seconds < 1.02 ? 4 : 0,
+    }).children(
       h.box.position([Math.sin(seconds * 4) * 2, 0.5, 0]).rotation([0, seconds * 180, 0])
         .material({ color: "#E8574A" }),
     )
@@ -3041,6 +3064,35 @@ export const Spin = Video.view({
 ```
 
 `open` is the share of a frame the shutter stays open. Each sample costs a full drawing. Zero opening or a single sample draws once.
+
+For a flash, compute `exposure` from the spatial component's clock, just like the box's position above. Use `h.space(...).shutter(...)` for this. Each sample scales its linear light by `2 ** exposure` after bloom, leaving opacity alone. The shutter averages that light and applies one `tone` curve. Keep `tone` and `antialias` the same across samples. An enclosing `Video.shutter` averages finished pictures after tone mapping.
+
+A flash that falls between samples can still be missed. `corte frame` shows the resulting picture but does not list the exposure of each sample.
+
+The shutter opens around the frame's time. A flash that starts at that instant and lasts `"1 frame"` can therefore light parts of two pictures. To brighten exactly one picture, compute the exposure in the enclosing video view and pass it as a prop.
+
+```ts
+import { Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const Storm = Space.view({
+  name: "Storm",
+  props: Schema.Struct({ stops: Schema.Finite }),
+  reads: { time: Video.Time },
+  view: h => h.world
+    .camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } })
+    .environment({ tone: "agx", exposure: h.props.stops })
+    .children(h.box.rotation([0, h.reads.time.age * 180, 0])),
+})
+export const Strike = Video.view({
+  name: "Strike",
+  reads: { time: Video.Time },
+  view: h => {
+    const stops = Video.within(h.reads.time, { start: "1 second", length: "1 frame" }) ? 4 : 0
+    return h.space(Storm(h, { props: { stops } })).shutter({ samples: 8 })
+  },
+})
+```
 
 ### Models from files
 

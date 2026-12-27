@@ -14,7 +14,7 @@ fn composited(position: vec2<f32>, color: vec3<f32>, drawn: f32, z: f32) -> vec4
   var shown = color;
   if (frame.fog_on > 0.5) {
     let world = world_of(view_at(position, z));
-    shown = mix(shown, frame.fog, mist(z, world.y));
+    shown = mix(shown, frame.fog, mist(z, world));
   }
   return vec4<f32>(shown, 1.0);
 }

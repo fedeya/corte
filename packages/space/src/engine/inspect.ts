@@ -1,10 +1,20 @@
 import { build } from "@corte/geometry/internal/build"
 import { checkColumns, describeShader } from "./attributes.ts"
 import { drawnPixelated } from "./resources.ts"
-import { surfacePlacement, densityOf, bindingOf, runsOf, materialOver, finishOf, plainScattering } from "./surfaces.ts"
+import { deform, restOf } from "./deform.ts"
+import {
+  usesPlanar,
+  surfacePlacement,
+  densityOf,
+  bindingOf,
+  runsOf,
+  materialOver,
+  finishOf,
+  plainScattering,
+} from "./surfaces.ts"
 import * as Layers from "./layers.ts"
 import { LayerMaps } from "../internal/generated/space-native.ts"
-import { localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
+import { planarCall, localLighting, mirrorSettings, reflectionSource } from "./mirror.ts"
 import * as M from "./math.ts"
 import * as Shadows from "./shadows.ts"
 import * as V from "@corte/runtime/Vector"
@@ -14,9 +24,10 @@ import * as Computes from "./computes.ts"
 import * as Schema from "effect/Schema"
 import * as Result from "effect/Result"
 import * as Space from "@corte/core/Space"
-import type { Copies, Group, RectAreaLight, Thing, World } from "../world.ts"
+import type { Copies, Group, RectAreaLight, Thing, World, Reflections } from "../world.ts"
 import * as Area from "./area.ts"
 import {
+  type Registered,
   type AnimationSummary,
   type Count,
   type DrawingSummary,
@@ -151,7 +162,7 @@ const inspectSurfaces = (
     readonly high: number
     readonly surfaces: Array<NonNullable<SpatialContents["shadowSurfaces"]>[number]>
   },
-  inherited?: Group["reflections"],
+  inherited?: Reflections,
 ) => {
   const edits = Object.values(thing.materials ?? {})
   const named = edits.some(
@@ -354,6 +365,7 @@ export const inspectWorld =
     pieces: WeakMap<Thing, Piece>,
     buffers: Clouds.Buffers,
     blended: ReadonlySet<string>,
+    fields: ReadonlyArray<Registered>,
   ): InspectWorld =>
   (inputs, models, shape) => {
     // The picture's width over its height, square when the layout can't say.
@@ -395,6 +407,7 @@ export const inspectWorld =
     const unread: Array<Unread> = []
     const shadowSurfaces: Array<NonNullable<SpatialContents["shadowSurfaces"]>[number]> = []
     const shaders: Array<ShaderSummary> = []
+    let nextReader = 0
     const graph = new Pass.Graph()
     const morphs: Array<MorphSummary> = []
     const anchors: Array<AnchorSummary> = []
@@ -435,7 +448,7 @@ export const inspectWorld =
       placements: Pass.Path,
       instanceCount = 1,
       moving = false,
-      inherited?: Group["reflections"],
+      inherited?: Reflections,
       local = false,
       around = false,
       // Among copies placed on the GPU from columns, how their parts with levels are measured.
@@ -480,7 +493,12 @@ export const inspectWorld =
           }
           const shape = thing.mesh
           let mesh = typeof shape === "string" && parent > 0 ? models?.(shape) : undefined
-          if (typeof shape !== "string" && shape.kind !== "text" && "wall" in shape && parent > 0) {
+          if (
+            typeof shape !== "string" &&
+            shape.kind !== "text" &&
+            ("wall" in shape || (shape.kind === "plane" && thing.deformation && usesPlanar(thing))) &&
+            parent > 0
+          ) {
             try {
               mesh = build(shape)
             } catch (error) {
@@ -554,7 +572,12 @@ export const inspectWorld =
             let litHere = false
             for (const [surface, shaded] of surfaces) {
               const here = surface === undefined ? at : at + ".materials." + surface
-              const { call, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
+              const { call: authored, layer, reflection, override } = bindingOf(thing, surface, inherited, here)
+              const planar = shaded && usesPlanar(thing)
+              const call = planar ? planarCall(authored) : authored
+              if (planar && !empty) {
+                reflections.push({ at: here, reflects: "planar", copies: visible, things: 1 })
+              }
               const source = shaded ? reflectionSource(mode, override?.reflections, lighting) : "sky"
               const lights = shaded ? reflectionSource(thing.ambient, override?.ambient, lit) : "sky"
               if (!empty && source === "group") readsParent = true
@@ -600,19 +623,42 @@ export const inspectWorld =
                 }
                 checkColumns(call, at, instanceCount, vertices)
                 readsComputed(call)
-                shaders.push({
-                  ...describeShader(call),
-                  at,
-                  copies: visible,
-                  ...(layer ? { layer } : {}),
-                  ...(surface === undefined ? {} : { surface }),
-                })
-                if (call.passes) {
-                  if (surface === undefined) reader = shaders.length
-                  Pass.forReader(call, thing, mesh, placements, here, (plane) => {
-                    graph.bind(call, shaders.length, layer, here, plane)
-                    return shaders.length
+                if (authored) {
+                  shaders.push({
+                    ...describeShader(authored),
+                    at,
+                    copies: visible,
+                    ...(layer ? { layer } : {}),
+                    ...(surface === undefined ? {} : { surface }),
                   })
+                }
+                if (call.passes) {
+                  const id = ++nextReader
+                  if (surface === undefined) reader = id
+                  const moved =
+                    planar && mesh && thing.deformation
+                      ? deform(mesh, restOf(mesh), fields, thing.deformation, undefined, -1, (issue) => {
+                          throw new Space.InvalidPartError({
+                            at: here,
+                            field: "deformation",
+                            named: typeof shape === "string" ? shape : shape.kind,
+                            issue,
+                          })
+                        }).positions
+                      : undefined
+                  Pass.forReader(
+                    call,
+                    thing,
+                    mesh,
+                    placements,
+                    here,
+                    (plane) => {
+                      graph.bind(call, id, layer, here, plane)
+                      return id
+                    },
+                    moved,
+                    main?.position,
+                  )
                 }
               }
             }
@@ -817,7 +863,7 @@ export const inspectWorld =
         shaders.push({ ...describeShader(call), at, copies: 1 })
         readsComputed(call)
         paints({}, at, call)
-        graph.bind(call, shaders.length, undefined, at, "post")
+        graph.bind(call, ++nextReader, undefined, at, "post")
       })
       if (graph.nodes.size > 0) {
         const planned = graph.order()
@@ -834,7 +880,7 @@ export const inspectWorld =
               poseIssues.push(camera.failure)
               continue
             }
-            const view = Pass.viewpoint(pass, camera.success, aspect)
+            const view = Pass.viewpoint(pass, camera.success, aspect, node.displacement)
             views.push({ view, pass: pass.name, excluded: pass.exclude, omitted: new Set(graph.omitted(node)) })
             const { mirrored, eye, forward } = view
             passes.push({

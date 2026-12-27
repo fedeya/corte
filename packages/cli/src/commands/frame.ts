@@ -560,7 +560,9 @@ export const frame = Command.make(
                 ? `${node} · mirror · strength ${entry.strength} · roughness ${entry.roughness} · blur ${entry.blur}px${entry.excluded.length ? " · excludes " + entry.excluded.join(", ") : ""}`
                 : reflects === "sky"
                   ? `${node} · reflects the sky`
-                  : `${node} · reflects its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
+                  : reflects === "planar"
+                    ? `${node} · reflects the scene across its rest plane`
+                    : `${node} · reflects its surroundings, seen from the middle of its ${things} ${things === 1 ? "thing" : "things"}, which it leaves out`,
               ...(copies === 1 ? [] : [`${copies} copies, each from where it is`]),
             ].join(" · ")
           }),

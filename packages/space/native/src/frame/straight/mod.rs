@@ -4,7 +4,7 @@ use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
 use super::post::Kit;
-use super::{Exposure, pass};
+use super::{Shutter, pass};
 use crate::failure;
 use crate::gpu::{Gpu, OUT};
 use crate::layout::FrameUniform;
@@ -27,21 +27,19 @@ impl Straight {
     }
 
     /// Encodes the picture to straight sRGB bytes in the output texture.
-    fn encode(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure], view: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline) -> wgpu::CommandEncoder {
+    fn encode(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, view: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline) -> wgpu::CommandEncoder {
         let device = &gpu.device;
         let (width, height) = (targets.size.width, targets.size.height);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("out") });
         {
-            // The curve and exposure the worlds ask for: a shutter's all ask for the same.
-            let (tone, exposure) = exposures.first().map_or((0.0, 0.0), |exposure| (exposure.world.tone, exposure.world.exposure));
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("straight"),
                 contents: bytemuck::bytes_of(&FrameUniform {
                     size: [width as f32, height as f32],
                     samples: 1.0,
                     weight: 1.0,
-                    tone,
-                    exposure,
+                    tone: shutter.tone,
+                    exposure: shutter.output_stops,
                     ..bytemuck::Zeroable::zeroed()
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -63,16 +61,16 @@ impl Straight {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn encode_premul(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure], view: &wgpu::TextureView) -> wgpu::CommandEncoder {
-        self.encode(gpu, targets, exposures, view, &self.premul)
+    pub(super) fn encode_premul(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, view: &wgpu::TextureView) -> wgpu::CommandEncoder {
+        self.encode(gpu, targets, shutter, view, &self.premul)
     }
 
-    /// The picture of `exposures` in `targets` as straight RGBA in `into`, once the GPU has drawn
+    /// The picture of `shutter` in `targets` as straight RGBA in `into`, once the GPU has drawn
     /// it with no error in `scope`.
-    pub(super) fn run(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure], scope: wgpu::ErrorScopeGuard, into: &mut [u8]) -> Result<()> {
+    pub(super) fn run(&self, gpu: &Gpu, targets: &Targets, shutter: Shutter, scope: wgpu::ErrorScopeGuard, into: &mut [u8]) -> Result<()> {
         let (width, height) = (targets.size.width, targets.size.height);
         let readback = targets.readback(&gpu.device);
-        let mut encoder = self.encode(gpu, targets, exposures, &readback.view, &self.pipeline);
+        let mut encoder = self.encode(gpu, targets, shutter, &readback.view, &self.pipeline);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &readback.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
