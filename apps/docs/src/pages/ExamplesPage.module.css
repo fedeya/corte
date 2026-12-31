@@ -1,0 +1,228 @@
+/* The Examples page, in the Features page's house: a card per film, its movie on a black screen
+   the same shape for every film (a tall one sits in the middle of it), what it shows under it. */
+
+.hero {
+  margin-bottom: 56px;
+}
+
+/* How to render them: the commands on the house's blackboard, each with what it's for beside it. */
+.setup {
+  margin: 0;
+  max-width: 860px;
+  border: 3px solid var(--ink);
+  border-radius: 4px;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--chalk);
+  overflow: hidden;
+}
+.setup figcaption {
+  padding: 14px 18px 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--tok-text);
+}
+.setup pre {
+  margin: 0;
+  padding: 12px 18px 16px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  gap: 18px;
+}
+.prompt {
+  color: var(--tok-text);
+  white-space: nowrap;
+}
+.prompt::before {
+  content: "$ ";
+  color: var(--tok-comment);
+}
+.note {
+  color: var(--tok-comment);
+  white-space: normal;
+}
+.note::before {
+  content: "# ";
+}
+
+/* The folders, to jump to: a row of tabs that wraps. */
+.contents ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.contents a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: 14px;
+  color: var(--soft);
+  text-decoration: none;
+}
+.contents a:hover {
+  border-color: var(--muted);
+  color: var(--fg);
+}
+.contents small {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.group {
+  margin-top: 88px;
+  scroll-margin-top: 88px;
+}
+.groupHead {
+  margin-bottom: 24px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.groupHead p {
+  margin-bottom: 8px;
+}
+.groupHead h2 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 28px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+/* Every screen is 16:9, black, so a row of cards lines up whatever shape each film is. */
+.movie,
+.screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.movie {
+  object-fit: contain;
+}
+.screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 18px;
+  box-sizing: border-box;
+  box-shadow: inset 0 0 0 2px #24221f;
+  text-align: center;
+}
+.screenLabel {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8b8881;
+}
+.command {
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #151514;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e6edf3;
+  text-wrap: balance;
+}
+.part {
+  white-space: nowrap;
+}
+.command::before {
+  content: "$ ";
+  color: #8b949e;
+}
+.failed pre {
+  width: 100%;
+  max-height: 96px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  text-align: left;
+  color: #ffb4a8;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px 18px;
+}
+.text h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.text p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+.text .facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: auto;
+  padding-top: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.facts a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.facts a:hover {
+  color: var(--fg);
+}
+.facts code {
+  font-size: inherit;
+}
+
+@media (max-width: 640px) {
+  .step {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .step + .step {
+    margin-top: 6px;
+  }
+}

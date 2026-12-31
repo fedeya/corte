@@ -106,11 +106,18 @@ and Windows, x64 and ARM64.
   the morning she ate a missing texture.
 - [`examples/rollo`](examples/rollo): the cartoon on the website, starring Clac.
 
-In a clone of this repository, after `bun install`:
+In a clone of this repository, build the renderer for your machine first. That needs
+[Rust](https://rustup.rs) 1.96 or later:
 
 ```sh
+bun install --frozen-lockfile
+bun run build:native
 bun run corte render examples/cuadro/Cuadro.ts --output out/cuadro.mp4
 ```
+
+`bun run examples` renders every example into `out/examples`, with an `index.html` to watch them
+in. The [Examples page](https://corte.film/features/examples) lists them all, and plays them under
+`bun run docs` once they're rendered.
 
 ## Developing
 
@@ -120,7 +127,7 @@ published package, `packages/corte`. [`AGENTS.md`](AGENTS.md) has the convention
 
 ```sh
 bun install --frozen-lockfile
-bun run build:native  # renderer for this machine
+bun run build:native  # renderer for this machine, needs Rust 1.96 or later
 bun run check     # types and the API reference
 bun run test      # needs FFmpeg on PATH
 bun run docs      # the website

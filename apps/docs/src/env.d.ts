@@ -24,3 +24,8 @@ declare module "virtual:corte-docs/snippets" {
   const highlights: unknown
   export default highlights
 }
+
+declare module "virtual:corte-docs/examples" {
+  const examples: unknown
+  export default examples
+}

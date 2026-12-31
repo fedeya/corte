@@ -4,11 +4,12 @@ import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { readGuides } from "../crawlers.ts"
 import { run } from "../scripts/command.ts"
 import { page as agents } from "../src/agents.ts"
-import { agentsCard, featuresCard, guideCard, homeCard, moduleCard } from "../src/cards.ts"
+import { page as examples } from "../src/examples.ts"
+import { agentsCard, examplesCard, featuresCard, guideCard, homeCard, moduleCard } from "../src/cards.ts"
 import { page as features } from "../src/features.ts"
 import { plainText, ReferenceJson } from "../src/reference.ts"
 
-// Renders every page's card with og/card.ts: the home's, the Features and For agents pages', one per
+// Renders every page's card with og/card.ts: the home's, the Features, For agents and Examples pages', one per
 // guide and one per module of the API, as JPEGs in public/og at the paths src/cards.ts gives. The
 // build runs it before Vite copies public/, so the cards always match the pages and none is kept in
 // git; `bun run --cwd apps/docs og` makes them for `vite dev`. The build fails while a page points at
@@ -52,6 +53,7 @@ const program = Effect.gen(function* () {
     },
     { path: featuresCard, props: { eyebrow: "FEATURES", title: features.headline, summary: brief(features.summary) } },
     { path: agentsCard, props: { eyebrow: "FOR AGENTS", title: agents.headline, summary: agents.card } },
+    { path: examplesCard, props: { eyebrow: "EXAMPLES", title: examples.headline, summary: examples.card } },
     ...guides.map((guide) => ({
       path: guideCard(guide.slug),
       props: { eyebrow: "GUIDE", title: guide.title, summary: brief(guide.summary) },

@@ -15,6 +15,7 @@
     "scripts/**/*.ts",
     "content.ts",
     "crawlers.ts",
+    "examples.ts",
     "inline-styles.ts",
     "vite.config.ts"
   ]

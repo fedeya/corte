@@ -15,6 +15,8 @@ import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { familiesOf } from "./src/font-families.ts"
 import { type FontCatalog, importsOf, Module, ReferenceJson } from "./src/reference.ts"
 import { snippets } from "./src/snippets.ts"
+import { layout } from "../../scripts/examples.ts"
+import { examplesData, mediaMiddleware } from "./examples.ts"
 
 // The guides and the API reference as modules the pages load one at a time, each with its code
 // highlighted here, at build, so neither Shiki nor any page's data ships to a page that doesn't
@@ -29,7 +31,9 @@ import { snippets } from "./src/snippets.ts"
 // - `virtual:corte-docs/features`: the code the Features page shows (`src/features.ts`) and the For
 //   agents page (`src/agents.ts`): of the film the Features page opens on and of each tab's, by its
 //   file's name, and of each the For agents page shows, by its path under `features/`, the lines
-//   between `// #region show` and `// #endregion`, read from `features/`, and the tokens of all of it.
+//   between `// #region show` and `// #endregion`, read from `features/`, and the tokens of all of it;
+// - `virtual:corte-docs/examples`: every film in the repository's examples/ (`examples.ts`), and,
+//   while `bun run docs` serves the site, the movies `bun run examples` rendered of them.
 
 /** Shiki tokenized some code into lines that don't spell it. */
 export class HighlightError extends Data.TaggedError("HighlightError")<{
@@ -53,6 +57,8 @@ interface Options {
   readonly fontFamilies: string
   /** The Features and For agents pages' films, from the project's root: Hello.ts, `examples/` and `agents/`. */
   readonly features: string
+  /** The repository's root, from the project's root: its examples/ and out/examples. */
+  readonly repository: string
 }
 
 /** A film the Features page shows has no `// #region show` … `// #endregion` to show. */
@@ -279,8 +285,10 @@ const loaders = (kind: string, slugs: ReadonlyArray<string>) =>
     .join("\n")}\n}\n`
 
 export const content = (options: Options): Plugin => {
-  // Vite's root, once its config is resolved: the options' paths are from it.
+  // Vite's root, once its config is resolved: the options' paths are from it. Only the dev server
+  // plays the examples' movies: a build never holds them.
   let root = ""
+  let serving = false
   const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
     Effect.runPromise(effect.pipe(Effect.provide(platform)))
 
@@ -290,6 +298,14 @@ export const content = (options: Options): Plugin => {
     const reference = path.resolve(root, options.reference)
     const name = id.slice(prefix.length)
     if (name === "snippets") return exportDefault(yield* highlight(snippets))
+    if (name === "examples") {
+      const repository = path.resolve(root, options.repository)
+      const data = yield* examplesData(repository, serving)
+      // A summary is the comment a film opens with: an edit to it shows on the page.
+      for (const film of data.films) watch(path.join(repository, film.path))
+      watch(path.join(repository, layout.manifest))
+      return exportDefault(data)
+    }
     if (name === "features") {
       const fs = yield* FileSystem.FileSystem
       const folder = path.resolve(root, options.features)
@@ -390,7 +406,19 @@ export const content = (options: Options): Plugin => {
     name: "corte-docs:content",
     configResolved: (config) => {
       root = config.root
+      serving = config.command === "serve"
     },
+    // The examples' movies. Their page loads again when `bun run examples` writes what it rendered:
+    // the manifest is a file its module watches.
+    configureServer: (server) =>
+      Effect.runSync(
+        Effect.gen(function* () {
+          const path = yield* Path.Path
+          const repository = path.resolve(root, options.repository)
+          server.middlewares.use(mediaMiddleware(repository, path))
+          server.watcher.add(path.join(repository, layout.manifest))
+        }).pipe(Effect.provide(platform)),
+      ),
     resolveId: (id) => (id.startsWith(prefix) ? `\0${id}` : undefined),
     load(id) {
       if (!id.startsWith(`\0${prefix}`)) return undefined

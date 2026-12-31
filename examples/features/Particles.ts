@@ -2,6 +2,9 @@ import { Animation, Film, Path, Points, Scene, Text, Video } from "corte-video"
 import { Array as Arr, Duration, Effect, Result, Schema } from "effect"
 import { defaultFont } from "../hello-video/settings.ts"
 
+// Particles in three shots: a trail of sparks a moving source leaves behind, letters filled with a
+// grid of dots, and a garden that grows from a regular field instead of births and lifetimes.
+
 const video = { width: 1280, height: 720, fps: 30 }
 const { random } = Animation
 const { sin, cos, PI } = Math

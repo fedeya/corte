@@ -5,6 +5,8 @@ import { packageName } from "@corte/core/internal/package-name"
 import type { Plugin } from "vite"
 import { shownOf } from "./content.ts"
 import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
+import { type Example, findExamples, groupsOf } from "../../scripts/examples.ts"
+import { groupTitle, page as examplesPage, setup, sourceBase } from "./src/examples.ts"
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { Group, importsOf, inlineMarkdown, ReferenceJson } from "./src/reference.ts"
@@ -15,7 +17,7 @@ import { SiteRoute } from "./src/routes.ts"
 // - `sitemap.xml`, every prerendered page by its canonical URL, read from the page itself, so it
 //   lists exactly what was built and nothing a page keeps out of search (`noindex`);
 // - `robots.txt`, which lets everything in and points at the sitemap;
-// - `llms.txt` (https://llmstxt.org), what corte is and where the Features and For agents pages,
+// - `llms.txt` (https://llmstxt.org), what corte is and where the Features, For agents and Examples pages,
 //   each guide and each module are, for an agent; those pages and each guide as Markdown at its own
 //   path plus `.md`, and all of them in one `llms-full.txt`.
 //
@@ -49,6 +51,8 @@ interface Options {
   readonly reference: string
   /** The For agents page's films, from the project's root. */
   readonly features: string
+  /** The repository's root, from the project's root: the Examples page lists its examples/. */
+  readonly repository: string
 }
 
 /** The platform the build runs on: Vite runs in Node, and these Bun layers are Node's. */
@@ -98,6 +102,11 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   )
   const agents = { ...agentsPage, markdown: agentsAsMarkdown(films) }
   const agentsLink = absolute(`${SiteRoute.print(SiteRoute.Agents())}.md`)
+  const examples = {
+    ...examplesPage,
+    markdown: examplesAsMarkdown(yield* findExamples(path.resolve(options.root, options.repository))),
+  }
+  const examplesLink = absolute(`${SiteRoute.print(SiteRoute.Examples())}.md`)
   const modules = yield* Schema.decodeEffect(ReferenceJson)(
     yield* fs.readFileString(path.resolve(options.root, options.reference)),
   )
@@ -116,6 +125,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     `- [${features.title}](${featuresLink}): ${features.summary}`,
     `- [${agents.title}](${agentsLink}): ${agents.summary} Every check an agent can run, with real output.`,
+    `- [${examples.title}](${examplesLink}): ${examples.summary}`,
     "",
     "## Guides",
     "",
@@ -133,7 +143,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     ]),
     "## Optional",
     "",
-    `- [Every page in one file](${absolute("/llms-full.txt")}): the Features and For agents pages and the guides above, in order, as Markdown`,
+    `- [Every page in one file](${absolute("/llms-full.txt")}): the Features, For agents and Examples pages and the guides above, in order, as Markdown`,
     "",
   ]
   // By URL: a prefix sorts before what extends it, so the home comes first.
@@ -151,10 +161,18 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     { file: "llms.txt", text: llms.join("\n") },
     {
       file: "llms-full.txt",
-      text: [...intro, "", features.markdown, agents.markdown, ...guides.map((guide) => guide.markdown)].join("\n"),
+      text: [
+        ...intro,
+        "",
+        features.markdown,
+        agents.markdown,
+        examples.markdown,
+        ...guides.map((guide) => guide.markdown),
+      ].join("\n"),
     },
     { file: "features.md", text: features.markdown },
     { file: "features/agents.md", text: agents.markdown },
+    { file: "features/examples.md", text: examples.markdown },
     ...guides.map((guide) => ({ file: `docs/${guide.slug}.md`, text: guide.markdown })),
   ]
   yield* Effect.forEach(
@@ -334,3 +352,31 @@ const callouts = (markdown: string) =>
       ...inner.split("\n").map((line) => `> ${line}`.trimEnd()),
     ].join("\n"),
   )
+
+/**
+ * The Examples page as Markdown that stands alone: its title and summary, how to render the films,
+ * then each folder's films, each linked to its file with what it shows. The movies are never part
+ * of the site, so it says how to make them.
+ */
+const examplesAsMarkdown = (films: ReadonlyArray<Example>) => {
+  return [
+    `# ${examplesPage.title}: ${examplesPage.headline}`,
+    "",
+    `> ${examplesPage.summary}`,
+    "",
+    "## Render them",
+    "",
+    "From a clone of the repository:",
+    "",
+    "```sh",
+    ...setup.map((step) => `${step.command}  # ${step.note}`),
+    "```",
+    "",
+    ...groupsOf(films).flatMap(([group, members]) => [
+      `## ${groupTitle(group)} (\`examples/${group}/\`)`,
+      "",
+      ...members.map((film) => `- [${film.name}](${sourceBase}${film.path}): ${film.summary}`),
+      "",
+    ]),
+  ].join("\n")
+}

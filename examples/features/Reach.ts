@@ -1,6 +1,9 @@
 import { Effect, Schema } from "effect"
 import { Animation, Easing, Film, Kinematics, Video } from "corte-video"
 
+// Joints that reach: a leg keeps its boot planted on the floor while the hip moves, and a gloved
+// finger presses an organ key and holds it down.
+
 const video = { width: 720, height: 480, fps: 24 }
 const navy = "#193342"
 const bone = "#E7B45A"

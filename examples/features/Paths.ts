@@ -4,6 +4,10 @@ import type { Moment } from "corte-video"
 import { Valley } from "../cuadro/media.ts"
 import { inter } from "../hello-video/settings.ts"
 
+// What a path can do, a shot each: a marker travelling a route over a map, a brush stroke, a glint
+// running round a logo, string lights spread along a curve that grows, a plate with windows cut
+// by a union, a sticker and a word drawn as a wave.
+
 const video = { width: 1280, height: 720, fps: 24 }
 const panel = { width: 780, height: 624 }
 const origin = { x: 0, y: 0 }
